@@ -191,6 +191,7 @@ test('Employee tab authorization: isolated Mongo, real HTTP controllers and Chro
             catch (error) { console.error('Synthetic form startup', errors, await realPage.evaluate(() => ({ state: document.querySelector('[data-employee-form-state]')?.dataset, ready: window.EmployeeFormReadiness?.snapshot?.() }))); throw error; }
             assert.deepEqual(errors, []);
             assert.equal(await realPage.locator('.menu_Links li.active').innerText(), 'Αποδοχές');
+            assert.equal(await realPage.locator('[data-employee-tab="apodoxes"] select.tom-dropdown').first().evaluate(select => select.tomselect.isDisabled), true);
             // One ordinary Save uses the real serializer, preview and explicit approval.
             await realPage.locator('.menu_Links li').nth(5).click();
             await realPage.locator('[name="parathrhseis"]').fill('ΑΠΟΘΗΚΕΥΣΗ ΜΕ ΔΙΚΑΙΩΜΑΤΑ ΚΑΡΤΕΛΩΝ');
