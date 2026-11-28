@@ -569,7 +569,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sections.forEach((section) => {
             const inputs = section.querySelectorAll('input, select, textarea');
             inputs.forEach((input) => {
-                if (!input.name || input.closest('[data-tab-update="false"]')) return;
+                if (!input.name || input.closest?.('[data-tab-update="false"]')) return;
                 if (window.serializeEmploymentProfileField(input, formData)) return;
                 if (input.tagName === 'INPUT') {
                     if (input.type === 'checkbox') {

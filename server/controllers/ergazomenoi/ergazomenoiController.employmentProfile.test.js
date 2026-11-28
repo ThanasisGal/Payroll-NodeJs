@@ -1114,9 +1114,13 @@ test('controller downstream uploads, ERGANI and schedules retain baseline outsid
         if (start.includes('ΕΠΕΞΕΡΓΑΣΙΑ PDF') || start.includes('ΑΝΑΚΤΗΣΗ ΔΕΔΟΜΕΝΩΝ')) chunk = chunk.replace(
             /hmeromhnia: \{\n\s*\$gte: new Date\(formData\.hmeromhnia_allaghs_orarioy_apo\),\n\s*\$lte: new Date\(formData\.hmeromhnia_allaghs_orarioy_eos\)\n\s*\}/,
             match => match.replace('hmeromhnia: {', 'hmeromhnia: mongoose.trusted({').replace(/\n(\s*)\}$/, '\n$1})'));
+        chunk = chunk
+            .replace('team: formData.team,', 'team: omadaErgasias,')
+            .replace('company_kod: formData.company_kod,', 'company_kod: kodikosEtaireias,')
+            .replace('kodikos: formData.kodikosHidden,', 'kodikos: kodikosErgazomenoy,')
+            .replace('while (currentDate <= toDate)', 'while (currentDate <= toDate && maintenanceResult?.firstFinalization !== true && req.employeeTabPolicy?.access?.oraria?.update !== false)');
         const compared = source.slice(newStart)
             .replace(/        let deferredDocumentStatus = null;[\s\S]*?(?=        return res.json\(\{)/, '')
-            .replace('while (currentDate <= toDate && maintenanceResult?.firstFinalization !== true)', 'while (currentDate <= toDate)')
             .replace('                oristikh_enhmerosh: true,\n', '')
             .replace(/message: maintenanceResult\?\.(?:historyDeferred|historyAlreadyClean|historyUpdated)[\s\S]*?lifecycleOperation: maintenanceResult\?\.lifecycleOperation \|\| null,\n\s*automaticReconstructionApplied,/, "message: 'Εργαζόμενος ενημερώθηκε επιτυχώς',");
         assert(compared.startsWith(chunk), start);
@@ -1348,6 +1352,14 @@ test('all controller methods outside the canonical persistence seams are byte-id
             const istorikoData = await enrichIstorikoRowsForDetails(sortHistoryForPresentation(Archive.visibleRows(archiveInput)));`;
             assert.ok(code.includes(oldRead), 'The historical presentation baseline must match exactly');
             assert.equal(after.get(name), code.replace(oldRead, approvedRead), name);
+        } else if (name === 'checkAfmErgazomenoy') {
+            const oldScope = '                company_kod: companyKod,\n                afm: String(afm).trim()';
+            const scoped = '                company_kod: companyKod,\n                team: req.session?.userTeam,\n                afm: String(afm).trim()';
+            assert.equal(code.split(oldScope).length, 2, 'Exactly one AFM ownership filter');
+            assert.equal(after.get(name), code.replace(oldScope, scoped), name);
+        } else if (name === 'highlightText') {
+            const tabBoundary = "\n// Apply server authorization to all employee form entry points, including direct HTTP access.\nrequire('../../services/ergazomenoi/employeeFormTabHttpPolicy').secureEmployeeTabControllers(module.exports);\n";
+            assert.equal(after.get(name), code + tabBoundary, name);
         } else {
             assert.equal(after.get(name), code, name);
         }
