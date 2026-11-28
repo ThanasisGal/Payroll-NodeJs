@@ -19,7 +19,15 @@ function projectEmployee(record, access) {
     if (!record) return record;
     const plain = record.toObject ? record.toObject() : record;
     const result = {};
+    const readableDocumentKeys = new Set(Object.entries(plain)
+        .filter(([field]) => field.endsWith('_path') && access[tabForField(field)]?.read === true)
+        .map(([, key]) => key));
     for (const [field, value] of Object.entries(plain)) {
+        // Presigned URLs are indexed by storage key rather than by tab field.
+        if (field === '_pdfUrls') {
+            result[field] = Object.fromEntries(Object.entries(value || {}).filter(([key]) => readableDocumentKeys.has(key)));
+            continue;
+        }
         if (identityKeys.has(field) || access[tabForField(field)]?.read === true) result[field] = value;
     }
     // Pending proposals contain cross-tab snapshots: expose only the safe lifecycle identity.

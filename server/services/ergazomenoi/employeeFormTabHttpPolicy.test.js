@@ -43,3 +43,14 @@ test('catalog plan adds only missing metadata, preserves existing flags and reje
     assert.equal(buildEmployeeTabCatalogPlan(USER_PRIVILEGE_FORM_CATALOG_SEED).operations.length, 0);
     assert.throws(() => buildEmployeeTabCatalogPlan([{ form: 'Other', sidebarOrder: 7210 }]));
 });
+
+test('document URL map follows each owning tab, including when fixed details are denied', () => {
+    const access = buildDefaultTabAccess({ read: true, update: true });
+    const record = { bibliario_anhlikoy_path: 'allowed-minor-document',
+        arxeio_nomimopoihtikon_eggrafon_path: 'private-residence-document',
+        _pdfUrls: { 'allowed-minor-document': '/synthetic/minor.pdf', 'private-residence-document': '/synthetic/residence.pdf' } };
+    access.allodapoi.read = false;
+    assert.deepEqual(projectEmployee(record, access)._pdfUrls, { 'allowed-minor-document': '/synthetic/minor.pdf' });
+    access.allodapoi.read = true; access.stathera.read = false;
+    assert.deepEqual(projectEmployee(record, access)._pdfUrls, { 'private-residence-document': '/synthetic/residence.pdf' });
+});
