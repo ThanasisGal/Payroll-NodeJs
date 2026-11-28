@@ -1,3 +1,4 @@
+const { EMPLOYEE_FORM_TAB_FORM_KEYS } = require('../constants/employeeFormTabPrivileges');
 const mongoose = require('mongoose');
 const { UserPrivilegesModel } = require('../models/privileges');
 const UserPrivilegeFormCatalogModel = require('../models/userPrivilegeFormCatalog');
@@ -130,9 +131,11 @@ function serializePrivilegeDocuments(
         .map((entry) => {
             const doc = documentsByForm.get(entry.form);
             const navigation = navigationByForm.get(entry.form);
-            const raw = doc?.privileges?.toObject
-                ? doc.privileges.toObject()
-                : (doc?.privileges || {});
+            const inherited = !doc && EMPLOYEE_FORM_TAB_FORM_KEYS.includes(entry.form);
+            const source = inherited ? documentsByForm.get('Ergazomenoi') : doc;
+            const raw = source?.privileges?.toObject
+                ? source.privileges.toObject()
+                : (source?.privileges || {});
             const privileges = Object.create(null);
             columns.forEach((key) => { privileges[key] = raw[key] === true; });
             return {
@@ -141,6 +144,7 @@ function serializePrivilegeDocuments(
                 formLabel: entry.formLabel,
                 sidebarOrder: entry.sidebarOrder,
                 exists: Boolean(doc),
+                ...(EMPLOYEE_FORM_TAB_FORM_KEYS.includes(entry.form) ? { inherited } : {}),
                 applicableKeys: [...columns],
                 privileges,
                 navigation: {
@@ -217,7 +221,11 @@ function validateFullUpdatePayload(payload, catalogEntries, canonicalDocuments, 
             }
             values[key] = row.privileges[key];
         }
-        return { catalogEntry, canonical, values, allowed };
+        const inherited = !canonical && EMPLOYEE_FORM_TAB_FORM_KEYS.includes(row.form);
+        const parent = canonicalByForm.get('Ergazomenoi');
+        const preserveInheritance = inherited && allowed.every(key =>
+            values[key] === (parent?.privileges?.[key] === true));
+        return { catalogEntry, canonical, values, allowed, preserveInheritance };
     });
 }
 
@@ -255,6 +263,7 @@ async function updateAllPrivilegesAtomically({
             );
 
             for (const item of plan) {
+                if (item.preserveInheritance) continue;
                 const update = Object.create(null);
                 item.allowed.forEach((key) => { update[`privileges.${key}`] = item.values[key]; });
                 if (item.canonical) {

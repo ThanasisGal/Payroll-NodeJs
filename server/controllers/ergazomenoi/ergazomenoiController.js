@@ -1479,6 +1479,7 @@ class ergazomenoiController {
 
             const doc = await ErgazomenoiModel.findOne({
                 company_kod: companyKod,
+                team: req.session?.userTeam,
                 afm: String(afm).trim()
             }).lean();
 
@@ -1512,7 +1513,8 @@ class ergazomenoiController {
         if (!dailyRestValidation.valid) {
             return rejectEmployeeScheduleDailyRest(res, dailyRestValidation);
         }
-        const submittedFormKeys = new Set(Object.keys(formData));
+        const submittedFormKeys = new Set(Object.keys(formData).filter(field =>
+            !req.employeeTabPolicy || req.employeeTabPolicy.access[require('../../constants/employeeFormTabFields').tabForField(field)]?.update === true));
         const filesToUpdate = req.body?.filesToUpdate || {};
         const aforaDaneismoErgazomenoy = formData.afora_daneismo_ergazomenoy === true;
         const sixthDayPremiumRate = parseSixthDayPremiumRate(
@@ -3989,6 +3991,9 @@ class ergazomenoiController {
             }
         });
 
+        if (req.employeeTabPolicy) require('../../services/ergazomenoi/employeeFormTabHttpPolicy').preserveProtectedMappedFields(
+            req, formData, filteredDataErgazomenoi, updateFieldsIstoriko);
+
         // =========================================================================
         // ✅ 5) UPDATE ΕΡΓΑΖΟΜΕΝΟΥ ΣΤΗ ΒΔ
         // =========================================================================
@@ -4249,9 +4254,9 @@ class ergazomenoiController {
                 normalizeTemporaryOrarioValue(formData, i1);
 
             return {
-                team: formData.team,
-                company_kod: formData.company_kod,
-                kodikos: formData.kodikosHidden,
+                team: omadaErgasias,
+                company_kod: kodikosEtaireias,
+                kodikos: kodikosErgazomenoy,
                 hmeromhnia: formData[`hmeromhnia_${i1}`],
                 // kathgoria_ergasias: kathgoriaErgasias,
                 kathgoria_ergasias: kathgoriaErgasias,
@@ -4314,7 +4319,7 @@ class ergazomenoiController {
         let currentDate = new Date(fromDate);
         let i = 1;
 
-        while (currentDate <= toDate && maintenanceResult?.firstFinalization !== true) {
+        while (currentDate <= toDate && maintenanceResult?.firstFinalization !== true && req.employeeTabPolicy?.access?.oraria?.update !== false) {
             const i1 = i < 10 ? '0' + i : i;
             const orarioData = createOrarioData(i1);
 
@@ -4723,9 +4728,9 @@ class ergazomenoiController {
                 const { generateWtoXML } = require('../../utils/xmlGenerators/wtoGenerator');
 
                 const schedulesForWto = await ProdhlomenaOrariaModel.find({
-                    team: formData.team,
-                    company_kod: formData.company_kod,
-                    kodikos: formData.kodikosHidden,
+                    team: omadaErgasias,
+                    company_kod: kodikosEtaireias,
+                    kodikos: kodikosErgazomenoy,
                     hmeromhnia: mongoose.trusted({
                         $gte: new Date(formData.hmeromhnia_allaghs_orarioy_apo),
                         $lte: new Date(formData.hmeromhnia_allaghs_orarioy_eos)
@@ -5906,3 +5911,6 @@ module.exports.viewSymbashDaneismoyPdf = ergazomenoiController.viewSymbashDaneis
 module.exports.deleteAllodapoiPdf = ergazomenoiController.deleteAllodapoiPdf;
 module.exports.deleteBibliarioAnhlikoyPdf = ergazomenoiController.deleteBibliarioAnhlikoyPdf;
 module.exports.deleteSymbashDaneismoyPdf = ergazomenoiController.deleteSymbashDaneismoyPdf;
+
+// Apply server authorization to all employee form entry points, including direct HTTP access.
+require('../../services/ergazomenoi/employeeFormTabHttpPolicy').secureEmployeeTabControllers(module.exports);

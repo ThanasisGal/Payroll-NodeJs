@@ -2,6 +2,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const allaghInputApo = document.getElementById('hmeromhnia_allaghs_orarioy_apo');
     const allaghInputEos = document.getElementById('hmeromhnia_allaghs_orarioy_eos');
 
+    if (!allaghInputApo || !allaghInputEos) return;
+
     allaghInputApo.addEventListener('input', function () {
         updateDateFieldFrom(allaghInputApo, allaghInputEos);
     });
@@ -37,7 +39,7 @@ function parseLocalDate(dateString) {
 
 function updateDates() {
     const baseDateInput = document.getElementById('hmeromhnia_allaghs_orarioy_apo');
-    if (!baseDateInput.value) {
+    if (!baseDateInput?.value) {
         return;
     }
 

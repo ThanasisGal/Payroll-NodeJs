@@ -1,3 +1,4 @@
+const { EMPLOYEE_FORM_TAB_FORM_KEYS } = require('../constants/employeeFormTabPrivileges');
 const mongoose = require('mongoose');
 const { ObjectId } = mongoose.Types; // ✅ Import ObjectId
 const logger = require('../../server/utils/logger');
@@ -176,7 +177,8 @@ async function syncFromTemplate({
     // Αλλιώς, βρες ποια λείπουν με βάση το μοναδικό κλειδί (uniqueKey)
     const have = new Set(existing.map((d) => String(d[uniqueKey])));
     const missing = template
-        .filter((t) => !have.has(String(t[uniqueKey])))
+        .filter((t) => !have.has(String(t[uniqueKey])) &&
+            !(Model === UserPrivilegesModel && uniqueKey === 'form' && EMPLOYEE_FORM_TAB_FORM_KEYS.includes(t.form)))
         .map((doc) => ({ ...doc, userId: userIdStr }));
 
     if (missing.length) {

@@ -1,6 +1,13 @@
 // /public/js/ergazomenoi/genika/date_sync_edit.js
 
 document.addEventListener('DOMContentLoaded', function () {
+    // No schedule body is rendered when this tab cannot be read.
+    if (!document.getElementById('dynamicFields')) {
+        const page = document.querySelector('[data-employee-form-state]');
+        if (page) page.dataset.employeeScheduleInitialized = 'true';
+        return;
+    }
+
     // Track the two independent HTTP stages without logging request parameters.
     const fetchSchedule = (task, url, options) => {
         const request = fetch(url, options);
@@ -43,16 +50,16 @@ document.addEventListener('DOMContentLoaded', function () {
         true
     );
 
-    proslhpshsInput.addEventListener('blur', handleProslhpshChange);
+    proslhpshsInput?.addEventListener('blur', handleProslhpshChange);
 
     // ✅ ΔΙΟΡΘΩΣΗ: μόνο 'change' + debounced (ΟΧΙ blur)
-    allaghsSymbashsInput.addEventListener('change', handleAllaghsChangeDebounced);
+    allaghsSymbashsInput?.addEventListener('change', handleAllaghsChangeDebounced);
 
-    orarioyApoInput.addEventListener('change', handleOrarioyApoChange);
-    orarioyApoInput.addEventListener('blur', handleOrarioyApoChange);
-    orarioyApoInput.addEventListener('input', handleOrarioyApoChange);
+    orarioyApoInput?.addEventListener('change', handleOrarioyApoChange);
+    orarioyApoInput?.addEventListener('blur', handleOrarioyApoChange);
+    orarioyApoInput?.addEventListener('input', handleOrarioyApoChange);
 
-    orarioyEosInput.addEventListener('blur', handleOrarioyEosChange);
+    orarioyEosInput?.addEventListener('blur', handleOrarioyEosChange);
 
     if (lhxhsSymbashsInput) {
         lhxhsSymbashsInput.addEventListener('change', handleLhxhsChangeDebounced);
@@ -97,8 +104,8 @@ document.addEventListener('DOMContentLoaded', function () {
             validateOrarioErgasiasTab();
         });
 
-        orarioyApoInput.addEventListener('change', validateOrarioErgasiasTab);
-        orarioyEosInput.addEventListener('change', validateOrarioErgasiasTab);
+        orarioyApoInput?.addEventListener('change', validateOrarioErgasiasTab);
+        orarioyEosInput?.addEventListener('change', validateOrarioErgasiasTab);
 
         hmeresInput.addEventListener('blur', function () {
             const hmeres = parseFloat(this.value);
@@ -204,6 +211,8 @@ document.addEventListener('DOMContentLoaded', function () {
     let validateOrarioDebounceTimer = null;
 
     function validateOrarioErgasiasTab() {
+        const permittedScheduleTab = [...document.querySelectorAll('.menu_Links li')].find(tab => tab.getAttribute('aria-label') === 'Ωράρια');
+        if (permittedScheduleTab?.getAttribute('aria-disabled') === 'true' || document.querySelector('[data-employee-schedule-context]')) return;
         if (validateOrarioDebounceTimer) {
             clearTimeout(validateOrarioDebounceTimer);
         }
