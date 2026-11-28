@@ -109,7 +109,7 @@ test('Employee tab authorization: isolated Mongo, real HTTP controllers and Chro
     });
     await t.test('two authorized users independently complete pay and withholdings without clearing the other tab', async () => {
         const payActor = new mongoose.Types.ObjectId();
-        await U.collection.insertOne({ _id: payActor, team: 'TABTEST', situation: 'A', privileges: 'HR' });
+        await U.collection.insertOne({ _id: payActor, team: 'TABTEST', situation: ' a ', privileges: 'HR' });
         await V.create({ userId: String(payActor), form: 'Ergazomenoi', privileges: { read: true, update: true } });
         await V.create({ userId: String(payActor), form: 'ErgazomenoiTabKrathseis', privileges: { read: true, update: false } });
         session.userId = String(payActor);

@@ -137,7 +137,7 @@ function requireRelatedEmployeeTabAccess(kind) {
             if (!mongoose.isValidObjectId(actorId)) return forbidden(res, 401);
             if (!mongoose.isValidObjectId(req.session?.companyInUse)) return forbidden(res);
             const actor = await UserModel.findById(actorId).select('team situation').lean();
-            if (!actor || actor.situation !== 'A' || (normalizeUserTeam(actor.team) !== CANONICAL_ALL_TEAMS_CODE && normalizeUserTeam(actor.team) !== normalizeUserTeam(req.session?.userTeam))) return forbidden(res);
+            if (!actor || String(actor.situation || '').trim().toUpperCase() !== 'A' || (normalizeUserTeam(actor.team) !== CANONICAL_ALL_TEAMS_CODE && normalizeUserTeam(actor.team) !== normalizeUserTeam(req.session?.userTeam))) return forbidden(res);
             const company = await CompaniesModel.findOne({ _id: req.session.companyInUse, team: req.session.userTeam }).select('_id').lean();
             if (!company) return forbidden(res);
             const access = await resolveEmployeeFormTabAccess({ actorUserId: actorId, privilegeModel: UserPrivilegesModel });
@@ -192,12 +192,12 @@ function secureEmployeeTabControllers(controller) {
                 if (!mongoose.isValidObjectId(actorId)) return forbidden(res, 401);
                 if (!mongoose.isValidObjectId(req.session?.companyInUse)) return forbidden(res);
                 const actor = await UserModel.findById(actorId).select('team situation privileges').lean();
-                if (!actor || actor.situation !== 'A' || (normalizeUserTeam(actor.team) !== CANONICAL_ALL_TEAMS_CODE && normalizeUserTeam(actor.team) !== normalizeUserTeam(req.session?.userTeam))) return forbidden(res);
+                if (!actor || String(actor.situation || '').trim().toUpperCase() !== 'A' || (normalizeUserTeam(actor.team) !== CANONICAL_ALL_TEAMS_CODE && normalizeUserTeam(actor.team) !== normalizeUserTeam(req.session?.userTeam))) return forbidden(res);
                 const company = await CompaniesModel.findOne({ _id: req.session?.companyInUse, team: req.session?.userTeam }).select('_id').lean();
                 if (!company) return forbidden(res);
                 const action = name === 'postErgazomenoiForm' ? 'create' : readMethods.includes(name) ? 'read' : 'update';
                 const parent = await UserPrivilegesModel.findOne({ userId: String(actorId), form: 'Ergazomenoi' }).lean();
-                if (!parent?.privileges?.admin && parent?.privileges?.[action] !== true) return forbidden(res);
+                if (parent?.privileges?.admin !== true && parent?.privileges?.[action] !== true) return forbidden(res);
                 const access = await resolveEmployeeFormTabAccess({ actorUserId: actorId, privilegeModel: UserPrivilegesModel, writeAction: name === 'postErgazomenoiForm' || name === 'addErgazomenoiForm' ? 'create' : 'update' });
                 req.employeeTabPolicy = { access };
                 const tabRule = tabMethods[name];
