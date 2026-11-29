@@ -150,9 +150,10 @@ test('Οριστική έγκριση εγγραφής: πραγματικοί �
                 assert.equal(await button.evaluate(node => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; }), true);
             }
             await page.locator('#approveProposalApply').click();
-            await page.waitForFunction(() => document.getElementById('previewProposalApply').dataset.completed === 'true');
-            assert.match(await page.locator('#proposalApplyStatus').textContent(), /Εγκεκριμένη — Ολοκληρωμένη/);
-            await page.locator('#openPersistedProposal').click();
+            await page.waitForFunction(() => /Άνοιξε αυτόματα|Δεν υπάρχουν άλλες εγγραφές προς διόρθωση/.test(document.getElementById('proposalSelectionStatus').textContent));
+            assert.equal(await page.locator(`#proposalSelection option[value="UPDATE:${f.history[0]._id}"]`).count(), 0);
+            assert.notEqual(await page.locator('#proposalActiveCase').getAttribute('data-selection'), `UPDATE:${f.history[0]._id}`);
+            await page.goto(`${http.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=UPDATE:${f.history[0]._id}`);
             assert.match(await page.locator('#historyProposalEditor').textContent(), /Εγκεκριμένη — Ολοκληρωμένη/);
         } finally { await browser.close(); await http.close(); }
     });

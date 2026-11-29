@@ -94,12 +94,11 @@ test('Ενιαίο τελικό κριτήριο: πιστοποιημένο Ι�
             assert.equal(result.selectedCaseStatus, 'APPROVED_RESOLVED');
             assert.equal(result.historyStatus, 'REVIEW_REQUIRED');
             assert.equal(result.verification.persisted, true); assert.equal(result.verification.selectedCaseResolved,true);
-            await page.waitForFunction(() => document.getElementById('previewProposalApply').dataset.completed === 'true');
-            assert.match(await page.locator('#proposalEditState').textContent(), /Δεν απαιτείται επανεισαγωγή/);
-            assert.match(await page.locator('#proposalActiveCase').textContent(), /Εγκεκριμένη — Ολοκληρωμένη/);
-            assert.doesNotMatch(await page.locator('#proposalCaseContent .proposal-context').textContent(), /χωρίς καταγεγραμμένη/);
-            assert.equal(await page.locator('[data-field-id="dialleima_se_lepta"]').isDisabled(), true);
-            const persistedPage = await page.request.get(await page.locator('#openPersistedProposal').getAttribute('href'));
+            await page.waitForFunction(() => /Άνοιξε αυτόματα|Δεν υπάρχουν άλλες εγγραφές προς διόρθωση/.test(document.getElementById('proposalSelectionStatus').textContent));
+            assert.equal(await page.locator(`#proposalSelection option[value="${f.proposal.selection}"]`).count(), 0);
+            assert.notEqual(await page.locator('#proposalActiveCase').getAttribute('data-selection'), f.proposal.selection);
+            const persistedPage = await page.request.get(`${h.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=${f.proposal.selection}`);
+            assert.match(await persistedPage.text(), /Εγκεκριμένη — Ολοκληρωμένη/);
             assert.equal(persistedPage.status(), 200);
             const audit = await db.auditModel.findById(result.auditId).lean();
             assert.equal(audit.diagnostics.rowApproval.mode,'CORRECTION_EDITION');

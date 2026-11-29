@@ -163,7 +163,8 @@
             pendingApplication = { proposal: applyPreview.proposal, approval: { token: applyPreview.result.approval.token, confirmed: true } };
         }
         if (!pendingApplication) return;
-        const { release } = freezeControls();
+        const { id, release } = freezeControls();
+        let advance = false;
         applyStatus().textContent = reconcile ? 'Ελέγχεται μόνο το αποθηκευμένο αποτέλεσμα…' : 'Επανελέγχονται και εφαρμόζονται οι συγκεκριμένες εγκεκριμένες αλλαγές…';
         try {
             const result = await applicationRequest(reconcile ? 'apply-reconcile' : 'apply', reconcile ?
@@ -175,6 +176,7 @@
                 result.verification?.persisted === true && result.verification.auditId === result.auditId &&
                 ['APPROVED_RESOLVED', 'VERIFIED_RESOLVED', 'COMMITTED_REVIEW_REQUIRED'].includes(result.selectedCaseStatus)) {
                 pendingApplication = null; applyPreview = null;
+                advance = ['APPROVED_RESOLVED', 'VERIFIED_RESOLVED'].includes(result.selectedCaseStatus);
                 markUnsaved(false);
                 document.getElementById('proposalEditState').textContent = ['APPROVED_RESOLVED', 'VERIFIED_RESOLVED'].includes(result.selectedCaseStatus) ?
                     'Εγκεκριμένη — Ολοκληρωμένη. Η απόφαση επαληθεύτηκε με νέα ανάγνωση. Δεν απαιτείται επανεισαγωγή τους. ' +
@@ -206,6 +208,17 @@
                 document.getElementById('previewProposalApply').disabled = document.getElementById('previewProposalApply').dataset.completed === 'true'; }
             if (document.getElementById('previewProposalApply').dataset.completed === 'true')
                 form.querySelectorAll('[data-edit-index], #saveProposalXlsx').forEach(control => { control.disabled = true; });
+            if (advance) {
+                try {
+                    const candidate = await fetchEditor('', id, undefined, true);
+                    commitEditor(candidate, id); markUnsaved(false); clearImportResult();
+                    selectionStatus.textContent = form ? 'Άνοιξε αυτόματα η επόμενη εγγραφή προς διόρθωση.' :
+                        'Δεν υπάρχουν άλλες εγγραφές προς διόρθωση';
+                    focusEditor();
+                } catch {
+                    selectionStatus.textContent = 'Οι αλλαγές αποθηκεύτηκαν και επαληθεύτηκαν, αλλά η επόμενη εγγραφή δεν φορτώθηκε. Οι εμφανιζόμενες συμπληρώσεις διατηρούνται.\n1. Διατηρήστε ανοικτή την καρτέλα.\n2. Επιλέξτε την επόμενη εγγραφή όταν αποκατασταθεί η σύνδεση.\nΚωδικός αναφοράς: ΙΣΤ-ΕΠΟΜΕΝΗ-ΣΥΝΔΕΣΗ.';
+                }
+            }
         }
     }
     // Reserve the actual fixed bar height, including wrapped buttons and status.
@@ -275,9 +288,9 @@
         const title = document.getElementById('proposalEditorTitle');
         title?.focus({ preventScroll: true }); (showImportResult ? status : title)?.scrollIntoView({ block: 'start' });
     }
-    async function fetchEditor(selection, id, expected) {
+    async function fetchEditor(selection, id, expected, afterApplication = false) {
         if (typeof selection !== 'string' || selection && !/^(UPDATE:[a-f\d]{24}|INSERT:history-case-[A-Za-z\d_-]{24})$/i.test(selection)) throw new Error();
-        const url = new URL(editorUrl); if (selection) url.searchParams.set('selection', selection);
+        const url = new URL(editorUrl); url.searchParams.delete('selection'); if (selection) url.searchParams.set('selection', selection);
         if (url.origin !== location.origin) throw new Error();
         const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { Accept: 'text/html' } });
         if (!response.ok || response.redirected || !response.headers.get('content-type')?.includes('text/html')) {
@@ -287,6 +300,15 @@
         const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
         const page = doc.querySelector('.proposal-page'), nextCase = doc.getElementById('proposalCaseContent'), nextEditor = doc.getElementById('proposalEditorContent');
         const nextForm = nextEditor?.querySelector('#historyProposalEditor'), active = nextCase?.querySelector('#proposalActiveCase');
+        if (afterApplication) {
+            const actual = active?.dataset.selection;
+            if (typeof actual !== 'string' || actual && !/^(UPDATE:[a-f\d]{24}|INSERT:history-case-[A-Za-z\d_-]{24})$/i.test(actual)) throw Error();
+            selection = actual;
+            if (selection) url.searchParams.set('selection', selection);
+            if (!nextForm && nextEditor?.dataset.noCorrections === 'true' && !nextCase?.querySelector('#proposalSelection') &&
+                id === serial && scopeContext && page?.dataset.scopeContext === scopeContext && page.dataset.editorUrl === editorUrl.pathname)
+                return { nextCase: document.importNode(nextCase, true), nextEditor: document.importNode(nextEditor, true), url };
+        }
         const exportUrl = new URL(editorUrl); exportUrl.pathname = exportUrl.pathname.replace(/history-proposal-editor$/, 'history-proposal.xlsx');
         if (selection) exportUrl.searchParams.set('selection', selection);
         if (id !== serial || !scopeContext || page?.dataset.scopeContext !== scopeContext || page.dataset.editorUrl !== editorUrl.pathname ||

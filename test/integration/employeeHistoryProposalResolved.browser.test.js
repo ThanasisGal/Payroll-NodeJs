@@ -8,7 +8,7 @@ const F = require('../fixtures/employeeHistoryResolvedProposal');
 const A = require('../../server/services/ergazomenoi/employeeHistoryAutomaticReconstructionApplyContract');
 const P = require('../../server/services/ergazomenoi/employeeHistoryApprovedProposalContract');
 
-test('Chromium: νέα φόρτωση χωρίς επιλογή, σωστή αρίθμηση και χωριστές ολοκληρωμένες εγγραφές', { timeout: 60000 }, async () => {
+test('Chromium: νέα φόρτωση χωρίς επιλογή, σωστή αρίθμηση και εξαίρεση ολοκληρωμένων εγγραφών', { timeout: 60000 }, async () => {
     forbidRealSettlementMongo(mock);
     const data = F.resolvedProposalFixture(), audit = F.approveSyntheticEdition(data);
     const Archive = require('../../server/services/ergazomenoi/employeeHistoryArchiveStateService');
@@ -44,9 +44,11 @@ test('Chromium: νέα φόρτωση χωρίς επιλογή, σωστή αρ
         assert.match(await page.locator('.proposal-context').textContent(), /Περίπτωση 1 από 1/);
         assert.equal(await page.locator('#proposalSelection option[value^="INSERT:"]').count(), 0);
         const completed = page.locator('optgroup[label="Εγκεκριμένες — Ολοκληρωμένες εγγραφές"]');
-        assert.match(await completed.textContent(), /Εγγραφή 0001/);
+        assert.equal(await completed.count(), 0);
+        assert.equal(await page.locator(`#proposalSelection option[value="UPDATE:${data.completeHistoryRows[0]._id}"]`).count(), 0);
 
-        await page.locator('#proposalSelection').selectOption(`UPDATE:${data.completeHistoryRows[0]._id}`);
+        // A retained approval remains directly inspectable, but is not a correction choice.
+        await page.goto(`${url}?selection=UPDATE:${data.completeHistoryRows[0]._id}`);
         await page.waitForFunction(() => document.getElementById('proposalActiveCase').textContent.includes('Εγκεκριμένη — Ολοκληρωμένη:'));
         assert.match(await page.locator('.proposal-context').textContent(), /^Επιλεγμένη εγγραφή/);
         assert.match(await page.locator('#proposalCaseCounts').textContent(), /Ενεργές εκκρεμότητες: 1/);
@@ -82,7 +84,9 @@ test('Chromium: νέα φόρτωση χωρίς επιλογή, σωστή αρ
         await page.goto(url);
         assert.match(await page.locator('#proposalCaseCounts').textContent(), /Ενεργές εκκρεμότητες: 0.*Ολοκληρωμένες εγγραφές: 1/);
         assert.doesNotMatch(await page.locator('#proposalActiveCase').textContent(), /Ανοιχτή περίπτωση:/);
-        assert.equal(await page.locator('#historyProposalEditor').count(), 0);
+        assert.equal(await page.locator('#historyProposalEditor').count(), 1);
+        assert.equal(await page.locator(`#proposalSelection option[value="UPDATE:${data.completeHistoryRows[0]._id}"]`).count(), 0);
+        assert.equal(await page.locator('#proposalSelection option[value^="UPDATE:"]').count(), 2);
         assert.equal(await page.locator('#proposalSelection option[value^="INSERT:"]').count(), 0);
         assert.equal(A.stringify(h.state), completedState);
         assert.equal(audit.diagnostics.rowApproval.status, 'APPROVED_RESOLVED');
