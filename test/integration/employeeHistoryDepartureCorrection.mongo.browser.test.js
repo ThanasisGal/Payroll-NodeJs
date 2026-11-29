@@ -176,6 +176,17 @@ test('Διόρθωση αποχώρησης: Editor/XLSX, εγκρίσεις κ�
         assert.equal(await f.snapshot(), before);
         await submit(f, { [C.DEPARTURE]: imported.editorValues.values.find(item => item.fieldId === C.DEPARTURE).value });
     });
+    await t.test('XLSX με ρητή διόρθωση αποδεδειγμένης λήξης: ίδιοι κανόνες με τον Editor', async () => {
+        const f = await fixture({ clamp: true }), input = await f.input(), selection = `UPDATE:${f.history[0]._id}`;
+        const baseline = await X.buildEmployeeHistoryProposalWorkbook(input, f.catalogs, { selection });
+        const proposal = await approvedProposalBody(f, { values: { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02' } });
+        E.applyLocalCompletion(baseline, proposal.completion, f.req, f.catalogs);
+        const imported = await I.previewEmployeeHistoryProposalImport({ buffer: await X.serializeEmployeeHistoryProposalWorkbook(baseline.workbook), input, catalogs: f.catalogs, req: f.req });
+        const values = Object.fromEntries(imported.editorValues.values.filter(item => [C.DEPARTURE, C.END].includes(item.fieldId)).map(item => [item.fieldId, item.value]));
+        assert.deepEqual(values, { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02' });
+        const { result } = await submit(f, values);
+        assert.equal(result.selectedCaseStatus, Row.STATUS);
+    });
     await t.test('Chromium: πραγματικό πεδίο ημερομηνίας, προσαρμογή πλάτους και πλήρης διαδρομή έως Reconcile', async () => {
         const f = await fixture(), service = create(f.dependencies), http = await startApprovedProposalHttp(f, service);
         const browser = await chromium.launch({ headless: true });

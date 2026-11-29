@@ -184,6 +184,7 @@ async function previewEmployeeHistoryProposalImport({ buffer, input, catalogs, r
             !sameValue(entry.canonicalField, reviewed?.[entry.canonicalField], value.raw))
             .map(([entry, value]) => [entry.canonicalField, value.raw]));
         patch[C.DEPARTURE] = departure;
+        if (Object.hasOwn(patch, C.END)) patch[C.END] = require('../../utils/ergazomenoi/employmentProfileContract').calendarDate(patch[C.END]);
         await require('./employeeHistoryProposalDepartureService').loadAuditContext(input, input.historyAuditModel);
         try { require('./employeeHistoryProposalDepartureService').prepare({ input, original: reviewed,
             candidate: { ...reviewed, ...patch }, patch, evidence: [...answers].find(([entry]) => entry.role === 'EVIDENCE')?.[1].raw }); }
