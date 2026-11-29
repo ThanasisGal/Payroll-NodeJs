@@ -110,11 +110,13 @@ function createEmployeeHistoryReconstructionPreviewController({ employeeModel = 
                     settlementPreview: supportedDecision ? settlementPreview : {
                         state: 'unknown', previewOnly: true, questions: [], assumptions: [], actions: [] } });
             }
-            const plan = planner({ scope, currentEmployee: employee, completeHistoryRows: history });
+            const archiveAudits = await require('../../services/ergazomenoi/employeeHistoryArchiveStateService')
+                .loadArchives({ scope, currentEmployee: employee }, historyModel.db?.models?.EmployeeHistoryRepairAudit);
+            const plan = planner({ scope, currentEmployee: employee, completeHistoryRows: history, archiveAudits });
             const catalogs = await loadCatalogs();
-            return res.json({ success: true, preview: project({ plan, completeHistoryRows: history, catalogs, scope, currentEmployee: employee }),
+            return res.json({ success: true, preview: project({ plan, completeHistoryRows: history, catalogs, scope, currentEmployee: employee, archiveAudits }),
                 ...(!isNoOp(plan) && ['PLANNED', 'REVIEW_REQUIRED'].includes(plan.status) ? { previewToken:
-                    buildAutomaticReconstructionPreviewToken({ scope, currentEmployee: employee, completeHistoryRows: history, plan,
+                    buildAutomaticReconstructionPreviewToken({ scope, currentEmployee: employee, completeHistoryRows: history, plan, archiveAudits,
                         actorUserId: req.session.userId }) } : {}) });
         } catch (error) {
             // No response bodies, employee values, scope, cookies or exceptions

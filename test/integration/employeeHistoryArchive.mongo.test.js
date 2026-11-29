@@ -148,7 +148,7 @@ test('Αρχειοθέτηση διαχείρισης σε ιδιόκτητη α
         assert.deepEqual(compute((await f.input()).completeHistoryRows), calculatedBefore);
         assert.equal((await db.historyModel.find(f.scope).lean()).length, f.history.length);
     });
-    await t.test('Ελλιπής εγγραφή: διαχειριστικά ολοκληρωμένη χωρίς πιστοποίηση τιμών, νέες ελλείψεις αυστηρές', async () => {
+    await t.test('Διαγραφή ελλιπούς περιόδου: παύει ο έλεγχος τιμών της, αλλά το πραγματικό κενό παραμένει ορατό', async () => {
         const f = await seedApprovedProposal(db);
         await db.historyModel.collection.updateOne({ _id: f.history[0]._id }, { $unset: { kpk: 1, krathsh_01: 1 }, $set: { nomimosMisthos: 0, pragmatikosMisthos: 0 } });
         const i = await input(f, db), raw = Validation.inspectEmployeeHistorySave({ scope: i.scope, currentEmployee: i.currentEmployee, historyRows: i.completeHistoryRows });
@@ -157,13 +157,16 @@ test('Αρχειοθέτηση διαχείρισης σε ιδιόκτητη α
         const fresh = await input(f, db);
         const managed = Validation.inspectEmployeeHistorySave({ scope: fresh.scope, currentEmployee: fresh.currentEmployee,
             historyRows: fresh.completeHistoryRows, approvedHistoryInput: fresh });
-        assert.equal(managed.status, 'MANAGEMENT_RESOLVED', JSON.stringify(managed.issues));
-        assert.deepEqual(managed.verification, Validation.inspectEmployeeHistorySave({ scope: fresh.scope, currentEmployee: fresh.currentEmployee, historyRows: fresh.completeHistoryRows, includeIssueDetails: true }).verification);
+        assert.equal(managed.status, 'LEGACY_REVIEW_REQUIRED', JSON.stringify(managed.issues));
+        assert.ok(managed.issues.every(issue => issue.reason === 'HISTORY_COVERAGE_MISSING'));
+        assert.equal(managed.verification.coverageGaps[0].from, '2026-01-01');
+        assert.equal(managed.verification.coverageGaps[0].to, '2026-01-31');
         assert.equal(managed.historyCertified, false);
-        assert.equal(State.managementPreview(fresh).managementResolved, true);
+        assert.equal(State.managementPreview(fresh).managementResolved, false);
         const cases = require('../../server/services/ergazomenoi/employeeHistoryProposalCaseService')
             .selectEmployeeHistoryProposalCase(fresh, { status: 'REVIEW_REQUIRED' });
-        assert.equal(cases.total, 0);
+        assert.ok(cases.cases.some(item => item.operation === 'INSERT' && item.period.from === '2026-01-01'));
+        assert.ok(!cases.cases.some(item => item.sourceHistoryIds.includes(String(f.history[0]._id))));
         const altered = fresh.completeHistoryRows.map((row, index) => index === 1 ? { ...row, mo_oron_hmerhsias_ergasias: -3 } : row);
         const invalid = Validation.inspectEmployeeHistorySave({ scope: fresh.scope, currentEmployee: fresh.currentEmployee,
             historyRows: altered, approvedHistoryInput: fresh });
@@ -178,7 +181,7 @@ test('Αρχειοθέτηση διαχείρισης σε ιδιόκτητη α
         const saved = await W.writeEmployeeMaintenance({ ...f.dependencies, scope: f.scope, employeeId: String(f.employee._id), actorUserId: String(f.actor),
             maintenance: { employeeChanges: { thlefono: '2101234567' } } });
         assert.equal(saved.employeeUpdated, true);
-        assert.equal(saved.historyStatus, 'MANAGEMENT_RESOLVED');
+        assert.equal(saved.historyStatus, 'LEGACY_REVIEW_REQUIRED');
         assert.equal(saved.externalActionsAllowed, true);
         const mock = require('../fixtures/employeeHistoryArchiveErganiMock').mockArchiveErgani();
         const uploaded = await mock.upload({ submissionCode: 'MA', payload: { syntheticEmployee: String(f.employee._id) },
@@ -236,9 +239,11 @@ test('Αρχειοθέτηση διαχείρισης σε ιδιόκτητη α
         const planner = require('../../server/services/ergazomenoi/employeeHistoryAutomaticReconstructionPlannerService').planEmployeeHistoryAutomaticReconstruction;
         const plan = planner(state);
         const token = A.buildAutomaticReconstructionPreviewToken({ ...state, plan, actorUserId: String(f.actor) });
-        await require('../../server/services/ergazomenoi/employeeHistoryAutomaticReconstructionApplyService').applyEmployeeHistoryAutomaticReconstruction({
+        const before = await f.snapshot();
+        await assert.rejects(require('../../server/services/ergazomenoi/employeeHistoryAutomaticReconstructionApplyService').applyEmployeeHistoryAutomaticReconstruction({
             ...f.dependencies, scope: f.scope, employeeId: String(f.employee._id), actorUserId: String(f.actor),
-            previewToken: token, approvalAccepted: true });
+            previewToken: token, approvalAccepted: true }), e => e.code === 'EMPLOYEE_SAVE_HISTORY_NOT_CLEAN');
+        assert.equal(await f.snapshot(), before);
         const after = await input(f, db);
         assert.deepEqual(after.completeHistoryRows, state.completeHistoryRows);
         assert.equal(State.visibleRows(after).length, f.history.length - 1);

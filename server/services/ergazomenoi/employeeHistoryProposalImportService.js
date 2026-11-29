@@ -88,6 +88,7 @@ function affectedPeriod(candidate, original, operation) {
         to: operation === 'UPDATE' ? !oldTo || !to ? null : [oldTo, to].sort().at(-1) : to };
 }
 function validateCandidate(input, baseline, answers) {
+    input = { ...input, completeHistoryRows: require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows };
     const selected = baseline.caseSelection.selectedCase;
     const original = input.completeHistoryRows.find(row => String(row._id) === selected.targetHistoryId);
     const candidate = buildProposalCandidate(input, baseline, answers);

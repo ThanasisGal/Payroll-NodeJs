@@ -114,7 +114,8 @@ function createSyntheticSettlementStore({ actor, permission, enriched = true, re
     };
     const companyModel = Object.freeze({ findOne(filter) { return query(() =>
         String(filter._id) === String(input.scope.company_kod) && filter.team === input.scope.team
-            ? { _id: input.scope.company_kod, team: input.scope.team } : null); } });
+            ? { _id: input.scope.company_kod, team: input.scope.team, kod: '9999',
+                users: actor ? [String(actor._id)] : [] } : null); } });
     const deps = Object.freeze({ ...db.deps, connection, userModel, privilegeModel, companyModel,
         referenceChecker, auditCollectionChecker: async () => failure !== 'AUDIT_MISSING' });
     Object.freeze(deps.employeeModel); Object.freeze(deps.historyModel); Object.freeze(deps.auditModel);

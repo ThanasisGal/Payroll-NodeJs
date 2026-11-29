@@ -173,7 +173,7 @@ test('PR406: final preflight of unchanged legacy employee uses read-only NO_OP, 
     assert.equal(db.events.some(e => ['fence', 'write'].includes(e.type)), false);
 });
 
-test('PR406: selected contract document never uses the NO_OP preflight shortcut', async () => {
+test('SUPER RULE: ανεξάρτητο έγγραφο χωρίς νέους ιστορικούς όρους δεν αποκλείεται από παλιές εκκρεμότητες', async () => {
     const d = F.data();
     const db = store([{ employee: d.currentEmployee, history: d.completeHistoryRows }], { cloneFn: clone });
     const before = db.state();
@@ -183,7 +183,10 @@ test('PR406: selected contract document never uses the NO_OP preflight shortcut'
         externalIntent: { create_contract: true, isPermanent: true, erganiUploadMethod: 'xml' },
         maintenance: { employeeChanges: {}, submittedEmployeeFields: [], historyChanges: {},
             submittedHistoryChanges: {}, submittedProfileFields: [], submittedFormValues: {} } });
-    assert.equal(result.preflight, true);
+    assert.equal(result.employeeUpdated, false);
+    assert.equal(result.historyUpdated, false);
+    assert.equal(result.externalActionsAllowed, true);
+    assert.equal(result.historyStatus, 'LEGACY_REVIEW_REQUIRED');
     assert.deepEqual(db.state(), before);
     assert.equal(db.events.some(e => ['fence', 'write'].includes(e.type)), false);
 });

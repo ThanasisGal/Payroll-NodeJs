@@ -48,15 +48,8 @@ function inspectEmployeeHistoryProposedRowSave(row) {
 function inspectEmployeeHistorySave({ scope, currentEmployee, historyRows, includeIssueDetails = false,
     approvedHistoryInput = null }) {
     const Archive = require('./employeeHistoryArchiveStateService');
-    if (Archive.archives(approvedHistoryInput).length) {
-        const raw = inspectEmployeeHistorySave({ scope, currentEmployee, historyRows, includeIssueDetails: true,
-            approvedHistoryInput: { ...approvedHistoryInput, archiveAudits: [] } });
-        const preserved = new Set([...Archive.archivedIds(approvedHistoryInput),
-            ...(approvedHistoryInput.approvedHistoryDecisions || []).map(audit => audit.diagnostics.targetHistoryId)]);
-        const physical = new Map(approvedHistoryInput.completeHistoryRows.map(row => [String(row._id), row]));
-        return Archive.managementInspection({ ...approvedHistoryInput, currentEmployee,
-            completeHistoryRows: historyRows.map(row => preserved.has(String(row._id)) ? physical.get(String(row._id)) : row) }, raw);
-    }
+    const archived = approvedHistoryInput ? Archive.archivedIds(approvedHistoryInput) : new Set();
+    if (archived.size) historyRows = historyRows.filter(row => !archived.has(String(row._id)));
     const approval = require('./employeeHistoryMaintenanceApprovalService');
     const approvedHistoryRows = approval.approvedMaintenanceRows(approvedHistoryInput, historyRows);
     const canonicalCurrent = approval.canonicalMaintenanceEmployee(approvedHistoryInput, historyRows, currentEmployee);
@@ -71,6 +64,10 @@ function inspectEmployeeHistorySave({ scope, currentEmployee, historyRows, inclu
             item.eventTypes?.length && item.eventTypes.every(type => ['HIRE', 'LEGACY_TECHNICAL', 'DEPARTURE'].includes(type)))
             .map(item => item.historyId));
         for (const row of historyRows.filter(row => !isInactiveHistoryRow(row))) {
+            const hire = calendarDate(row[C.HIRE]), from = calendarDate(row[C.START]), until = calendarDate(row[C.END]);
+            if (from && hire && from < hire || from && until && until < from)
+                issues.push({ reason: 'INVALID_TEMPORAL_DATE', historyId: String(row._id), sequence: row.aa_eggrafhs,
+                    field: C.START, label: labels[C.START], from: row[C.START], until: row[C.END] });
             if (approvedHistoryRows.has(row)) continue;
             if (nonProfiles.has(String(row._id)) && !row[C.START]) continue;
             issues.push(...requiredProfileIssues(row));
@@ -108,8 +105,10 @@ function inspectEmployeeHistorySave({ scope, currentEmployee, historyRows, inclu
                 issues.push({ reason: 'ACTIVE_PERIOD_NOT_OPEN', historyId: String(latest._id), from: latest[C.START], until: latest[C.END] });
         }
     } catch (error) { issues.push({ reason: error.code || 'HISTORY_VALIDATION_FAILED' }); }
-    return { status: checked.status === 'CLEAN' && issues.length === 0 ? 'CLEAN' : 'LEGACY_REVIEW_REQUIRED',
+    const clean = checked.status === 'CLEAN' && issues.length === 0;
+    return { status: clean ? archived.size ? 'MANAGEMENT_RESOLVED' : 'CLEAN' : 'LEGACY_REVIEW_REQUIRED',
         accessMode: checked.status === 'CLEAN' && issues.length === 0 ? 'NORMAL' : 'READ_ONLY',
+        ...(archived.size ? { managementResolved: clean, historyCertified: false, archivedFindingCount: archived.size } : {}),
         cleanupRequired: !checked.canonicalIdempotent, issues, verification: checked };
 }
 

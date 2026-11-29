@@ -128,12 +128,22 @@ function physicalMaintenanceRows(input, historyRows) {
         ...before.decisions.map(audit => audit.diagnostics.targetHistoryId),
         ...before.atomicBoundaries.map(boundary => boundary.priorHistoryId)
     ]);
+    const archived = require('./employeeHistoryArchiveStateService').archivedIds(input);
+    for (const key of archived) protectedIds.delete(key);
     for (const key of protectedIds) if (!historyRows.some(row => id(row) === key)) throw immutableFailure();
-    return historyRows.map(row => {
+    const restored = historyRows.map(row => {
         if (!protectedIds.has(id(row))) return row;
         if (!A.equal(source(row), source(projected.get(id(row))))) throw immutableFailure();
         return physical.get(id(row));
     });
+    // Deletion retires an event for new checks; it never queues a DELETE of its
+    // preserved physical source when a different active event is written.
+    for (const key of archived) {
+        const row = restored.find(row => id(row) === key);
+        if (row && !A.equal(source(row), source(physical.get(key)))) throw immutableFailure();
+        if (!row) restored.push(physical.get(key));
+    }
+    return restored;
 }
 
 module.exports = { loadMaintenanceApprovalInput, maintenanceHistoryState,

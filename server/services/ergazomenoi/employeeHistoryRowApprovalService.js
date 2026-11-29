@@ -118,7 +118,7 @@ async function prepare({ input, baseline, completions, original, dependencies: d
     const hasReferences = Object.values(referenceEvidence).some(value => Array.isArray(value) && value.length);
     const bounded = oldPeriod.from && oldPeriod.to && period.from && period.to;
     const protectedPeriod = protection.uncertain || protection.controls.some(row => row.status !== 'OPEN' || row.active_calculation_id) || protection.snapshots.length;
-    const ambiguous = input.completeHistoryRows.some(row => String(row._id) !== String(original?._id) &&
+    const ambiguous = require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows.some(row => String(row._id) !== String(original?._id) &&
         (!day(effectiveStart(row)) || day(effectiveStart(row)) <= (affected.to || '9999-12-31') &&
             (!day(effectiveEnd(row)) || day(effectiveEnd(row)) >= (affected.from || '0001-01-01'))));
     if (inserting && (protectedPeriod || hasReferences)) throw P.failure('PERIOD_PROTECTED');

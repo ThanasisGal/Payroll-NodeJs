@@ -37,14 +37,17 @@ function selectEmployeeHistoryProposalCase(input, plan, inspection, selection = 
     if (typeof selection !== 'string' || selection && !/^(UPDATE:[a-f\d]{24}|INSERT:history-case-[A-Za-z\d_-]{24})$/i.test(selection))
         throw Object.assign(new Error('INVALID_LOCAL_PROPOSAL_SELECTION'), { statusCode: 400 });
     const business = proposalHistoryState(input);
-    inspection = business.decisions.length || !inspection ? inspectEmployeeHistorySave({
-        scope: input.scope, currentEmployee: input.currentEmployee, historyRows: business.historyRows }) : inspection;
+    inspection = business.decisions.length || !inspection || input.archiveAudits?.length ? inspectEmployeeHistorySave({
+        scope: input.scope, currentEmployee: input.currentEmployee, historyRows: business.historyRows,
+        approvedHistoryInput: input }) : inspection;
     const approvedIds = new Set(business.decisions.map(audit => audit.diagnostics.targetHistoryId));
+    const canonicalCurrent = require('./employeeHistoryMaintenanceApprovalService')
+        .canonicalMaintenanceEmployee(input, business.historyRows, input.currentEmployee);
     const rows = semanticHistoryRows(business.historyRows).slice().sort(recordOrder), byId = new Map(rows.map(row => [id(row), row]));
     let gaps = [], canonical;
     try {
         gaps = employeeHistoryCoverageGaps({ currentEmployee: input.currentEmployee, historyRows: business.historyRows });
-        canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: input.currentEmployee,
+        canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: canonicalCurrent,
             historyRows: business.historyRows, strictProfileEvidence: true });
     } catch (error) { canonical = { status: 'TRUE_AMBIGUITY', diagnostics: { reason: error.code || 'INVALID_TEMPORAL_DATE' } }; }
     const cases = new Map();
@@ -180,8 +183,9 @@ function selectEmployeeHistoryProposalCase(input, plan, inspection, selection = 
         inspection.status === 'CLEAN' && plan.status === 'CLEAN' && plan.noOp;
     const selectedCase = explicitlySelected || (clean || unresolvedScope ? null : candidates[0] || null);
     const status = clean ? 'NO_CORRECTION' : selectedCase ? 'SELECTED' : 'REVIEW_REQUIRED';
-    const managementDone = !selectedCase && Archive.archives(input).length > 0 && !candidates.length && !reviewFindings.length;
-    const diagnostic = managementDone ? 'Δεν υπάρχουν ανοιχτές εκκρεμότητες Ιστορικού. Οι αρχειοθετημένες εγγραφές δεν εμφανίζονται προς επεξεργασία και διατηρούν την ιστορική ισχύ τους. Η αρχειοθέτηση δεν επιβεβαιώνει την ορθότητα των τιμών.' :
+    const managementDone = !selectedCase && !unresolvedScope && Archive.validArchives(input).length > 0 &&
+        inspection.managementResolved === true && !candidates.length && !reviewFindings.length;
+    const diagnostic = managementDone ? 'Δεν υπάρχουν ανοιχτές εκκρεμότητες Ιστορικού. Οι διαγραμμένες εγγραφές εξαιρούνται από τους νέους ελέγχους. Τα πρωτότυπα και οι παλιές αναφορές τους διατηρούνται. Η διαγραφή δεν επιβεβαιώνει την ορθότητα των τιμών.' :
         clean ? 'Δεν απαιτείται διόρθωση' : selectedCase ? null :
         (business.decisions.length && !candidates.length && !unresolvedScope
             ? `Οι εγκεκριμένες εγγραφές έχουν ολοκληρωθεί. Δεν υπάρχει άλλη εκκρεμής έγκριση ΠΡΙΝ/ΜΕΤΑ.${reviewFindings.length ? ` Παραμένουν ${reviewFindings.length} ξεχωριστά ευρήματα συμφωνίας που δεν απαιτούν επανέγκριση των ίδιων εγγραφών.` : ''} Η έγκριση εγγραφής είναι ανεξάρτητη από την πιστοποίηση ολόκληρου του Ιστορικού.`

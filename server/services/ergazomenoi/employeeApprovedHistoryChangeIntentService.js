@@ -70,7 +70,7 @@ function planApprovedHistoryChangeIntent(input, request) {
         if (request.targetHistoryId != null) return status('NEW_EVENT_CANNOT_REWRITE_AN_EXISTING_ROW');
         const approved = assessApprovedMaintenanceBaseline(input, {
             effectiveFrom, weekDays: correctedTerms[DAYS], profileChanges: changedProfile });
-        if (!approved.priorFindingsResolved) return status('UNRESOLVED_PREEXISTING_FINDINGS', {
+        if (!approved.priorFindingsResolved && !approved.priorGapsPreserved) return status('UNRESOLVED_PREEXISTING_FINDINGS', {
             pendingCaseCount: approved.pendingCaseCount, reviewFindingCount: approved.reviewFindingCount });
         if (approved.newVersionPlanningStatus !== 'ELIGIBLE_FOR_FURTHER_VERSION_PLANNING')
             return status(approved.newVersionPlanningStatus);

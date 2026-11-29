@@ -230,11 +230,16 @@ test('normal export loads catalogs even without schedule evidence, without any f
     let reads = 0;
     const loader = mock.method(require('./employeeHistoryCorrectionCatalogService'), 'loadEmployeeHistoryCorrectionCatalogs', async () => { reads++; return F.catalogs; });
     t.after(() => loader.mock.restore());
-    const h = await startSettlementHarness({ fixture: acceptanceBWithInitialGap(), realHttp: true, normal: true, enriched: false });
+    const fixture = acceptanceBWithInitialGap();
+    const h = await startSettlementHarness({ fixture, actor: {
+        ...require('../../../test/fixtures/employeeHistorySettlementHttpHarness').ACTOR, team: fixture.scope.team
+    }, realHttp: true, normal: true, enriched: false });
     try {
         const before = A.stringify(h.db.state()), response = await fetch(`${h.origin}/api/ergazomenoi/${h.initial.employeeId}/history-proposal.xlsx`);
         assert.equal(response.status, 200); assert.equal(reads, 1); assert.equal(A.stringify(h.db.state()), before);
         assert.equal(h.db.events.some(event => ['write', 'commit', 'fence'].includes(event.type)), false);
+        h.actor.team = 'OTHER'; assert.equal((await fetch(`${h.origin}/api/ergazomenoi/${h.initial.employeeId}/history-proposal.xlsx`)).status, 403);
+        h.actor.team = fixture.scope.team;
         h.actor.situation = 'I'; assert.equal((await fetch(`${h.origin}/api/ergazomenoi/${h.initial.employeeId}/history-proposal.xlsx`)).status, 403);
     } finally { await h.close(); }
 });

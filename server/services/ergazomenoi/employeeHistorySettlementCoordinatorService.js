@@ -441,6 +441,7 @@ function cycleProposal(input, catalogs, selected) {
 }
 
 function coordinateEmployeeHistorySettlement(input = {}, { catalogs = {}, businessDecision = input.businessDecision } = {}) {
+    if (Array.isArray(input.completeHistoryRows)) input = require('./employeeHistoryArchiveStateService').activeCheckInput(input);
     // Answers belong to this coordinator, not to another solver's envelope.
     const { businessDecision: ignoredDecision, ...evidenceInput } = input;
     input = evidenceInput;

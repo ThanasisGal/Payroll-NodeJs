@@ -715,7 +715,9 @@ async function executeFinalMutationPlan({ physicalPlan, currentBefore, currentPa
             throw A.failure('BOUNDARY_FAILED');
         }
         require('./employeeHistorySaveValidationService').assertEmployeeHistorySaveClean({
-            scope: filter, currentEmployee: currentBefore, historyRows: physicalPlan.expectedRows });
+            scope: filter, currentEmployee: currentBefore,
+            historyRows: maintenanceHistoryState(approvedHistoryInput, physicalPlan.expectedRows, currentBefore).historyRows,
+            approvedHistoryInput });
         if (!await auditCollectionChecker({ connection })) throw A.failure('AUDIT_UNAVAILABLE', 503);
         for (const update of physicalPlan.rowsToUpdate) {
             let partition;
@@ -741,10 +743,11 @@ async function executeFinalMutationPlan({ physicalPlan, currentBefore, currentPa
         if (!A.equal(currentBefore, persistedCurrent) ||
             !A.equal(A.ordered(physicalPlan.expectedRows), A.ordered(persistedHistory))) throw A.failure('FINAL_VERIFICATION_FAILED');
         const finalPlan = planEmployeeHistoryAutomaticReconstruction({ scope: filter,
-            currentEmployee: persistedCurrent, completeHistoryRows: persistedHistory });
+            currentEmployee: persistedCurrent, completeHistoryRows: persistedHistory,
+            archiveAudits: approvedHistoryInput?.archiveAudits || [] });
         if (!A.isNoOp(finalPlan) || finalPlan.rowDiffs.length) throw A.failure('FINAL_VERIFICATION_FAILED');
         const historyStatus = A.historyCompletionStatus({ scope: filter, currentEmployee: persistedCurrent,
-            completeHistoryRows: persistedHistory, plan: finalPlan });
+            completeHistoryRows: persistedHistory, plan: finalPlan, archiveAudits: approvedHistoryInput?.archiveAudits || [] });
         return { success: true, applied: true, changedRows: physicalPlan.rowsToUpdate.length,
             changedFields: automaticReconstructionPlan.rowDiffs.length,
             historyStatus, message: A.historyCompletionMessage(historyStatus, true) };
@@ -2761,7 +2764,8 @@ async function writeEmployeeEmploymentProfile({ scope, input = {}, effectiveFrom
                 employee = { ...newEmployee, ...filter, ...currentUpdate };
             }
             const record = { ...historyPatch, ...filter, ...snapshot,
-                ...nextHistoryInsertIdentity(rows, historyModel),
+                ...nextHistoryInsertIdentity(planningState?.retainedHistoryRows
+                    ? [...rows, ...planningState.retainedHistoryRows] : rows, historyModel),
                 afora_proslhpsh: !current || rehireOperation || draftFinalization };
             if (mutationPlan && rows.length === 0 && current) {
                 for (const field of T.STANDARD_FIELDS) {
@@ -4926,8 +4930,9 @@ async function repairEmployeeLegacyOpenCycles({ scope, employeeId,
 }
 // Automatic reconstruction retains the sole physical write boundary above.
 // Callers must acquire the existing Employee fence and authorize every row.
-async function executeEmployeeHistoryAutomaticReconstructionPlan(options) {
-    return executeFinalMutationPlan({ ...options, controlledAutomaticReconstruction: true, currentPatch: {} });
+async function executeEmployeeHistoryAutomaticReconstructionPlan({ approvedHistoryInput = null, ...options }) {
+    return executeFinalMutationPlan({ ...options, [MAINTENANCE_APPROVAL]: approvedHistoryInput,
+        controlledAutomaticReconstruction: true, currentPatch: {} });
 }
 
 // A sealed, freshly authorized single-case proposal. This path deliberately
@@ -4947,7 +4952,8 @@ async function planEmployeeMaintenance({ request, current, history, session, dep
     const { scope, employeeId } = request;
     const physicalHistory = history;
     history = maintenanceHistoryState(approvedHistoryInput, history, current).historyRows;
-    const state = { current, history, canonicalize: true, reconstructionPreservesHistory: reconstructed, executionSteps: [],
+    const state = { current, history, retainedHistoryRows: physicalHistory,
+        canonicalize: true, reconstructionPreservesHistory: reconstructed, executionSteps: [],
         normalizeCurrentPatch(patch) {
             if (!dependencies.employeeModel.schema?.path) return patch;
             return Object.fromEntries(Object.entries(patch).flatMap(([field, value]) => {
@@ -4977,6 +4983,13 @@ async function planEmployeeMaintenance({ request, current, history, session, dep
         throw failure('EMPLOYEE_HISTORY_MANUAL_REVIEW_REQUIRED');
     }
     if (!history.length) {
+        if (physicalHistory.length && require('./employeeHistoryArchiveStateService').archivedIds(approvedHistoryInput).size) {
+            // Retired originals are not permission to recreate their terms from
+            // today's master. A missing active baseline needs explicit evidence.
+            throw require('./employeeHistorySaveValidationService').historySaveFailure({
+                issues: [{ reason: 'HISTORY_COVERAGE_MISSING' }], verification: { coverageGaps: [{
+                    from: current.hmeromhnia_proslhpshs, to: current.hmeromhnia_apoxorhshs }] } });
+        }
         // An imported Employee's first baseline uses persisted historical facts,
         // not a full-form echo. Build it in memory before the lifecycle plan.
         const baseline = Object.fromEntries(Object.entries(current).filter(([field]) => HISTORY_CURRENT_FIELDS.has(field)));
@@ -5371,7 +5384,7 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
         return true;
     };
     const historyProblem = state => {
-        if (state.approvedHistoryInput?.archiveAudits?.length && inspectMaintenance(state).managementResolved) return true;
+        if (require('./employeeHistoryArchiveStateService').validArchives(state.approvedHistoryInput).length) return true;
         const disposition = require('./employeeMaintenanceHistorySafetyService')
             .inspectPersistedEmployeeMaintenanceHistory({ scope, currentEmployee: state.current,
                 historyRows: businessHistory(state) });
@@ -5622,8 +5635,7 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                     intent.maintenance.historyChanges, intent.maintenance.submittedHistoryChanges, patch]
                     .every(values => Object.entries(values || {}).every(([field, value]) =>
                         !historical.has(field) || departureMaintenanceValuesEqual(field, value, state.current[field])));
-                if (independent && state.approvedHistoryInput?.archiveAudits?.length &&
-                    inspectMaintenance(state).managementResolved === true) return true;
+                if (independent) return true;
                 if (Object.entries(request.externalIntent || {}).some(([field, value]) =>
                     !['isPermanent', 'erganiUploadMethod'].includes(field) &&
                     value !== false && value != null && value !== '')) return false;
@@ -6004,7 +6016,7 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                         historyChangedRows: 0, historyAlreadyClean: false, ambiguousHistoryPreserved: !storedInspection.managementResolved,
                         historyStatus: storedInspection.managementResolved ? 'MANAGEMENT_RESOLVED' : 'LEGACY_REVIEW_REQUIRED',
                         historyAccessMode: storedInspection.managementResolved ? 'NORMAL' : 'READ_ONLY',
-                        externalActionsAllowed: storedInspection.managementResolved,
+                        externalActionsAllowed: true,
                         historyPreservationReason: { code: historyPreservationCode || 'HISTORY_REVIEW_REQUIRED',
                             message: 'Ο έλεγχος διατήρησε το Ιστορικό χωρίς μεταβολή. Δεν αποθηκεύτηκε καμία αλλαγή. ' +
                                 '1. Ελέγξτε τις αναφερόμενες περιόδους και επαναφορτώστε τα στοιχεία πριν από ιστορική μεταβολή. ' +
@@ -6040,6 +6052,10 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
             if (planned.preserveProblemHistory) {
                 const { document, patch: independent } = await validatedIndependentPatch(snapshot);
                 const managementResolved = inspectMaintenance(snapshot).managementResolved === true;
+                const independentHistory = new Set([...HISTORY_CURRENT_FIELDS, ...CURRENT_SYNC_FIELDS,
+                    ...Object.keys(IstorikoProslhpseonAllagonModel.schema.paths)]);
+                const independentAction = Object.entries(independent).every(([field, value]) => !independentHistory.has(field) ||
+                        departureMaintenanceValuesEqual(field, value, snapshot.current[field]));
                 if (!historyAlreadyClean && !(strictClosedHistory(snapshot) || strictImportedOpenHistory(snapshot))) {
                     const fields = new Set([...HISTORY_CURRENT_FIELDS, ...CURRENT_SYNC_FIELDS]);
                     const changed = Object.keys(independent).filter(field => fields.has(field) &&
@@ -6085,7 +6101,8 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                 return { employee: final.current, employeeUpdated: true, historyUpdated: false,
                     historyChangedRows: 0, ambiguousHistoryPreserved: !historyAlreadyClean && !managementResolved, historyAlreadyClean,
                     ...(managementResolved ? { historyStatus: 'MANAGEMENT_RESOLVED', historyAccessMode: 'NORMAL', externalActionsAllowed: true } :
-                        !historyAlreadyClean ? { historyStatus: 'LEGACY_REVIEW_REQUIRED', historyAccessMode: 'READ_ONLY' } : {}),
+                        !historyAlreadyClean ? { historyStatus: 'LEGACY_REVIEW_REQUIRED', historyAccessMode: 'READ_ONLY',
+                            externalActionsAllowed: independentAction } : {}),
                     ...(!historyAlreadyClean ? { historyPreservationReason: {
                         code: historyPreservationCode,
                         message: reasons[historyPreservationCode] || 'Ο έλεγχος δεν επιβεβαίωσε πλήρη και μοναδική ιστορική περίοδο για την αποθήκευση.'

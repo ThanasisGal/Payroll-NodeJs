@@ -817,6 +817,7 @@ jobs:
             "server/controllers/uploadTextTemplateController.test.js"
             "server/utils/erganh/xmlUploadReference.test.js"
             "server/services/ergazomenoi/employeeHistoryArchiveProjection.test.js"
+            "server/services/ergazomenoi/employeeDepartureDateCorrectionPlannerService.test.js"
             "server/services/ergazomenoi/employeeHistoryApprovedProposalTelemetry.test.js"
             "server/services/ergazomenoi/employeeHistoryProposalResolved.test.js"
             "server/utils/erganh/scheduleDownloadDiagnostics.test.js"

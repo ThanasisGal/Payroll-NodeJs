@@ -115,7 +115,9 @@ const ISSUE_MESSAGES = Object.freeze({
     INCONSISTENT_RECONSTRUCTED_PROFILE: 'Ορισμένα στοιχεία ωραρίου, διαλείμματος ή εγκεκριμένης ρύθμισης χρειάζονται έλεγχο.'
 });
 
-function buildEmployeeHistoryReconstructionPreview({ plan, completeHistoryRows, catalogs = {}, scope, currentEmployee }) {
+function buildEmployeeHistoryReconstructionPreview({ plan, completeHistoryRows, catalogs = {}, scope, currentEmployee, archiveAudits = [] }) {
+    completeHistoryRows = require('./employeeHistoryArchiveStateService').visibleRows({
+        scope, currentEmployee, completeHistoryRows, archiveAudits });
     const displayValue = (field, value, row) => formatValue(field, value, catalogs, row);
     const itemField = field => /^(stoixeio_symbashs|poso_symbashs|poso_symbashs_basei_oron_ergasias)_\d{2}$/.test(field);
     const itemsFor = row => contractItemsForDisplay(row,

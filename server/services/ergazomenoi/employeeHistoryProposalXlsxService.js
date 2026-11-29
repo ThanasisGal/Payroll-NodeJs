@@ -67,6 +67,7 @@ function contentHeight(row) {
 // Export is a read-only projection of the existing planner. Nothing in this
 // module allocates physical identities, writes history or grants approval.
 async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { selection = '', legacyLayout = false } = {}) {
+    const displayRows = require('./employeeHistoryArchiveStateService').visibleRows(input);
     // Legacy generation is used only to verify an uploaded v4 workbook in full.
     const UNCERTAIN = legacyLayout ? 'Παραμένει αβέβαιο' : 'Όχι';
     const CONFIRMED = legacyLayout ? 'Δηλώνω τεκμηριωμένα στοιχεία' : 'Ναι';
@@ -81,7 +82,8 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
         snapshotFingerprint: null, proposalFingerprint: null, editableCells: [], filename: null };
     }
     const inspection = inspectEmployeeHistorySave({ scope: input.scope, currentEmployee: input.currentEmployee,
-        historyRows: input.completeHistoryRows });
+        historyRows: require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows,
+        approvedHistoryInput: input });
     const finalInspection = plan.status === 'CLEAN' ? inspectEmployeeHistorySave({ scope: input.scope,
         currentEmployee: { ...input.currentEmployee, ...plan.currentPatch }, historyRows: plan.proposedRows }) : null;
     const caseSelection = selectEmployeeHistoryProposalCase(input, plan, inspection, selection);
@@ -195,7 +197,7 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
     ]);
     for (const text of [preview.message, ...(preview.actions || []), ...(preview.assumptions || []), ...(preview.choices || [])].filter(Boolean))
         summary.addRow(['Εύρημα / πρόταση του υπάρχοντος ελέγχου', String(text)]);
-    const originals = new Map(input.completeHistoryRows.map(row => [id(row), row]));
+    const originals = new Map(displayRows.map(row => [id(row), row]));
     const businessFields = [...new Set([...C.PROFILE_FIELDS, ...C.FIELD_GROUPS.TEMPORAL_SEMANTIC,
         ...C.FIELD_GROUPS.CANONICAL_METADATA])];
     if (plan.status === 'CLEAN' && finalInspection?.status === 'CLEAN' && plan.verification?.status === 'CLEAN') {
@@ -229,13 +231,13 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
         }
     }
     if (changes.rowCount === 1) changes.addRow(['Δεν υπάρχει πλήρως επαληθευμένη αλλαγή προς εφαρμογή.']);
-    for (const row of input.completeHistoryRows) history.addRow([id(row), row.aa_eggrafhs || '', day(row[C.HIRE]),
+    for (const row of displayRows) history.addRow([id(row), row.aa_eggrafhs || '', day(row[C.HIRE]),
         day(row[C.START]), day(row[C.END]), day(row[C.DEPARTURE]), row.employment_history_canonical_status || 'ACTIVE',
         String(row.employment_history_canonical_survivor_id || ''), A.hash(row), input.protectedReferenceSummary?.[id(row)]?.length ?? 'Άγνωστο']);
     function currentValue(field, conflict) {
         const canonicalField = CORRECTION_FIELD_REGISTRY.find(entry => entry.id === field.id)?.fields[0] ||
             ({ VALID_FROM: C.START, VALID_UNTIL: C.END })[field.id] || field.id;
-        const applicable = input.completeHistoryRows.filter(row => {
+        const applicable = displayRows.filter(row => {
             const from = day(row[C.START]), to = day(row[C.END]);
             return !conflict?.period || from && from <= (conflict.period.to || '9999-12-31') &&
                 (!to || to >= conflict.period.from);
@@ -254,14 +256,14 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
         if (!options.length && field.id === 'typos_orarioy') options = [
             { id: false, label: 'Σταθερό' }, { id: true, label: 'Μεταβαλλόμενο' }];
         const technicalRow = ambiguous.addRow([question.id, conflict?.conflictId || question.id,
-            input.completeHistoryRows.map(id).join('\n'), conflict?.period?.from || '', conflict?.period?.to || '',
+            displayRows.map(id).join('\n'), conflict?.period?.from || '', conflict?.period?.to || '',
             field.id, [conflict?.issue, field.label].filter(Boolean).join('\n'), null, null, UNCERTAIN]);
         const schema = { questionId: question.id, conflictId: conflict?.conflictId || null,
             fieldId: field.id, type: field.inputType || question.type, min: field.min ?? null, max: field.max ?? null,
             options: options.map(option => ({ id: option.id ?? option.value, label: option.label ?? String(option.value) })) };
         const ws = getAnswers(), isEvidence = /EVIDENCE$/.test(field.id);
-        const from = conflict?.period?.from || input.completeHistoryRows.map(row => day(row[C.START]) || day(row[C.HIRE])).filter(Boolean).sort()[0];
-        const to = conflict?.period?.to || input.completeHistoryRows.map(row => day(row[C.END]) || day(row[C.DEPARTURE]) || day(row[C.CONTRACT_END])).filter(Boolean).sort().at(-1);
+        const from = conflict?.period?.from || displayRows.map(row => day(row[C.START]) || day(row[C.HIRE])).filter(Boolean).sort()[0];
+        const to = conflict?.period?.to || displayRows.map(row => day(row[C.END]) || day(row[C.DEPARTURE]) || day(row[C.CONTRACT_END])).filter(Boolean).sort().at(-1);
         const first = !group.firstRow;
         const row = isEvidence && group.firstRow && !group.evidenceUsed ? group.firstRow : ws.addRow([
             `${greekDay(from) || 'Χωρίς έναρξη'} — ${greekDay(to) || 'Χωρίς λήξη'}`,
@@ -413,8 +415,8 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
             const confirmed = informational || ['CONTINUING', 'RECORDED', 'GAP_BOUNDARY'].includes(field.state);
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: informational ? COLORS.locked : confirmed ? COLORS.secondary : COLORS.input } };
             const missing = field.coverage.uncovered.map(periodLabel).join(', ');
-            const fieldSource = input.completeHistoryRows.find(row => id(row) === field.sourceHistoryId);
-            const laterSource = input.completeHistoryRows.find(row => id(row) === field.laterHistoryId);
+            const fieldSource = displayRows.find(row => id(row) === field.sourceHistoryId);
+            const laterSource = displayRows.find(row => id(row) === field.laterHistoryId);
             const recorded = value => value !== undefined && value !== null && value !== '' && (!Array.isArray(value) || value.length > 0);
             const needsAttention = !confirmed && (recorded(field.before) || recorded(field.after) ||
                 C.COMPATIBILITY_FIELDS.includes(field.field) || C.CRITICAL_NUMBERS.includes(field.field));
