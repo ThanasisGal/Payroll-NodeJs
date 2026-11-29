@@ -260,7 +260,7 @@ test('χειροκίνητη επιλογή μέσω HTTP επαληθεύει �
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     try {
         const before=A.stringify(h.state), page=await fetch(`${prefix}/history-proposal-editor?selection=${encodeURIComponent(selection)}`);
-        const html=await page.text(); assert.equal(page.status,200); assert.match(html,/Διόρθωση υπάρχουσας ιστορικής εγγραφής/);
+        const html=await page.text(); assert.equal(page.status,200); assert.match(html,/Επιλέξτε εγγραφή/);
         assert.match(html,/UPDATE/); assert.match(html,/proposalSelectionWarning/);
         const response=await post(selection); assert.equal(response.status,200);
         const header=response.headers.get('content-disposition');
