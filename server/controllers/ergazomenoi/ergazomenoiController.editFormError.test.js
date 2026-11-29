@@ -154,7 +154,10 @@ test('ambiguous History opens Maintenance with HTTP 200, both rows intact and no
 
     assert.equal(res.statusCode, 200);
     assert.equal(res.finished, true);
-    assert.equal(calls.auditReads.length, 1, 'verified display read is mandatory');
+    assert.deepEqual(calls.auditReads.map(filter => filter.mutationSource), [
+        require('../../services/ergazomenoi/employeeApprovedHistoryImmutableBoundaryService').OPERATION,
+        require('../../services/ergazomenoi/employeeHistoryApprovedProposalContract').OPERATION
+    ], 'verified display must read both boundaries and row approvals');
     assert.equal(res.view, 'ergazomenoi/ergazomenoi/edit');
     assert.equal(res.locals.originalEmploymentHistoryId, '');
     assert.equal(res.locals.originalEmploymentHistoryRevision, '');

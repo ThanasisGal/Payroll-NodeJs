@@ -60,6 +60,8 @@ test('Αρχειοθέτηση διαχείρισης σε ιδιόκτητη α
             sortHistoryForPresentation: require('../../server/utils/ergazomenoi/employmentHistoryPresentation').sortHistoryForPresentation,
             require(name) {
                 if (name.endsWith('/employeeHistoryArchiveStateService')) return State;
+                if (name.endsWith('/employeeApprovedHistoryDisplayProjectionService'))
+                    return require('../../server/services/ergazomenoi/employeeApprovedHistoryDisplayProjectionService');
                 if (name.endsWith('/employeeHistoryRepairAudit')) return db.auditModel;
                 throw Error('Unexpected management read dependency: ' + name);
             }

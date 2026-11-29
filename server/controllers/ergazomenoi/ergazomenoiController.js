@@ -960,7 +960,7 @@ class ergazomenoiController {
                     : inspectedHistorySave;
             const rawIstorikoData = semanticHistoryRows(persistedIstorikoData);
             const istorikoData = await enrichIstorikoRowsForDetails(sortHistoryForPresentation(require('../../services/ergazomenoi/employeeHistoryArchiveStateService')
-                .visibleRows(archiveInput, persistedIstorikoData)));
+                .visibleRows(archiveInput, historyDisplay.historyRows)));
             let originalEmploymentHistoryId = '';
             try {
                 originalEmploymentHistoryId = selectMaintenanceMode(rawIstorikoData,
@@ -1095,7 +1095,10 @@ class ergazomenoiController {
             const Archive = require('../../services/ergazomenoi/employeeHistoryArchiveStateService');
             const archiveInput = { scope: { team: userTeam, company_kod: companyId, kodikos: ergazomenoiKod }, currentEmployee, completeHistoryRows: rawIstorikoData };
             archiveInput.archiveAudits = await Archive.loadArchives(archiveInput, require('../../models/employeeHistoryRepairAudit'));
-            const istorikoData = await enrichIstorikoRowsForDetails(sortHistoryForPresentation(Archive.visibleRows(archiveInput)));
+            const historyDisplay = await require('../../services/ergazomenoi/employeeApprovedHistoryDisplayProjectionService')
+                .verifiedEmployeeHistoryDisplay({scope:archiveInput.scope,currentEmployee,
+                    physicalRows:rawIstorikoData,auditModel:require('../../models/employeeHistoryRepairAudit')});
+            const istorikoData = await enrichIstorikoRowsForDetails(sortHistoryForPresentation(Archive.visibleRows(archiveInput, historyDisplay.historyRows)));
 
             res.json(istorikoData);
         } catch (err) {

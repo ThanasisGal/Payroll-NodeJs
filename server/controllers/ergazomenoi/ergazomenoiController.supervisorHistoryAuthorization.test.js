@@ -14,8 +14,12 @@ const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHisto
 const { sortHistoryForPresentation } = require('../../utils/ergazomenoi/employmentHistoryPresentation');
 const { verifiedEmployeeHistoryDisplay } =
     require('../../services/ergazomenoi/employeeApprovedHistoryDisplayProjectionService');
-const { OPERATION: ATOMIC_OPERATION } =
+const { OPERATION: ATOMIC_OPERATION, WRITER_VERSION: ATOMIC_VERSION } =
     require('../../services/ergazomenoi/employeeApprovedHistoryImmutableBoundaryService');
+const { OPERATION: APPROVED_OPERATION } =
+    require('../../services/ergazomenoi/employeeHistoryApprovedProposalContract');
+const { VERSION: APPROVAL_VERSION, STATUS: APPROVAL_STATUS } =
+    require('../../services/ergazomenoi/employeeHistoryRowApprovalService');
 const { buildEmployeeMaintenanceIdentity } = require('../../services/ergazomenoi/employeeMaintenanceHistoryPlannerService');
 const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { scope, fixture, historyId, store } = require('../../../test/fixtures/employeeProfileTransactionStore');
@@ -41,10 +45,10 @@ async function page(user = supervisor, initial = problemFixture()) {
         then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); } });
     // The extracted controller method runs in a deliberately restricted VM.
     // Resolve only the server-owned display dependencies it requires.
-    // This fixture has no atomic receipts; use the REAL verification service,
+    // This fixture has no boundary or approval receipts; use the REAL verification service,
     // with an in-memory no-receipts query instead of the Payroll database.
     const Archive = require('../../services/ergazomenoi/employeeHistoryArchiveStateService');
-    let atomicAuditReads = 0;
+    let atomicAuditReads = 0, approvalAuditReads = 0;
     const syntheticAuditModel = { find(filter) {
         if (filter.mutationSource === Archive.OPERATION) {
             assert.equal(filter['employeeScope.team'], scope.team);
@@ -55,13 +59,21 @@ async function page(user = supervisor, initial = problemFixture()) {
             assert.equal(filter['diagnostics.newState'], Archive.STATUS);
             return { sort() { return this; }, session() { return this; }, async lean() { return []; } };
         }
-        atomicAuditReads++;
         assert.equal(filter['employeeScope.team'], scope.team);
         assert.equal(filter['employeeScope.company_kod'], scope.company_kod);
         assert.equal(filter['employeeScope.kodikos'], scope.kodikos);
         assert.equal(String(filter['employeeScope.employee_id']), String(initial.employee._id));
-        assert.equal(filter.mutationSource, ATOMIC_OPERATION);
-        return { sort() { return this; }, async lean() { return []; } };
+        if (filter.mutationSource === ATOMIC_OPERATION) {
+            atomicAuditReads++;
+            assert.equal(filter['diagnostics.version'], ATOMIC_VERSION);
+            assert.equal(filter['diagnostics.operation'], 'NEW_CHANGE');
+        } else {
+            approvalAuditReads++;
+            assert.equal(filter.mutationSource, APPROVED_OPERATION);
+            assert.equal(filter['diagnostics.rowApproval.version'], APPROVAL_VERSION);
+            assert.equal(filter['diagnostics.rowApproval.status'], APPROVAL_STATUS);
+        }
+        return { sort() { return this; }, session() { return this; }, async lean() { return []; } };
     } };
     const sandboxRequire = id => {
         if (id === '../../utils/ergazomenoi/historicalProfileComparison')
@@ -93,6 +105,7 @@ async function page(user = supervisor, initial = problemFixture()) {
     const handler = vm.runInNewContext(`(${method('editErgazomenoiForm', 'getIstorikoData')})`, context);
     const res = response(); await handler(authenticatedRequest(), res, error => { throw error; });
     assert.equal(atomicAuditReads, 1, 'the real display verifier must check audited boundaries');
+    assert.equal(approvalAuditReads, 1, 'the real display verifier must separately load verified row approvals');
     assert.equal(captures[0].id, 'authenticated-supervisor');
     return { res, html: ejs.render(partial, res.locals,
         { filename: __dirname + '/../../../views/ergazomenoi/ergazomenoi/partials/edit/cardBodies/section7/istoriko.ejs' }) };

@@ -21,11 +21,11 @@ vm.runInNewContext(source,ctx);
 const project=ctx.module.exports.verifiedEmployeeHistoryDisplay;
 const db=rows=>({find(query){reads++;assert.equal(query['employeeScope.kodikos'],'0002');
     return {sort(){return this},async lean(){return rows}}}});
-test('zero atomic audits add no virtual end or extra approval query',async()=>{
+test('approved editions are loaded without atomic audits; no virtual end is invented',async()=>{
     const before=structuredClone(original),r=await project({scope,currentEmployee:current,
         physicalRows:original,auditModel:db([])});
     assert.equal(r.verified,true);assert.equal(r.hasAtomic,false);
-    assert.equal(Object.keys(r.boundaryEnds).length,0);assert.equal(approvals,0);
+    assert.equal(Object.keys(r.boundaryEnds).length,0);assert.equal(approvals,1);
     assert.deepEqual(original,before);
 });
 test('verified atomic display gives only a label; persisted record not modified',async()=>{
