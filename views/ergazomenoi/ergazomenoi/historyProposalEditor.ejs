@@ -109,7 +109,7 @@
                 <button id="approveProposalApply" class="btn btn-brown rounded-4" type="button" disabled>Εφαρμογή στο Ιστορικό</button>
                 <button id="reconcileProposalApply" class="btn btn-outline-secondary rounded-4" type="button" hidden>Έλεγχος αποτελέσματος</button>
             </div>
-            <p id="proposalApplyStatus" role="status" aria-live="polite">Η πραγματική εφαρμογή δεν είναι διαθέσιμη χωρίς επιτυχή προεπισκόπηση και χωριστή ενεργοποίηση.</p>
+            <div id="proposalApplyStatus" role="status" aria-live="polite">Η πραγματική εφαρμογή δεν είναι διαθέσιμη χωρίς επιτυχή προεπισκόπηση και χωριστή ενεργοποίηση.</div>
             <div id="proposalApplyIssues" hidden></div>
             <div id="proposalApplyPreview" hidden></div>
         </section>
@@ -150,7 +150,7 @@
                                 <textarea id="value-<%= control.index %>" data-edit-index="<%= control.index %>" data-field-id="<%= control.fieldId %>" data-profile-fact="<%= control.profileFact === true %>" data-type="String"
                                     rows="2" maxlength="4000" aria-label="<%= row.afterLabel %>"><%= control.value ?? '' %></textarea>
                             <% } %>
-                            <% if (control?.message) { %><p class="proposal-choice-warning"><%= control.message %></p><% } %>
+                            <% if (control?.message) { %><p class="proposal-choice-warning<%= control.fieldId === 'hmeromhnia_apoxorhshs' ? ' proposal-departure-guidance' : '' %>"><%= control.message %></p><% } %>
                             </td>
                         </tr>
                     <% } %>

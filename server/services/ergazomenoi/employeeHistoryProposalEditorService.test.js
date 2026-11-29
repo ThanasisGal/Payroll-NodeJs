@@ -15,6 +15,134 @@ const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 let result, input;
 const metadata = (book, key) => book.getWorksheet('Ταυτοποίηση').getSheetValues().slice(2).filter(row => row?.[1] === key).map(row => JSON.parse(row[2]));
 const req = { sessionID: 'synthetic-local-xlsx-session', session: { userId: '630000000000000000000001', userTeam: 'THA', companyInUse: '' }, params: {} };
+
+function departureFixture({ missing = false, active = false, clamp = false } = {}) {
+    const f = require('../../../test/fixtures/employeeProfileTransactionStore').fixture();
+    const C = require('./employeeHistoryAutomaticReconstructionContract');
+    const original = f.history.at(-1);
+    Object.assign(original, { [C.DEPARTURE]: missing || active ? null : new Date('2026-03-31'), [C.END]: new Date('2026-03-31') });
+    Object.assign(f.employee, { [C.DEPARTURE]: active ? null : new Date('2026-03-31'), [C.END]: new Date('2026-03-31'), energos: active });
+    if (clamp) f.employee.employment_departure_restore = { departure: '2026-03-31', terminal_id: original._id,
+        profile_id: original._id, employee_end_clamped: true, profile_end_clamped: true };
+    const input = { scope: Object.fromEntries(C.SCOPE_FIELDS.map(field => [field, f.employee[field]])),
+        currentEmployee: f.employee, completeHistoryRows: f.history,
+        protectedReferenceSummary: Object.fromEntries(f.history.map(row => [row._id, []])) };
+    return { input, original };
+}
+
+test('Οδηγίες αποχώρησης: οι πραγματικές απορρίψεις διατηρούνται και η απαιτούμενη ημερομηνία προέρχεται μόνο από τον σχεδιαστή', async t => {
+    const C = require('./employeeHistoryAutomaticReconstructionContract');
+    const D = require('./employeeHistoryProposalDepartureService');
+    const { sendFailure } = require('../../controllers/ergazomenoi/employeeHistoryApprovedProposalController');
+    const responseFor = error => {
+        const res = { set() { return this; }, status(value) { this.statusCode = value; return this; }, json(value) { this.body = value; return this; } };
+        sendFailure(res, error, 'preview'); return res;
+    };
+    for (const scenario of [
+        { name: 'λήξη που απαιτείται', options: { clamp: true }, patch: { [C.DEPARTURE]: new Date('2026-04-02') }, reason: 'DEPARTURE_SEPARATE', match: /Ημ\/νία Ισχύος Όρων Εργασίας Έως.*στήλη ΜΕΤΑ με 02\/04\/2026/ },
+        { name: 'λάθος συμπληρωμένη λήξη', options: { clamp: true }, patch: { [C.DEPARTURE]: new Date('2026-04-02'), [C.END]: new Date('2026-04-03') }, reason: 'DEPARTURE_SEPARATE', match: /στήλη ΜΕΤΑ με 02\/04\/2026/ },
+        { name: 'αιτιολογία που λείπει', options: { missing: true }, patch: { [C.DEPARTURE]: new Date('2026-03-31') }, evidence: '', reason: 'DEPARTURE_EVIDENCE', match: /Αιτιολογία μεταβολών.*τέλος του πίνακα ΠΡΙΝ \/ ΜΕΤΑ/ },
+        { name: 'ημερομηνία διαφορετική από τα Σταθερά Στοιχεία', options: { missing: true }, patch: { [C.DEPARTURE]: new Date('2026-04-02') }, reason: 'DEPARTURE_EVIDENCE', match: /δεν επιβεβαιώνεται.*καταχωρισμένα στοιχεία/ },
+        { name: 'νέα αποχώρηση', options: { active: true }, patch: { [C.DEPARTURE]: new Date('2026-04-02') }, reason: 'LIFECYCLE', match: /Δεν υπάρχει ήδη καταχωρισμένη αποχώρηση στα Σταθερά Στοιχεία/ },
+        { name: 'πριν από πρόσληψη', patch: { [C.DEPARTURE]: new Date('2025-12-31') }, reason: 'DATES', match: /αποχώρησης είναι πριν από την πρόσληψη/ },
+        { name: 'άλλες αλλαγές μαζί', patch: { [C.DEPARTURE]: new Date('2026-04-02'), nomimosMisthos: 2000 }, reason: 'DEPARTURE_SEPARATE', match: /Στη συνέχεια κάντε τις υπόλοιπες επιτρεπόμενες διορθώσεις/ }
+    ]) await t.test(scenario.name, () => {
+        const f = departureFixture(scenario.options), before = A.stringify(f), patch = scenario.patch;
+        let rejection;
+        assert.throws(() => D.prepare({ ...f, candidate: { ...f.original, ...patch }, patch,
+            evidence: scenario.evidence ?? 'Συνθετική αιτιολογία' }), error => { rejection = error; return error.reason === scenario.reason; });
+        const res = responseFor(rejection);
+        assert.equal(res.statusCode, 422); assert.equal(res.body.saved, false); assert.equal(res.body.outcome, 'REJECTED');
+        assert.match(res.body.message, scenario.match); assert.match(res.body.message, /1\. .*\n2\. /);
+        assert.match(res.body.message, /Δεν αποθηκεύτηκε καμία αλλαγή/);
+        assert.match(res.body.message, /Κωδικός αναφοράς: .*\.$/); assert.deepEqual(res.body.problems, []);
+        assert.doesNotMatch(res.body.message.split('Κωδικός αναφοράς:')[0], /προαιρετική|DEPARTURE_|canonical|τεκμήριο/);
+        if (!scenario.options?.clamp) assert.doesNotMatch(res.body.message, /στήλη ΜΕΤΑ με \d{2}\/\d{2}\/\d{4}/);
+        assert.equal(A.stringify(f), before, 'Οι οδηγίες δεν μεταβάλλουν ημερομηνίες ή δεδομένα');
+    });
+    await t.test('σύγκρουση με επόμενη πρόσληψη', () => {
+        const f = departureFixture(), next = { ...f.original, _id: '507f1f77bcf86cd799439199', aa_eggrafhs: '0004',
+            [C.HIRE]: '2026-04-01', [C.START]: '2026-04-01', [C.END]: null, [C.DEPARTURE]: null, afora_proslhpsh: true };
+        f.input.completeHistoryRows.push(next); f.input.protectedReferenceSummary[next._id] = [];
+        const before = A.stringify(f), patch = { [C.DEPARTURE]: new Date('2026-04-02') };
+        assert.throws(() => D.prepare({ ...f, patch, candidate: { ...f.original, ...patch }, evidence: '' }), error => {
+            assert.equal(error.reason, 'DEPARTURE_PROTECTED');
+            assert.deepEqual(error.blockedChecks, ['HIRE_OR_REHIRE_BETWEEN_DEPARTURES']);
+            assert.match(responseFor(error).body.message, /συγκρούεται με άλλη περίοδο εργασίας/); return true;
+        });
+        assert.equal(A.stringify(f), before);
+    });
+    await t.test('οι έλεγχοι ημερομηνιών δείχνουν το πραγματικό πεδίο που απορρίφθηκε', async () => {
+        const { input, original } = departureFixture();
+        const before = A.stringify(input), C = require('./employeeHistoryAutomaticReconstructionContract');
+        for (const values of [{ [C.DEPARTURE]: new Date('2025-12-31') },
+            { [C.DEPARTURE]: new Date('2026-04-02'), [C.END]: new Date('2026-02-28') }]) {
+            await assert.rejects(require('./employeeHistoryRowApprovalService').prepare({ input, original,
+                baseline: { caseSelection: { selectedCase: { operation: 'UPDATE' } } },
+                completions: Object.entries(values).map(([field, raw]) => ({ entry: { role: 'ANSWER', canonicalField: field }, raw })),
+                dependencies: { historyModel: require('../../models/ergazomenoi').IstorikoProslhpseonAllagonModel },
+                evidence: '', declaration: 'Όχι' }), error => {
+                assert.equal(error.reason, 'DATES');
+                const message = responseFor(error).body.message;
+                assert.match(message, Object.hasOwn(values, C.END) ? /έναρξης είναι μετά.*λήξης/ : /πριν από την πρόσληψη/);
+                assert.match(message, Object.hasOwn(values, C.END) ? /Ημ\/νία Ισχύος Όρων Εργασίας Έως/ : /Ημ\/νία Αποχώρησης/);
+                assert.match(message, /στήλη ΜΕΤΑ/); assert.doesNotMatch(message, /ειδική διαδικασία/); return true;
+            });
+        }
+        assert.equal(A.stringify(input), before);
+    });
+    await t.test('η πλήρης διόρθωση και η μη απαιτούμενη αιτιολογία παραμένουν αποδεκτές', () => {
+        const f = departureFixture({ clamp: true }), patch = { [C.DEPARTURE]: new Date('2026-04-02'), [C.END]: new Date('2026-04-02') };
+        assert.ok(D.prepare({ ...f, candidate: { ...f.original, ...patch }, patch, evidence: '' }));
+        assert.equal(D.prepare({ ...f, candidate: f.original, patch: {}, evidence: '' }), null);
+        const normal = departureFixture(), departureOnly = { [C.DEPARTURE]: new Date('2026-03-31') };
+        normal.original[C.DEPARTURE] = new Date('2026-03-30');
+        assert.ok(D.prepare({ ...normal, candidate: { ...normal.original, ...departureOnly }, patch: departureOnly, evidence: '' }));
+    });
+    await t.test('λήξη που δεν ζητήθηκε από τον σχεδιαστή', () => {
+        const f = departureFixture(), G = require('./employeeHistoryProposalDepartureGuidance');
+        const plan = require('./employeeDepartureDateCorrectionPlannerService').planEmployeeDepartureDateCorrection({
+            ...f.input, requestedDepartureDate: '2026-03-31', protectedReferences: f.input.protectedReferenceSummary });
+        assert.equal(plan.status, 'NO_OP');
+        const error = G.separateFailure(plan, f.original, { [C.END]: new Date('2026-04-02') });
+        assert.match(responseFor(error).body.message, /αφήστε κενό το πεδίο «Ημ\/νία Ισχύος Όρων Εργασίας Έως»/);
+        assert.doesNotMatch(responseFor(error).body.message, /συμπληρώστε και το πεδίο/);
+    });
+    await t.test('η οδηγία λήξης δεν εμφανίζεται όταν χρειάζεται αλλαγή άλλης εγγραφής', () => {
+        const G = require('./employeeHistoryProposalDepartureGuidance');
+        const error = G.separateFailure({ currentPatch: { [C.END]: new Date('2026-04-02') }, historyPatches: {
+            other: { [C.END]: new Date('2026-04-02') } } }, { _id: 'selected' }, {});
+        assert.match(G.presentation(error), /ειδική διαδικασία/);
+        assert.doesNotMatch(G.presentation(error), /συμπληρώστε και το πεδίο|02\/04\/2026/);
+    });
+    await t.test('η αποθηκευμένη ή αβέβαιη έκβαση δεν καλύπτεται από οδηγίες απόρριψης', () => {
+        const G = require('./employeeHistoryProposalDepartureGuidance');
+        const saved = G.failure('COMMITTED_VERIFICATION_REQUIRED', 'EVIDENCE_REQUIRED'); saved.saved = true;
+        assert.equal(responseFor(saved).body.saved, true);
+        assert.doesNotMatch(responseFor(saved).body.message, /Δεν αποθηκεύτηκε καμία αλλαγή/);
+        const uncertain = G.failure('COMMIT_UNCERTAIN', 'EVIDENCE_REQUIRED');
+        assert.equal(responseFor(uncertain).body.saved, null);
+        assert.match(responseFor(uncertain).body.message, /Δεν επιβεβαιώθηκε αν ολοκληρώθηκε/);
+    });
+    await t.test('άλλα πραγματικά σφάλματα πεδίων παραμένουν διαθέσιμα', () => {
+        const G = require('./employeeHistoryProposalDepartureGuidance');
+        const error = G.failure('VALUE', 'DATE', { field: C.DEPARTURE, check: 'INVALID_CALENDAR_DATE' });
+        error.problems = require('./employeeHistoryApprovedProposalDiagnostics').incompleteProblems({ issues: [
+            { reason: 'INVALID_TEMPORAL_DATE', field: C.DEPARTURE, check: 'INVALID_CALENDAR_DATE' },
+            { reason: 'INVALID_NUMERIC_PROFILE_FACT', field: 'nomimosMisthos' }
+        ] });
+        assert.deepEqual(responseFor(error).body.problems.map(item => item.fieldId), ['nomimosMisthos']);
+        assert.match(responseFor(error).body.message, /ημερομηνία αποχώρησης δεν είναι έγκυρη/);
+    });
+    await t.test('έγκριση πριν από νέο έλεγχο και αποθήκευση μόνο όταν είναι διαθέσιμη', () => {
+        const G = require('./employeeHistoryProposalDepartureGuidance');
+        const unapproved = G.previewMessage({ approved: false, executionEnabled: false });
+        assert.match(unapproved, /2\. .*επιλέξτε «Ναι»\.\n3\. Πατήστε ξανά «Έλεγχος πριν από την εφαρμογή»/);
+        assert.doesNotMatch(unapproved, /Πατήστε «Εφαρμογή στο Ιστορικό»/);
+        assert.match(G.previewMessage({ approved: true, executionEnabled: true }), /Πατήστε «Εφαρμογή στο Ιστορικό» για να αποθηκευτούν/);
+        assert.match(G.previewMessage({ approved: true, executionEnabled: false }), /δεν είναι διαθέσιμο το κουμπί/);
+    });
+});
 before(async () => { forbidRealSettlementMongo(mock); input = F.employee0002HistoryProposalFixture(); result = await X.buildEmployeeHistoryProposalWorkbook(input, F.catalogs);
     req.params.id = String(input.currentEmployee._id); req.session.companyInUse = input.scope.company_kod; });
 after(() => mock.restoreAll());

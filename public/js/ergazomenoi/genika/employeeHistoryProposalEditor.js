@@ -108,7 +108,7 @@
         }
         scroll.append(table); region.append(scroll);
         const declaration = document.createElement('p'); declaration.textContent = `Έγκριση μεταβολών: ${result.declaration}`; region.append(declaration);
-        const evidence = document.createElement('p'); evidence.textContent = `Αιτιολογία μεταβολών (προαιρετική): ${result.evidence}`; region.append(evidence); region.hidden = false;
+        const evidence = document.createElement('p'); evidence.textContent = `Αιτιολογία μεταβολών${result.departureCorrection ? '' : ' (προαιρετική)'}: ${result.evidence}`; region.append(evidence); region.hidden = false;
         if (!result.rows.length) {
             const notice = document.createElement('p');
             notice.textContent = 'Δεν ορίστηκε διαφορετική μη κενή τιμή ΜΕΤΑ. Η εφαρμογή θα καταγράψει την έγκριση της υπάρχουσας εγγραφής χωρίς μεταβολή των επιχειρησιακών πεδίων.';
@@ -120,6 +120,17 @@
             region.append(notice);
         }
     }
+    function showApplicationMessage(result) {
+        applyStatus().textContent = result.message;
+        if (result.departureGuidance !== true || typeof result.message !== 'string') return;
+        const marker = '\nΚωδικός αναφοράς:', position = result.message.indexOf(marker);
+        if (position < 0) return;
+        applyStatus().textContent = result.message.slice(0, position);
+        const details = document.createElement('details'), summary = document.createElement('summary');
+        summary.textContent = 'Στοιχεία για την τεχνική υποστήριξη';
+        details.append(summary, document.createTextNode(result.message.slice(position + 1)));
+        applyStatus().append(details);
+    }
     async function previewApplication() {
         if (busy || pendingApplication || !form?.reportValidity()) return;
         invalidateApproval(); const proposal = currentProposal(), { release } = freezeControls();
@@ -128,10 +139,11 @@
             const result = await applicationRequest('apply-preview', proposal);
             if (!result.success || result.saved !== false || result.previewOnly !== true || !Array.isArray(result.rows) || !result.approval?.token) {
                 showProblems(result.problems, document.getElementById('proposalApplyIssues'));
-                applyStatus().textContent = result.message || failure('Δεν επιβεβαιώθηκε η προεπισκόπηση.'); return;
+                showApplicationMessage({ ...result, message: result.message || failure('Δεν επιβεβαιώθηκε η προεπισκόπηση.') });
+                return;
             }
             renderApplicationPreview(result); applyPreview = { proposal, result };
-            applyStatus().textContent = result.message + (result.approved === false ? ' Με «Όχι» εμφανίζεται μόνο η αναγνωστική προεπισκόπηση.' : result.executionEnabled ? '' : ' Η πραγματική εφαρμογή παραμένει απενεργοποιημένη.');
+            applyStatus().textContent = result.departureCorrection ? result.message : result.message + (result.approved === false ? ' Με «Όχι» εμφανίζεται μόνο η αναγνωστική προεπισκόπηση.' : result.executionEnabled ? '' : ' Η πραγματική εφαρμογή παραμένει απενεργοποιημένη.');
         } catch { applyStatus().textContent = failure('Η προεπισκόπηση δεν φορτώθηκε.'); }
         finally { release(); if (applyButton()) applyButton().disabled = !applyPreview?.result.executionEnabled; }
     }
@@ -156,7 +168,7 @@
         try {
             const result = await applicationRequest(reconcile ? 'apply-reconcile' : 'apply', reconcile ?
                 { proposal: pendingApplication.proposal, token: pendingApplication.approval.token } : pendingApplication);
-            applyStatus().textContent = result.message;
+            showApplicationMessage(result);
             if (result.success && result.outcome === 'COMMITTED' && result.saved === true &&
                 (result.verification?.persisted !== true || result.verification.auditId !== result.auditId)) throw Error();
             if (result.success && result.outcome === 'COMMITTED' && result.saved === true &&

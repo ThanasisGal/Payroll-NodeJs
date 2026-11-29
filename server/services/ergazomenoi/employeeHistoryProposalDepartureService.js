@@ -6,6 +6,7 @@ const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const C = require('./employeeHistoryAutomaticReconstructionContract');
 const P = require('./employeeHistoryApprovedProposalContract');
 const D = require('./employeeDepartureDateCorrectionPlannerService');
+const Guidance = require('./employeeHistoryProposalDepartureGuidance');
 const { calendarDate } = require('../../utils/ergazomenoi/employmentProfileContract');
 const { effectiveStart } = require('../../utils/ergazomenoi/employmentProfileHistory');
 const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
@@ -31,10 +32,12 @@ function editable(input, original) {
 
 function prepare({ input, original, candidate, patch, evidence }) {
     if (!Object.hasOwn(patch, C.DEPARTURE)) return null;
-    if (!editable(input, original) || !day(candidate[C.DEPARTURE])) throw P.failure('LIFECYCLE', 422);
-    if (Object.keys(patch).some(field => ![C.DEPARTURE, C.END].includes(field))) throw P.failure('DEPARTURE_SEPARATE', 422);
+    if (!editable(input, original) || !day(candidate[C.DEPARTURE])) throw Guidance.failure('LIFECYCLE',
+        day(original?.[C.HIRE]) === day(input.currentEmployee?.[C.HIRE]) && !day(input.currentEmployee?.[C.DEPARTURE]) ?
+            'NO_RECORDED_DEPARTURE' : 'SPECIAL_PROCESS');
+    if (Object.keys(patch).some(field => ![C.DEPARTURE, C.END].includes(field))) throw Guidance.failure('DEPARTURE_SEPARATE', 'MIXED_CHANGES');
     const hire = day(original[C.HIRE]), requested = day(candidate[C.DEPARTURE]);
-    if (!hire || requested < hire) throw P.failure('DATES', 422);
+    if (!hire || requested < hire) throw Guidance.failure('DATES', 'DATE', { check: 'BEFORE_HIRE' });
     const projected = require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows;
     const active = semanticHistoryRows(projected);
     const cycleRows = active.filter(row => day(row[C.HIRE]) === hire);
@@ -43,15 +46,15 @@ function prepare({ input, original, candidate, patch, evidence }) {
     const oldDeparture = day(original[C.DEPARTURE]);
     // A current open relationship remains open: a historical proposal cannot
     // deactivate it, even when a stale historical row still carries a date.
-    if (sameCurrent && !storedCurrentDeparture) throw P.failure('LIFECYCLE', 422);
+    if (sameCurrent && !storedCurrentDeparture) throw Guidance.failure('LIFECYCLE', 'NO_RECORDED_DEPARTURE');
     const departures = cycleRows.filter(row => day(row[C.DEPARTURE]));
     const missing = !oldDeparture;
-    if (missing && !String(evidence || '').trim()) throw P.failure('DEPARTURE_EVIDENCE', 422);
+    if (missing && !String(evidence || '').trim()) throw Guidance.failure('DEPARTURE_EVIDENCE', 'EVIDENCE_REQUIRED');
     if (missing && (!sameCurrent || requested !== storedCurrentDeparture || departures.length ||
         cycleRows.some(row => day(effectiveStart(row)) > day(effectiveStart(original)))))
-        throw P.failure('DEPARTURE_EVIDENCE', 422);
+        throw Guidance.failure('DEPARTURE_EVIDENCE', 'EVIDENCE_MISMATCH');
     if (!missing && (departures.length !== 1 || id(departures[0]) !== id(original)))
-        throw P.failure('LIFECYCLE', 422);
+        throw Guidance.failure('LIFECYCLE', 'SPECIAL_PROCESS');
 
     // Build a cycle-local planning view for an old, already closed relationship.
     // The real current Employee is never replaced by this view or written back.
@@ -66,7 +69,7 @@ function prepare({ input, original, candidate, patch, evidence }) {
         requestedDepartureDate: requested, protectedReferences: input.protectedReferenceSummary,
         departureAuditContext: input.departureAuditContext || [] });
     if (![D.PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY, D.PLAN_STATUSES.APPLYABLE_WITH_PROVEN_CLAMP, D.PLAN_STATUSES.NO_OP].includes(plan.status)) {
-        const error = P.failure('DEPARTURE_PROTECTED', 422);
+        const error = Guidance.failure('DEPARTURE_PROTECTED', 'PLANNER_BLOCKED', { reason: plan.reason });
         error.blockedChecks = [plan.reason];
         throw error;
     }
@@ -74,20 +77,21 @@ function prepare({ input, original, candidate, patch, evidence }) {
     // coordinated change of another row stays in protected maintenance.
     if (Object.keys(plan.currentPatch).some(field => ![C.DEPARTURE, C.END, 'employment_departure_restore'].includes(field)) ||
         Object.entries(plan.historyPatches).some(([key, values]) => key !== id(original) ||
-            Object.keys(values).some(field => ![C.DEPARTURE, C.END].includes(field) || !Object.hasOwn(patch, field) || !A.equal(patch[field], values[field])))) throw P.failure('DEPARTURE_SEPARATE', 422);
+            Object.keys(values).some(field => ![C.DEPARTURE, C.END].includes(field) || !Object.hasOwn(patch, field) || !A.equal(patch[field], values[field])))) throw Guidance.separateFailure(plan, original, patch);
     if (Object.hasOwn(patch, C.END) && !Object.hasOwn(plan.historyPatches[id(original)] || {}, C.END))
-        throw P.failure('DEPARTURE_SEPARATE', 422);
+        throw Guidance.separateFailure(plan, original, patch);
     if (Object.hasOwn(plan.currentPatch, C.END) &&
         (!Object.hasOwn(patch, C.END) || !A.equal(patch[C.END], plan.currentPatch[C.END])))
-        throw P.failure('DEPARTURE_SEPARATE', 422);
+        throw Guidance.separateFailure(plan, original, patch);
     const currentPatch = sameCurrent && storedCurrentDeparture !== requested ? plan.currentPatch : {};
     const proposedCurrent = { ...input.currentEmployee, ...currentPatch };
     const proposedRows = projected.map(row => id(row) === id(original) ? candidate : row);
     // Includes the real next hire and every cycle, rather than only the local view.
-    buildEmploymentCycles({ currentEmployee: proposedCurrent, history: proposedRows });
+    try { buildEmploymentCycles({ currentEmployee: proposedCurrent, history: proposedRows }); }
+    catch (error) { error.departureGuidance = { type: 'PLANNER_BLOCKED', reason: error.code }; throw error; }
     const canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: proposedCurrent, historyRows: proposedRows });
     if (canonical.status !== CANONICAL_STATUSES.CLEAN || canonical.cleanupRequired || !canonical.idempotent)
-        throw P.failure('DEPARTURE_PROTECTED', 422);
+        throw Guidance.failure('DEPARTURE_PROTECTED', 'SPECIAL_PROCESS');
     return { operation: D.OPERATION, oldDeparture, newDeparture: requested, missing,
         plannerFingerprint: plan.planFingerprint, currentPatch };
 }

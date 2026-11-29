@@ -14,6 +14,79 @@ const A = require('../../server/services/ergazomenoi/employeeHistoryAutomaticRec
 const { PROPOSAL_GROUPS } = require('../../server/services/ergazomenoi/employeeHistoryProposalComparisonService');
 const output = '/tmp/payroll-history-proposal-editor-20261115';
 
+test('Chromium: απλές οδηγίες αποχώρησης, πραγματικά πεδία και αναδίπλωση χωρίς αυτόματη συμπλήρωση', { timeout: 60000 }, async () => {
+    forbidRealSettlementMongo(mock);
+    const data = F.employee0002HistoryProposalFixture(), C = require('../../server/services/ergazomenoi/employeeHistoryAutomaticReconstructionContract');
+    for (const row of [data.currentEmployee, data.completeHistoryRows.at(-1)])
+        Object.assign(row, { [C.DEPARTURE]: new Date('2026-09-30'), [C.END]: new Date('2026-09-30') });
+    data.currentEmployee.energos = false;
+    const h = await startUnifiedPreviewHarness({ data, catalogs: F.catalogs });
+    const before = A.stringify(h.state), browser = await chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage(), errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.route('**/*', route => new URL(route.request().url()).origin === h.origin ? route.continue() : route.abort());
+        await page.goto(`${h.origin}/api/ergazomenoi/${data.currentEmployee._id}/history-proposal-editor?selection=UPDATE:${data.completeHistoryRows.at(-1)._id}`);
+        const departure = page.locator(`[data-field-id="${C.DEPARTURE}"]`), end = page.locator(`[data-field-id="${C.END}"]`);
+        const guidance = page.locator('.proposal-departure-guidance');
+        assert.match(await guidance.textContent(), /Εδώ διορθώνετε μόνο παλαιά αποχώρηση/);
+        assert.match(await guidance.textContent(), /Αιτιολογία μεταβολών.*τέλος του πίνακα/);
+        assert.match(await guidance.textContent(), /Αφήστε το ΜΕΤΑ κενό/);
+        const evidence = page.locator('[data-field-id="EVIDENCE"]');
+        assert.equal(await evidence.getAttribute('aria-label'), 'Αιτιολογία μεταβολών');
+        assert.equal(await evidence.getAttribute('required'), null);
+        await departure.fill('2026-10-02');
+        const endBefore = await end.inputValue();
+        const G = require('../../server/services/ergazomenoi/employeeHistoryProposalDepartureGuidance');
+        const { sendFailure } = require('../../server/controllers/ergazomenoi/employeeHistoryApprovedProposalController');
+        let currentFailure;
+        await page.route('**/history-proposal-apply-preview', route => route.fulfill({ status: currentFailure.success ? 200 : 422, contentType: 'application/json', body: JSON.stringify(currentFailure) }));
+        const folder = await fs.mkdtemp('/tmp/payroll-departure-guidance-');
+        for (const [width, height] of [[1440, 900], [900, 700], [480, 700], [900, 450]]) for (const sidebar of [false, true]) {
+            await page.setViewportSize({ width, height });
+            await page.locator('.proposal-page').evaluate((node, sidebar) => {
+                node.style.width = sidebar ? 'calc(100% - 160px)' : '';
+                node.style.marginLeft = sidebar ? '160px' : '';
+            }, sidebar);
+            await guidance.scrollIntoViewIfNeeded();
+            assert.equal(await guidance.evaluate(node => getComputedStyle(node).whiteSpace), 'pre-line');
+            assert.ok(await guidance.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 13.6));
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            await page.screenshot({ path: path.join(folder, `${width}x${height}-${sidebar}-inline.png`) });
+            const res = { set() { return this; }, status() { return this; }, json(value) { currentFailure = value; } };
+            sendFailure(res, G.failure('DEPARTURE_SEPARATE', 'END_REQUIRED', { requiredDate: '2026-10-02' }), 'preview');
+            await page.locator('#previewProposalApply').click();
+            await page.waitForFunction(() => document.querySelector('#proposalApplyStatus details'));
+            assert.equal(await page.locator('#proposalApplyStatus details').getAttribute('open'), null);
+            assert.match(await page.locator('#proposalApplyStatus').textContent(), /στήλη ΜΕΤΑ με 02\/10\/2026/);
+            assert.equal(await departure.inputValue(), '2026-10-02'); assert.equal(await end.inputValue(), endBefore);
+            assert.equal(await evidence.inputValue(), '');
+            assert.equal(await page.locator('#approveProposalApply').isDisabled(), true);
+            assert.equal(await page.locator('#proposalApplyIssues').isHidden(), true);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            await page.screenshot({ path: path.join(folder, `${width}x${height}-${sidebar}-message.png`) });
+        }
+        currentFailure = { success: true, saved: false, previewOnly: true, rows: [], approval: { token: 'synthetic-message-only' },
+            departureCorrection: { missing: false }, approved: false, executionEnabled: false, declaration: 'Όχι', evidence: '',
+            period: { from: '2026-06-03', to: '2026-09-30' }, employeeCode: '0002', operation: 'UPDATE', physicalWrites: { history: {} } };
+        currentFailure.message = G.previewMessage(currentFailure);
+        await page.locator('#previewProposalApply').click();
+        await page.waitForFunction(text => document.getElementById('proposalApplyStatus').textContent === text, currentFailure.message);
+        assert.doesNotMatch(await page.locator('#proposalApplyPreview').textContent(), /Αιτιολογία μεταβολών \(προαιρετική\)/);
+        await page.locator('[data-field-id="DECLARATION"]').selectOption({ label: 'Ναι' });
+        assert.equal(await page.locator('#approveProposalApply').isDisabled(), true);
+        Object.assign(currentFailure, { approved: true, executionEnabled: true, declaration: 'Ναι' });
+        currentFailure.message = G.previewMessage(currentFailure);
+        await page.locator('#previewProposalApply').click();
+        await page.waitForFunction(text => document.getElementById('proposalApplyStatus').textContent === text, currentFailure.message);
+        assert.equal(await page.locator('#approveProposalApply').isEnabled(), true);
+        assert.equal(await end.inputValue(), endBefore);
+        assert.equal(A.stringify(h.state), before); assert.equal(h.counts.applyRequests, 0);
+        assert.deepEqual(errors, []);
+        console.log(`Στοχευμένες εικόνες οδηγιών αποχώρησης: ${folder}`);
+    } finally { await browser.close(); await h.close(); mock.restoreAll(); }
+});
+
 async function actionLayout(page) {
     await page.waitForFunction(() => Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--proposal-actions-height')) -
         document.querySelector('.proposal-actions').getBoundingClientRect().height) < 1);

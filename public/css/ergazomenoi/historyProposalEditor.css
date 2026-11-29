@@ -27,6 +27,7 @@ html.history-proposal-document body.history-proposal-editor { height: auto; min-
 .history-proposal-editor .proposal-selector label, .history-proposal-editor .proposal-selector p { grid-column: 1 / -1; }
 .history-proposal-editor .proposal-selector p { margin: 0; }
 .history-proposal-editor .proposal-choice-warning { margin: .5rem 0 0; color: #664d03; font-size: max(.85rem, .95em); }
+.history-proposal-editor .proposal-departure-guidance { white-space: pre-line; }
 .history-proposal-editor .proposal-import { margin: 1rem 0; padding: clamp(.75rem, 2vw, 1.25rem); border: 1px solid #b8c8bc; border-radius: .5rem; background: white; }
 .history-proposal-editor .proposal-import h2 { font-size: clamp(1.1rem, 1rem + .3vw, 1.4rem); }
 .history-proposal-editor .proposal-import h3 { font-size: 1.1rem; }

@@ -45,8 +45,12 @@ function sendFailure(res, error, phase) {
     const uncertain = !changed && (phase === 'reconcile' && error.statusCode !== 403 || error.reason === 'COMMIT_UNCERTAIN' || !preview && !known && error.statusCode !== 403);
     const reason = error.reason || (error.statusCode === 403 ? 'RIGHTS' : 'TRANSACTION_FAILED');
     const code = `${P.OPERATION}_${reason}`;
+    const departureMessage = !changed && !uncertain && !needsVerification &&
+        require('../../services/ergazomenoi/employeeHistoryProposalDepartureGuidance').presentation(error);
     const action = preview ? 'Η προεπισκόπηση των ΜΕΤΑ' : phase === 'reconcile' ? 'Ο έλεγχος αποτελέσματος της εφαρμογής' : 'Η εφαρμογή των ΜΕΤΑ';
-    const problems = error.problems || [];
+    const departureFields = error.departureGuidance?.fields || [error.departureGuidance?.field || 'hmeromhnia_apoxorhshs'];
+    const problems = (error.problems || []).filter(item => !departureMessage ||
+        item.code !== reason && !departureFields.some(field => item.fieldId === field || item.fields?.includes(field)));
     const description = reason === 'INCOMPLETE' && !problems.length ?
         'Ο αυστηρός έλεγχος δεν επιβεβαίωσε πλήρη και έγκυρη προτεινόμενη εγγραφή, χωρίς να προσδιορίσει αξιόπιστα συγκεκριμένο πεδίο.' : reasons[reason];
     const state = needsVerification ? 'Η εγκεκριμένη αλλαγή και η καταγραφή της αποθηκεύτηκαν, αλλά δεν ολοκληρώθηκε η νέα ανάγνωση που απαιτείται για το κλείσιμο της περίπτωσης. Αυτός ο έλεγχος δεν αποθήκευσε νέα αλλαγή.' :
@@ -57,7 +61,8 @@ function sendFailure(res, error, phase) {
     return res.status(uncertain ? 503 : error.statusCode || 409).json({ success: false, saved: changed ? true : uncertain ? null : false,
         outcome: needsVerification ? 'COMMITTED_VERIFICATION_REQUIRED' : changed ? 'COMMITTED_STATE_CHANGED' : uncertain ? 'UNKNOWN' : 'REJECTED', executionEnabled: false, code, problems, proposalCase: error.proposalCase || null,
         blockedChecks: error.blockedChecks || [reason], profileDiagnosis: error.profileDiagnosis || null,
-        message: `${action} σταμάτησε.${error.proposalCase ? ` Περίπτωση ${error.proposalCase.operation}, εγγραφή ${error.proposalCase.historySequence || 'νέα'}, περίοδος ${error.proposalCase.period.from || 'χωρίς έναρξη'} έως ${error.proposalCase.period.to || 'χωρίς λήξη'}.` : ''} ${state} Οι τοπικές συμπληρώσεις διατηρούνται.\n` +
+        ...(departureMessage ? { departureGuidance: true } : {}),
+        message: departureMessage ? `${departureMessage}\nΚωδικός αναφοράς: ${code}.` : `${action} σταμάτησε.${error.proposalCase ? ` Περίπτωση ${error.proposalCase.operation}, εγγραφή ${error.proposalCase.historySequence || 'νέα'}, περίοδος ${error.proposalCase.period.from || 'χωρίς έναρξη'} έως ${error.proposalCase.period.to || 'χωρίς λήξη'}.` : ''} ${state} Οι τοπικές συμπληρώσεις διατηρούνται.\n` +
             (                uncertain || needsVerification ? '1. Μην επαναλάβετε την εφαρμογή και διατηρήστε την καρτέλα ανοικτή.\n2. Πατήστε «Έλεγχος αποτελέσματος» για νέα ανεξάρτητη ανάγνωση.' :
                 '1. Ελέγξτε την περίπτωση και διορθώστε τα αναφερόμενα προβλήματα. Για εφαρμογή επιλέξτε «Ναι» στην Έγκριση μεταβολών.\n2. Δημιουργήστε νέα προεπισκόπηση αφού διορθωθεί το εμπόδιο ή ζητήστε έλεγχο από διαχειριστή.') +
             `\nΚωδικός αναφοράς: ${code}.` });
@@ -68,7 +73,8 @@ function createEmployeeHistoryApprovedProposalController({ logger, service = req
         res.set('Cache-Control', 'no-store');
         try {
             const result = await service[phase](req, req.body);
-            return res.json({ ...result, message: phase === 'preview' ?
+            return res.json({ ...result, message: phase === 'preview' ? result.departureCorrection ?
+                require('../../services/ergazomenoi/employeeHistoryProposalDepartureGuidance').previewMessage(result) :
                 'Ο έλεγχος ολοκληρώθηκε. Ελέγξτε τις ακριβείς αλλαγές. Δεν αποθηκεύτηκε καμία αλλαγή. Για εφαρμογή επιλέξτε Έγκριση μεταβολών «Ναι» και πατήστε «Εφαρμογή στο Ιστορικό». Κενό ΜΕΤΑ σημαίνει καμία μεταβολή.' :
                 ['APPROVED_RESOLVED', 'VERIFIED_RESOLVED'].includes(result.selectedCaseStatus) ?
                     'Εγκεκριμένη — Ολοκληρωμένη. Η απόφαση και οι εγκεκριμένες τιμές επαληθεύτηκαν με νέα ανάγνωση. ' +
