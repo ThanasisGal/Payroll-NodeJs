@@ -143,7 +143,7 @@
                 return;
             }
             renderApplicationPreview(result); applyPreview = { proposal, result };
-            applyStatus().textContent = result.message + (result.approved === false ? ' Με «Όχι» εμφανίζεται μόνο η αναγνωστική προεπισκόπηση.' : result.executionEnabled ? '' : ' Η πραγματική εφαρμογή παραμένει απενεργοποιημένη.');
+            applyStatus().textContent = result.departureCorrection ? result.message : result.message + (result.approved === false ? ' Με «Όχι» εμφανίζεται μόνο η αναγνωστική προεπισκόπηση.' : result.executionEnabled ? '' : ' Η πραγματική εφαρμογή παραμένει απενεργοποιημένη.');
         } catch { applyStatus().textContent = failure('Η προεπισκόπηση δεν φορτώθηκε.'); }
         finally { release(); if (applyButton()) applyButton().disabled = !applyPreview?.result.executionEnabled; }
     }

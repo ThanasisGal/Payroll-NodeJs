@@ -40,7 +40,7 @@ test('Chromium: απλές οδηγίες αποχώρησης, πραγματι
         const G = require('../../server/services/ergazomenoi/employeeHistoryProposalDepartureGuidance');
         const { sendFailure } = require('../../server/controllers/ergazomenoi/employeeHistoryApprovedProposalController');
         let currentFailure;
-        await page.route('**/history-proposal-apply-preview', route => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify(currentFailure) }));
+        await page.route('**/history-proposal-apply-preview', route => route.fulfill({ status: currentFailure.success ? 200 : 422, contentType: 'application/json', body: JSON.stringify(currentFailure) }));
         const folder = await fs.mkdtemp('/tmp/payroll-departure-guidance-');
         for (const [width, height] of [[1440, 900], [900, 700], [480, 700], [900, 450]]) for (const sidebar of [false, true]) {
             await page.setViewportSize({ width, height });
@@ -66,6 +66,21 @@ test('Chromium: απλές οδηγίες αποχώρησης, πραγματι
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             await page.screenshot({ path: path.join(folder, `${width}x${height}-${sidebar}-message.png`) });
         }
+        currentFailure = { success: true, saved: false, previewOnly: true, rows: [], approval: { token: 'synthetic-message-only' },
+            departureCorrection: { missing: false }, approved: false, executionEnabled: false, declaration: 'Όχι', evidence: '',
+            period: { from: '2026-06-03', to: '2026-09-30' }, employeeCode: '0002', operation: 'UPDATE', physicalWrites: { history: {} } };
+        currentFailure.message = G.previewMessage(currentFailure);
+        await page.locator('#previewProposalApply').click();
+        await page.waitForFunction(text => document.getElementById('proposalApplyStatus').textContent === text, currentFailure.message);
+        assert.doesNotMatch(await page.locator('#proposalApplyPreview').textContent(), /Αιτιολογία μεταβολών \(προαιρετική\)/);
+        await page.locator('[data-field-id="DECLARATION"]').selectOption({ label: 'Ναι' });
+        assert.equal(await page.locator('#approveProposalApply').isDisabled(), true);
+        Object.assign(currentFailure, { approved: true, executionEnabled: true, declaration: 'Ναι' });
+        currentFailure.message = G.previewMessage(currentFailure);
+        await page.locator('#previewProposalApply').click();
+        await page.waitForFunction(text => document.getElementById('proposalApplyStatus').textContent === text, currentFailure.message);
+        assert.equal(await page.locator('#approveProposalApply').isEnabled(), true);
+        assert.equal(await end.inputValue(), endBefore);
         assert.equal(A.stringify(h.state), before); assert.equal(h.counts.applyRequests, 0);
         assert.deepEqual(errors, []);
         console.log(`Στοχευμένες εικόνες οδηγιών αποχώρησης: ${folder}`);

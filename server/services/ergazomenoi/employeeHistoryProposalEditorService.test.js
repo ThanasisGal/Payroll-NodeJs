@@ -134,6 +134,14 @@ test('Οδηγίες αποχώρησης: οι πραγματικές απορ�
         assert.deepEqual(responseFor(error).body.problems.map(item => item.fieldId), ['nomimosMisthos']);
         assert.match(responseFor(error).body.message, /ημερομηνία αποχώρησης δεν είναι έγκυρη/);
     });
+    await t.test('έγκριση πριν από νέο έλεγχο και αποθήκευση μόνο όταν είναι διαθέσιμη', () => {
+        const G = require('./employeeHistoryProposalDepartureGuidance');
+        const unapproved = G.previewMessage({ approved: false, executionEnabled: false });
+        assert.match(unapproved, /2\. .*επιλέξτε «Ναι»\.\n3\. Πατήστε ξανά «Έλεγχος πριν από την εφαρμογή»/);
+        assert.doesNotMatch(unapproved, /Πατήστε «Εφαρμογή στο Ιστορικό»/);
+        assert.match(G.previewMessage({ approved: true, executionEnabled: true }), /Πατήστε «Εφαρμογή στο Ιστορικό» για να αποθηκευτούν/);
+        assert.match(G.previewMessage({ approved: true, executionEnabled: false }), /δεν είναι διαθέσιμο το κουμπί/);
+    });
 });
 before(async () => { forbidRealSettlementMongo(mock); input = F.employee0002HistoryProposalFixture(); result = await X.buildEmployeeHistoryProposalWorkbook(input, F.catalogs);
     req.params.id = String(input.currentEmployee._id); req.session.companyInUse = input.scope.company_kod; });

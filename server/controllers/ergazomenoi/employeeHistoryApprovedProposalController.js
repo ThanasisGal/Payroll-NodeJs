@@ -73,7 +73,8 @@ function createEmployeeHistoryApprovedProposalController({ logger, service = req
         res.set('Cache-Control', 'no-store');
         try {
             const result = await service[phase](req, req.body);
-            return res.json({ ...result, message: phase === 'preview' ?
+            return res.json({ ...result, message: phase === 'preview' ? result.departureCorrection ?
+                require('../../services/ergazomenoi/employeeHistoryProposalDepartureGuidance').previewMessage(result) :
                 'Ο έλεγχος ολοκληρώθηκε. Ελέγξτε τις ακριβείς αλλαγές. Δεν αποθηκεύτηκε καμία αλλαγή. Για εφαρμογή επιλέξτε Έγκριση μεταβολών «Ναι» και πατήστε «Εφαρμογή στο Ιστορικό». Κενό ΜΕΤΑ σημαίνει καμία μεταβολή.' :
                 ['APPROVED_RESOLVED', 'VERIFIED_RESOLVED'].includes(result.selectedCaseStatus) ?
                     'Εγκεκριμένη — Ολοκληρωμένη. Η απόφαση και οι εγκεκριμένες τιμές επαληθεύτηκαν με νέα ανάγνωση. ' +
