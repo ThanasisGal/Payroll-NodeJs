@@ -5635,7 +5635,8 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                     intent.maintenance.historyChanges, intent.maintenance.submittedHistoryChanges, patch]
                     .every(values => Object.entries(values || {}).every(([field, value]) =>
                         !historical.has(field) || departureMaintenanceValuesEqual(field, value, state.current[field])));
-                if (independent) return true;
+                if (independent && require('./employeeHistoryArchiveStateService')
+                    .validArchives(state.approvedHistoryInput).length) return true;
                 if (Object.entries(request.externalIntent || {}).some(([field, value]) =>
                     !['isPermanent', 'erganiUploadMethod'].includes(field) &&
                     value !== false && value != null && value !== '')) return false;
@@ -6016,7 +6017,8 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                         historyChangedRows: 0, historyAlreadyClean: false, ambiguousHistoryPreserved: !storedInspection.managementResolved,
                         historyStatus: storedInspection.managementResolved ? 'MANAGEMENT_RESOLVED' : 'LEGACY_REVIEW_REQUIRED',
                         historyAccessMode: storedInspection.managementResolved ? 'NORMAL' : 'READ_ONLY',
-                        externalActionsAllowed: true,
+                        externalActionsAllowed: storedInspection.managementResolved || require('./employeeHistoryArchiveStateService')
+                            .validArchives(snapshot.approvedHistoryInput).length > 0,
                         historyPreservationReason: { code: historyPreservationCode || 'HISTORY_REVIEW_REQUIRED',
                             message: 'Ο έλεγχος διατήρησε το Ιστορικό χωρίς μεταβολή. Δεν αποθηκεύτηκε καμία αλλαγή. ' +
                                 '1. Ελέγξτε τις αναφερόμενες περιόδους και επαναφορτώστε τα στοιχεία πριν από ιστορική μεταβολή. ' +
@@ -6102,7 +6104,8 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                     historyChangedRows: 0, ambiguousHistoryPreserved: !historyAlreadyClean && !managementResolved, historyAlreadyClean,
                     ...(managementResolved ? { historyStatus: 'MANAGEMENT_RESOLVED', historyAccessMode: 'NORMAL', externalActionsAllowed: true } :
                         !historyAlreadyClean ? { historyStatus: 'LEGACY_REVIEW_REQUIRED', historyAccessMode: 'READ_ONLY',
-                            externalActionsAllowed: independentAction } : {}),
+                            ...(require('./employeeHistoryArchiveStateService').validArchives(snapshot.approvedHistoryInput).length
+                                ? { externalActionsAllowed: independentAction } : {}) } : {}),
                     ...(!historyAlreadyClean ? { historyPreservationReason: {
                         code: historyPreservationCode,
                         message: reasons[historyPreservationCode] || 'Ο έλεγχος δεν επιβεβαίωσε πλήρη και μοναδική ιστορική περίοδο για την αποθήκευση.'

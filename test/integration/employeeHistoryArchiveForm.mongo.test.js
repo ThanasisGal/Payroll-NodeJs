@@ -198,12 +198,10 @@ test('PR419 P1: πραγματική πλήρης φόρμα με historyPreflig
         assert.deepEqual(await read(), facts);
         await preserved(s, before);
     });
-    await t.test('Μη διαγραμμένη επικάλυψη δεν εμποδίζει ανεξάρτητα στοιχεία, αλλά παραμένει εμπόδιο νέων όρων', async () => {
+    await t.test('Μη αρχειοθετημένη επικάλυψη παραμένει εμπόδιο', async () => {
         const s = await setup({ archive: false }), before = await rawState(s.f);
-        await s.save(await s.payload({ thlefono: '2101234567' }));
-        await preserved(s, before);
-        const stored = await rawState(s.f), response = await s.h.submit(await s.h.payload('NEW_CHANGE', six));
-        assert.equal(response.body.success, false); assert.deepEqual(await rawState(s.f), stored);
+        const response = await s.h.submit(await s.payload({ thlefono: '2101234567' }));
+        assert.equal(response.body.success, false); assert.deepEqual(await rawState(s.f), before);
     });
     await t.test('Παρωχημένη κατάσταση και ανάκληση δικαιωμάτων απορρίπτονται', async () => {
         const s = await setup(), body = await s.payload({ thlefono: '2101234567' });
