@@ -47,6 +47,87 @@ test('Διόρθωση αποχώρησης: Editor/XLSX, εγκρίσεις κ�
         assert.equal(reconciled.reconciledReadOnly, true);
         return { proposal, service, preview, result, audit: await db.auditModel.findById(result.auditId).lean() };
     }
+    await t.test('Συγκρουόμενοι όροι: ακριβείς εγγραφές/πεδία, ακόμη και μετά από αρχειοθέτηση διαχείρισης', async () => {
+        const f = await fixture({ missing: true });
+        const terminal = await db.historyModel.collection.findOne({ _id: f.history[0]._id });
+        const other = { ...terminal, _id: new (require('mongoose').Types.ObjectId)(), aa_eggrafhs: '0004',
+            hmeres_ergasias_ebdomadas: 3, ores_ergasias_ebdomadas: 24, pragmatikosMisthos: 1234 };
+        await db.historyModel.collection.insertOne(other);
+        const Archive = require('../../server/services/ergazomenoi/employeeHistoryArchiveService');
+        const input = await require('../../server/services/ergazomenoi/employeeHistoryMaintenanceApprovalService')
+            .loadMaintenanceApprovalInput(await f.input(), db.auditModel);
+        await Archive.createEmployeeHistoryArchiveService(db).archive(f.req, {
+            ...Archive.descriptor(f.req, input, other), confirmed: true });
+        const read = f.input;
+        f.input = async () => require('../../server/services/ergazomenoi/employeeHistoryMaintenanceApprovalService')
+            .loadMaintenanceApprovalInput(await read(), db.auditModel);
+        const values = { [C.DEPARTURE]: '2026-03-31', nomimosMisthos: '1456', evelikth_proselefsh: '10' };
+        const proposal = await approvedProposalBody(f, { values }), before = await f.snapshot(), filled = A.stringify(proposal);
+        await assert.rejects(create(f.dependencies).preview(f.req, proposal), error => {
+            assert.equal(error.reason, 'DEPARTURE_PROTECTED', JSON.stringify({ reason: error.reason, problems: error.problems, guidance: error.departureGuidance }));
+            assert.deepEqual(error.blockedChecks, ['CONFLICTING_PROFILE_EVENTS']);
+            const { sendFailure } = require('../../server/controllers/ergazomenoi/employeeHistoryApprovedProposalController');
+            let response; const res = { set() { return this; }, status() { return this; }, json(body) { response = body; } };
+            sendFailure(res, error, 'preview');
+            assert.match(response.message, /0003.*0004/);
+            assert.match(response.message, /Εβδομαδιαίες Ώρες Εργασίας|Ώρες Εργασίας Εβδομάδας/);
+            assert.match(response.message, /Πραγματικός Μισθός/);
+            assert.match(response.message, /αρχειοθετημένη.*διατηρεί.*ισχύ/);
+            assert.doesNotMatch(response.message, /ειδική διαδικασία αποχώρησης/);
+            assert.equal(response.saved, false);
+            assert.match(response.message, /1\. .*\n2\. /);
+            return true;
+        });
+        assert.equal(await f.snapshot(), before); assert.equal(A.stringify(proposal), filled);
+        const sample = await xlsx(f, values);
+        await assert.rejects(I.previewEmployeeHistoryProposalImport({ buffer: sample.buffer, input: sample.input, catalogs: f.catalogs, req: f.req }), error => {
+            assert.deepEqual(error.blockedChecks, ['CONFLICTING_PROFILE_EVENTS']);
+            assert.equal(error.departureGuidance.type, 'PROFILE_CONFLICT');
+            return true;
+        });
+        const http = await startApprovedProposalHttp(f, create(f.dependencies), { csrf: true });
+        const browser = await chromium.launch({ headless: true });
+        try {
+            const page = await browser.newPage();
+            await page.route('**/*', route => new URL(route.request().url()).origin === http.origin ? route.continue() : route.abort());
+            await page.goto(`${http.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=UPDATE:${f.history[0]._id}`);
+            for (const [name, value] of Object.entries({ ...values, EVIDENCE: 'Συνθετική αιτιολογία' }))
+                await page.locator(`[data-field-id="${name}"]`).fill(value);
+            const inputs = () => page.locator('[data-edit-index]').evaluateAll(nodes => nodes.map(node => [node.dataset.editIndex, node.value]));
+            const filledInputs = await inputs();
+            const response = page.waitForResponse(r => r.url().endsWith('/history-proposal-apply-preview'));
+            await page.locator('#previewProposalApply').click();
+            assert.match((await (await response).json()).message, /0003.*0004/);
+            for (const [width, height] of [[1440, 900], [900, 450], [480, 700]]) for (const sidebar of [false, true]) {
+                await page.setViewportSize({ width, height });
+                await page.evaluate(open => document.querySelector('.proposal-page').style.width = open ? 'calc(100% - 230px)' : '', sidebar);
+                assert.deepEqual(await inputs(), filledInputs);
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+            }
+        } finally { await browser.close(); await http.close(); }
+        assert.equal(await f.snapshot(), before);
+    });
+    await t.test('Κενό ΕΩΣ σε ήδη κλεισμένη σχέση: ακριβής ημερομηνία από τον αυστηρό έλεγχο, χωρίς αυτόματη συμπλήρωση', async () => {
+        const f = await fixture({ missing: true });
+        await db.historyModel.collection.updateOne({ _id: f.history[0]._id }, { $set: { [C.END]: null } });
+        const values = { [C.DEPARTURE]: '2026-03-31', nomimosMisthos: '1456' };
+        const proposal = await approvedProposalBody(f, { values }), before = await f.snapshot();
+        await assert.rejects(create(f.dependencies).preview(f.req, proposal), error => {
+            assert.equal(error.departureGuidance.type, 'END_REQUIRED');
+            assert.equal(error.departureGuidance.requiredDate, '2026-03-31');
+            assert.match(require('../../server/services/ergazomenoi/employeeHistoryProposalDepartureGuidance').presentation(error), /στήλη ΜΕΤΑ με 31\/03\/2026/);
+            return true;
+        });
+        assert.equal(await f.snapshot(), before);
+        const sample = await xlsx(f, values);
+        await assert.rejects(I.previewEmployeeHistoryProposalImport({ buffer: sample.buffer, input: sample.input, catalogs: f.catalogs, req: f.req }), error => {
+            assert.equal(error.departureGuidance.type, 'END_REQUIRED');
+            assert.equal(error.departureGuidance.requiredDate, '2026-03-31');
+            return true;
+        });
+        const { preview } = await submit(f, { ...values, [C.END]: '2026-03-31' });
+        assert.deepEqual(preview.rows.map(r => r.fieldId).sort(), [C.DEPARTURE, C.END, 'nomimosMisthos'].sort());
+    });
     await t.test('Λανθασμένη ιστορική ημερομηνία: χωριστή έκδοση, ΠΡΙΝ/ΜΕΤΑ και επαληθευμένη ολοκλήρωση', async () => {
         const f = await fixture(), physicalBefore = await db.historyModel.collection.findOne({ _id: f.history[0]._id }, { raw: true });
         const { preview, audit } = await submit(f);

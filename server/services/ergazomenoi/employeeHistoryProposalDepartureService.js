@@ -75,9 +75,7 @@ function prepare({ input, original, candidate, patch, evidence }) {
         // Keep the existing strict canonical checks on the closed relationship.
         canonicalizer: args => canonicalizeEmployeeHistory({ ...args, strictProfileEvidence: true }) });
     if (![D.PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY, D.PLAN_STATUSES.APPLYABLE_WITH_PROVEN_CLAMP, D.PLAN_STATUSES.NO_OP].includes(plan.status)) {
-        const error = Guidance.failure('DEPARTURE_PROTECTED', 'PLANNER_BLOCKED', { reason: plan.reason });
-        error.blockedChecks = [plan.reason];
-        throw error;
+        throw Guidance.plannerFailure(plan, { input, original, candidate, projected });
     }
     // Only the selected row and explicitly reviewed dates may change. A
     // coordinated change of another row stays in protected maintenance.
@@ -95,7 +93,8 @@ function prepare({ input, original, candidate, patch, evidence }) {
     catch (error) { error.departureGuidance = { type: 'PLANNER_BLOCKED', reason: error.code }; throw error; }
     const canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: proposedCurrent, historyRows: proposedRows, strictProfileEvidence: true });
     if (canonical.status !== CANONICAL_STATUSES.CLEAN || canonical.cleanupRequired || !canonical.idempotent)
-        throw Guidance.failure('DEPARTURE_PROTECTED', 'SPECIAL_PROCESS');
+        throw Guidance.plannerFailure({ ...plan, reason: canonical.diagnostics?.reason || 'FINAL_CANONICAL_STATE_NOT_CLEAN',
+            canonicalResult: canonical }, { input, original, candidate, projected });
     return { operation: D.OPERATION, oldDeparture, newDeparture: requested, missing,
         plannerFingerprint: plan.planFingerprint, temporalPatch, candidateFingerprint: A.hash(candidate), currentPatch };
 }
