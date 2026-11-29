@@ -60,7 +60,11 @@ function assertExecution(proof, { currentBefore, filter, employeeId, session, cu
             Object.keys(proof.departureCorrection.currentPatch).length &&
                 (!proof.originalCurrent[C.DEPARTURE] ||
                 !A.equal(proof.departureCorrection.currentPatch[C.DEPARTURE], proof.candidate[C.DEPARTURE])) ||
-            Object.keys(proof.patch).some(field => ![C.DEPARTURE, C.END].includes(field)) ||
+            // Bind the isolated temporal plan and every reviewed field to one
+            // sealed candidate. The planner's narrow master patch stays intact.
+            !A.equal(proof.departureCorrection.temporalPatch, Object.fromEntries(Object.entries(proof.patch)
+                .filter(([field]) => [C.DEPARTURE, C.END].includes(field)))) ||
+            proof.departureCorrection.candidateFingerprint !== A.hash(proof.candidate) ||
             Object.keys(proof.departureCorrection.currentPatch).some(field =>
                 ![C.DEPARTURE, C.END, 'employment_departure_restore'].includes(field) ||
                 field === C.END && !A.equal(proof.patch[C.END], proof.departureCorrection.currentPatch[C.END])) ||

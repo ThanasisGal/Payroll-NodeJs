@@ -178,17 +178,14 @@ async function previewEmployeeHistoryProposalImport({ buffer, input, catalogs, r
     const departureAnswer = [...answers].find(([entry]) => entry.canonicalField === C.DEPARTURE && entry.role === 'ANSWER')?.[1];
     if (departureAnswer && !require('./employeeHistoryRowApprovalService').blank(departureAnswer.raw) &&
         !sameValue(C.DEPARTURE, reviewed?.[C.DEPARTURE], departureAnswer.raw)) {
-        const departure = require('../../utils/ergazomenoi/employmentProfileContract').calendarDate(departureAnswer.raw);
-        const patch = Object.fromEntries([...answers].filter(([entry, value]) => entry.role === 'ANSWER' &&
-            !require('./employeeHistoryRowApprovalService').blank(value.raw) &&
-            !sameValue(entry.canonicalField, reviewed?.[entry.canonicalField], value.raw))
-            .map(([entry, value]) => [entry.canonicalField, value.raw]));
-        patch[C.DEPARTURE] = departure;
-        if (Object.hasOwn(patch, C.END)) patch[C.END] = require('../../utils/ergazomenoi/employmentProfileContract').calendarDate(patch[C.END]);
         await require('./employeeHistoryProposalDepartureService').loadAuditContext(input, input.historyAuditModel);
-        try { require('./employeeHistoryProposalDepartureService').prepare({ input, original: reviewed,
-            candidate: { ...reviewed, ...patch }, patch, evidence: [...answers].find(([entry]) => entry.role === 'EVIDENCE')?.[1].raw }); }
-        catch (cause) { throw Object.assign(F.rejected('DATES', 422), { blockedChecks: cause.blockedChecks || [cause.reason || cause.code] }); }
+        try { require('./employeeHistoryRowApprovalService').prepareChanges({ input, baseline,
+            completions: [...answers].map(([entry, value]) => ({ entry, raw: value.raw })),
+            original: checked.original, historyModel: require('../../models/ergazomenoi').IstorikoProslhpseonAllagonModel,
+            evidence: [...answers].find(([entry]) => entry.role === 'EVIDENCE')?.[1].raw }); }
+        catch (cause) { throw Object.assign(F.rejected(cause.reason === 'INCOMPLETE' ? 'WORK_TERMS' : 'DATES', 422), {
+            blockedChecks: cause.blockedChecks || [cause.reason || cause.code],
+            departureGuidance: cause.departureGuidance, problems: cause.problems }); }
     }
     const branch = checked.original?.ypokatasthma ?? input.currentEmployee.ypokatasthma;
     const referenceCount = (input.protectedReferenceSummary?.[selected.targetHistoryId] || []).length;
@@ -254,12 +251,16 @@ const FIELD_PROBLEMS = {
 function sendImportFailure(res,error) {
     const reason=DIAGNOSES[error?.importReason]?error.importReason:'ACCESS';
     const code=`EMPLOYEE_HISTORY_XLSX_IMPORT_${reason}`;
+    const departureMessage = require('./employeeHistoryProposalDepartureGuidance').presentation(error || {}, {
+        retryAction: 'Διορθώστε τα αντίστοιχα πεδία στο XLSX. Πατήστε «Επιλέξτε αρχείο» για να φορτώσετε ξανά το διορθωμένο αρχείο.'
+    });
     const field = error?.importField;
     const details = ['VALUE','DATES'].includes(reason) && labels[field?.id] && FIELD_PROBLEMS[field?.kind];
-    const problems = details ? [{fieldId:field.id,field:labels[field.id],problem:details[0],action:details[1]}] : [];
+    const problems = error?.problems || (details ? [{fieldId:field.id,field:labels[field.id],problem:details[0],action:details[1]}] : []);
     res.set('Cache-Control','no-store');
     return res.status([400,401,403,404,409,413,415,422].includes(error?.statusCode)?error.statusCode:500)
         .json({success:false,previewOnly:true,executionEnabled:false,saved:false,code,problems,
-            message:`Ο έλεγχος του XLSX σταμάτησε. ${details ? 'Βρέθηκε μη επιτρεπόμενη τιμή στο πεδίο που εμφανίζεται παρακάτω.' : DIAGNOSES[reason]} Οι προηγούμενες συμπληρώσεις διατηρούνται. Δεν αποθηκεύτηκε καμία αλλαγή.\n1. ${details ? 'Διορθώστε το πεδίο σύμφωνα με την οδηγία.' : 'Ελέγξτε ότι το αρχείο αφορά τη σωστή εταιρεία και τον σωστό εργαζόμενο.'}\n2. ${details ? 'Επιλέξτε ξανά το διορθωμένο XLSX.' : 'Αν χρειάζεται, δημιουργήστε νέα πρόταση ή ζητήστε έλεγχο από διαχειριστή.'}\nΚωδικός αναφοράς: ${code}.`});
+            message: departureMessage ? `${departureMessage}\nΚωδικός αναφοράς: ${code}.` : error?.problems?.length ?
+                `Ο έλεγχος του XLSX σταμάτησε επειδή κάποιες διορθώσεις δεν είναι έγκυρες.\n1. Ελέγξτε τα πεδία που εμφανίζονται παρακάτω στον πίνακα ΠΡΙΝ / ΜΕΤΑ του XLSX.\n2. Διορθώστε τις τιμές και πατήστε «Επιλέξτε αρχείο» για να φορτώσετε ξανά το αρχείο.\nΟι προηγούμενες συμπληρώσεις διατηρούνται. Δεν αποθηκεύτηκε καμία αλλαγή.\nΚωδικός αναφοράς: ${code}.` : `Ο έλεγχος του XLSX σταμάτησε. ${details ? 'Βρέθηκε μη επιτρεπόμενη τιμή στο πεδίο που εμφανίζεται παρακάτω.' : DIAGNOSES[reason]} Οι προηγούμενες συμπληρώσεις διατηρούνται. Δεν αποθηκεύτηκε καμία αλλαγή.\n1. ${details ? 'Διορθώστε το πεδίο σύμφωνα με την οδηγία.' : 'Ελέγξτε ότι το αρχείο αφορά τη σωστή εταιρεία και τον σωστό εργαζόμενο.'}\n2. ${details ? 'Επιλέξτε ξανά το διορθωμένο XLSX.' : 'Αν χρειάζεται, δημιουργήστε νέα πρόταση ή ζητήστε έλεγχο από διαχειριστή.'}\nΚωδικός αναφοράς: ${code}.`});
 }
 module.exports={previewEmployeeHistoryProposalImport,sendImportFailure,validateCandidate,buildProposalCandidate,sameValue,affectedPeriod};

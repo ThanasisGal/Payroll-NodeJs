@@ -44,8 +44,7 @@ test('Οδηγίες αποχώρησης: οι πραγματικές απορ�
         { name: 'αιτιολογία που λείπει', options: { missing: true }, patch: { [C.DEPARTURE]: new Date('2026-03-31') }, evidence: '', reason: 'DEPARTURE_EVIDENCE', match: /Αιτιολογία μεταβολών.*τέλος του πίνακα ΠΡΙΝ \/ ΜΕΤΑ/ },
         { name: 'ημερομηνία διαφορετική από τα Σταθερά Στοιχεία', options: { missing: true }, patch: { [C.DEPARTURE]: new Date('2026-04-02') }, reason: 'DEPARTURE_EVIDENCE', match: /δεν επιβεβαιώνεται.*καταχωρισμένα στοιχεία/ },
         { name: 'νέα αποχώρηση', options: { active: true }, patch: { [C.DEPARTURE]: new Date('2026-04-02') }, reason: 'LIFECYCLE', match: /Δεν υπάρχει ήδη καταχωρισμένη αποχώρηση στα Σταθερά Στοιχεία/ },
-        { name: 'πριν από πρόσληψη', patch: { [C.DEPARTURE]: new Date('2025-12-31') }, reason: 'DATES', match: /αποχώρησης είναι πριν από την πρόσληψη/ },
-        { name: 'άλλες αλλαγές μαζί', patch: { [C.DEPARTURE]: new Date('2026-04-02'), nomimosMisthos: 2000 }, reason: 'DEPARTURE_SEPARATE', match: /Στη συνέχεια κάντε τις υπόλοιπες επιτρεπόμενες διορθώσεις/ }
+        { name: 'πριν από πρόσληψη', patch: { [C.DEPARTURE]: new Date('2025-12-31') }, reason: 'DATES', match: /αποχώρησης είναι πριν από την πρόσληψη/ }
     ]) await t.test(scenario.name, () => {
         const f = departureFixture(scenario.options), before = A.stringify(f), patch = scenario.patch;
         let rejection;
@@ -99,14 +98,14 @@ test('Οδηγίες αποχώρησης: οι πραγματικές απορ�
         normal.original[C.DEPARTURE] = new Date('2026-03-30');
         assert.ok(D.prepare({ ...normal, candidate: { ...normal.original, ...departureOnly }, patch: departureOnly, evidence: '' }));
     });
-    await t.test('λήξη που δεν ζητήθηκε από τον σχεδιαστή', () => {
-        const f = departureFixture(), G = require('./employeeHistoryProposalDepartureGuidance');
-        const plan = require('./employeeDepartureDateCorrectionPlannerService').planEmployeeDepartureDateCorrection({
-            ...f.input, requestedDepartureDate: '2026-03-31', protectedReferences: f.input.protectedReferenceSummary });
-        assert.equal(plan.status, 'NO_OP');
-        const error = G.separateFailure(plan, f.original, { [C.END]: new Date('2026-04-02') });
-        assert.match(responseFor(error).body.message, /αφήστε κενό το πεδίο «Ημ\/νία Ισχύος Όρων Εργασίας Έως»/);
-        assert.doesNotMatch(responseFor(error).body.message, /συμπληρώστε και το πεδίο/);
+    await t.test('άλλες διορθώσεις και ρητή έγκυρη λήξη εγκρίνονται μαζί, χωρίς μεταβολή δεδομένων', () => {
+        const f = departureFixture(), patch = { [C.DEPARTURE]: new Date('2026-03-31'), [C.END]: new Date('2026-03-31'), nomimosMisthos: 2000 };
+        f.original[C.DEPARTURE] = new Date('2026-03-30'); f.original[C.END] = new Date('2026-03-30');
+        const before = A.stringify(f), candidate = { ...f.original, ...patch };
+        const correction = D.prepare({ ...f, candidate, patch, evidence: '' });
+        assert.deepEqual(correction.temporalPatch, { [C.DEPARTURE]: patch[C.DEPARTURE], [C.END]: patch[C.END] });
+        assert.equal(correction.candidateFingerprint, A.hash(candidate));
+        assert.equal(A.stringify(f), before);
     });
     await t.test('η οδηγία λήξης δεν εμφανίζεται όταν χρειάζεται αλλαγή άλλης εγγραφής', () => {
         const G = require('./employeeHistoryProposalDepartureGuidance');

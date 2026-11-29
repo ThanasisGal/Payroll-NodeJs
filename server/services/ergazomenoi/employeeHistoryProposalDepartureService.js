@@ -35,7 +35,10 @@ function prepare({ input, original, candidate, patch, evidence }) {
     if (!editable(input, original) || !day(candidate[C.DEPARTURE])) throw Guidance.failure('LIFECYCLE',
         day(original?.[C.HIRE]) === day(input.currentEmployee?.[C.HIRE]) && !day(input.currentEmployee?.[C.DEPARTURE]) ?
             'NO_RECORDED_DEPARTURE' : 'SPECIAL_PROCESS');
-    if (Object.keys(patch).some(field => ![C.DEPARTURE, C.END].includes(field))) throw Guidance.failure('DEPARTURE_SEPARATE', 'MIXED_CHANGES');
+    // The lifecycle planner sees only the explicitly reviewed departure/end
+    // corrections. All other editable facts keep the normal Editor checks.
+    const temporalPatch = Object.fromEntries(Object.entries(patch).filter(([field]) => [C.DEPARTURE, C.END].includes(field)));
+    const temporalCandidate = { ...original, ...temporalPatch };
     const hire = day(original[C.HIRE]), requested = day(candidate[C.DEPARTURE]);
     if (!hire || requested < hire) throw Guidance.failure('DATES', 'DATE', { check: 'BEFORE_HIRE' });
     const projected = require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows;
@@ -63,11 +66,14 @@ function prepare({ input, original, candidate, patch, evidence }) {
     const planningCurrent = sameCurrent ? input.currentEmployee : { ...profile,
         ...input.scope, [C.HIRE]: original[C.HIRE], [C.DEPARTURE]: original[C.DEPARTURE], energos: false };
     const matchingCurrent = storedCurrentDeparture === requested && oldDeparture !== storedCurrentDeparture;
-    const planningRows = missing || matchingCurrent ? projected.map(row => id(row) === id(original) ? candidate : row) : projected;
+    const planningRows = missing || matchingCurrent ? projected.map(row => id(row) === id(original) ? temporalCandidate : row) : projected;
     const plan = D.planEmployeeDepartureDateCorrection({ scope: input.scope,
         currentEmployee: planningCurrent, completeHistoryRows: planningRows,
         requestedDepartureDate: requested, protectedReferences: input.protectedReferenceSummary,
-        departureAuditContext: input.departureAuditContext || [] });
+        departureAuditContext: input.departureAuditContext || [],
+        // Historical corrections must never be rewritten from today's master.
+        // Keep the existing strict canonical checks on the closed relationship.
+        canonicalizer: args => canonicalizeEmployeeHistory({ ...args, strictProfileEvidence: true }) });
     if (![D.PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY, D.PLAN_STATUSES.APPLYABLE_WITH_PROVEN_CLAMP, D.PLAN_STATUSES.NO_OP].includes(plan.status)) {
         const error = Guidance.failure('DEPARTURE_PROTECTED', 'PLANNER_BLOCKED', { reason: plan.reason });
         error.blockedChecks = [plan.reason];
@@ -78,8 +84,6 @@ function prepare({ input, original, candidate, patch, evidence }) {
     if (Object.keys(plan.currentPatch).some(field => ![C.DEPARTURE, C.END, 'employment_departure_restore'].includes(field)) ||
         Object.entries(plan.historyPatches).some(([key, values]) => key !== id(original) ||
             Object.keys(values).some(field => ![C.DEPARTURE, C.END].includes(field) || !Object.hasOwn(patch, field) || !A.equal(patch[field], values[field])))) throw Guidance.separateFailure(plan, original, patch);
-    if (Object.hasOwn(patch, C.END) && !Object.hasOwn(plan.historyPatches[id(original)] || {}, C.END))
-        throw Guidance.separateFailure(plan, original, patch);
     if (Object.hasOwn(plan.currentPatch, C.END) &&
         (!Object.hasOwn(patch, C.END) || !A.equal(patch[C.END], plan.currentPatch[C.END])))
         throw Guidance.separateFailure(plan, original, patch);
@@ -89,11 +93,11 @@ function prepare({ input, original, candidate, patch, evidence }) {
     // Includes the real next hire and every cycle, rather than only the local view.
     try { buildEmploymentCycles({ currentEmployee: proposedCurrent, history: proposedRows }); }
     catch (error) { error.departureGuidance = { type: 'PLANNER_BLOCKED', reason: error.code }; throw error; }
-    const canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: proposedCurrent, historyRows: proposedRows });
+    const canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: proposedCurrent, historyRows: proposedRows, strictProfileEvidence: true });
     if (canonical.status !== CANONICAL_STATUSES.CLEAN || canonical.cleanupRequired || !canonical.idempotent)
         throw Guidance.failure('DEPARTURE_PROTECTED', 'SPECIAL_PROCESS');
     return { operation: D.OPERATION, oldDeparture, newDeparture: requested, missing,
-        plannerFingerprint: plan.planFingerprint, currentPatch };
+        plannerFingerprint: plan.planFingerprint, temporalPatch, candidateFingerprint: A.hash(candidate), currentPatch };
 }
 
 async function loadAuditContext(input, auditModel, session = null) {
