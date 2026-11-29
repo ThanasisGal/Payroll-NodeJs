@@ -51,13 +51,14 @@ test('Chromium: τρεις legacy εγγραφές, πραγματικό XLSX, �
     await page.locator('#approveProposalApply').click();
     const result=await(await response).json();assert.equal(result.selectedCaseStatus,'APPROVED_RESOLVED',result.message);
     assert.equal(result.verification.persisted,true);assert.equal(result.verification.selectedCaseResolved,true);
-    await page.waitForFunction(()=>document.querySelector('.proposal-page').getAttribute('aria-busy')==='false');
-    assert.match(await page.locator('#proposalEditState').innerText(),/Δεν απαιτείται επανεισαγωγή/);
+    await page.waitForFunction(() => /Άνοιξε αυτόματα|Δεν υπάρχουν άλλες εγγραφές προς διόρθωση/.test(document.getElementById('proposalSelectionStatus').textContent));
+    assert.equal(await page.locator(`#proposalSelection option[value="${proposal.selection}"]`).count(), 0);
+    assert.notEqual(await page.locator('#proposalActiveCase').getAttribute('data-selection'), proposal.selection);
     assert.deepEqual(await frozen.raw(),raw);assert.equal(await db.historyModel.collection.countDocuments(f.scope),3);
     assert.equal(await db.periodControlModel.collection.countDocuments({company_kod:f.scope.company_kod}),1);
     assert.equal(await db.auditModel.collection.countDocuments({'employeeScope.employee_id':f.employee._id}),1);
     await page.screenshot({path:`${db.folder}/legacy-history-verified.png`,fullPage:false});
-    await page.locator('#openPersistedProposal').click();
+    await page.goto(`${h.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=${proposal.selection}`);
     assert.equal(await page.locator('[data-field-id="hmeromhnia_isxyos_oron_ergasias_eos"]').inputValue(),'2026-03-31');
     assert.equal(await page.locator('#proposalImportFilename').innerText(),'Δεν έχει επιλεγεί αρχείο');
     assert.deepEqual(errors,[]);
