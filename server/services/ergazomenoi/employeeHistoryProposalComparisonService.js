@@ -170,6 +170,12 @@ function buildEmployeeHistoryProposalComparisons(input, plan, selection = select
             const displayOnly = ['SOURCE_EVENT', 'SOURCE_IDENTITY'].includes(state) ||
                 DATE_FIELDS.has(field) && present(old) && !present(proposed);
             if (displayOnly) editable = false;
+            if (field === C.DEPARTURE) {
+                editable = selectedCase.operation === 'UPDATE' &&
+                    require('./employeeHistoryProposalDepartureService').editable(input, original);
+                reason = editable ? 'Διόρθωση τεκμηριωμένης παλαιάς αποχώρησης. Απαιτούνται αιτιολογία και χωριστή έγκριση εφαρμογής.' :
+                    'Η νέα αποχώρηση και η επαναπρόσληψη καταχωρίζονται από τις ειδικές διαδικασίες του εργαζομένου.';
+            }
             return { field, label: labels[field], group: proposalGroupFor(field), before: copy(old),
                 displayAfter: copy(displayOnly ? old : proposed), displayOnly,
                 after: copy(proposed), state, editable, selectionRequired: choice?.selectionRequired || false,

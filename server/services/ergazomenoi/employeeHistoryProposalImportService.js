@@ -174,6 +174,21 @@ async function previewEmployeeHistoryProposalImport({ buffer, input, catalogs, r
         const candidate = buildProposalCandidate(input, baseline, answers);
         checked = { original, candidate, period: { from: day(effectiveStart(candidate)), to: day(effectiveEnd(candidate)) } };
     }
+    const reviewed = checked.original && require('./employeeHistoryRowApprovalService').reviewedRow(input, checked.original);
+    const departureAnswer = [...answers].find(([entry]) => entry.canonicalField === C.DEPARTURE && entry.role === 'ANSWER')?.[1];
+    if (departureAnswer && !require('./employeeHistoryRowApprovalService').blank(departureAnswer.raw) &&
+        !sameValue(C.DEPARTURE, reviewed?.[C.DEPARTURE], departureAnswer.raw)) {
+        const departure = require('../../utils/ergazomenoi/employmentProfileContract').calendarDate(departureAnswer.raw);
+        const patch = Object.fromEntries([...answers].filter(([entry, value]) => entry.role === 'ANSWER' &&
+            !require('./employeeHistoryRowApprovalService').blank(value.raw) &&
+            !sameValue(entry.canonicalField, reviewed?.[entry.canonicalField], value.raw))
+            .map(([entry, value]) => [entry.canonicalField, value.raw]));
+        patch[C.DEPARTURE] = departure;
+        await require('./employeeHistoryProposalDepartureService').loadAuditContext(input, input.historyAuditModel);
+        try { require('./employeeHistoryProposalDepartureService').prepare({ input, original: reviewed,
+            candidate: { ...reviewed, ...patch }, patch, evidence: [...answers].find(([entry]) => entry.role === 'EVIDENCE')?.[1].raw }); }
+        catch (cause) { throw Object.assign(F.rejected('DATES', 422), { blockedChecks: cause.blockedChecks || [cause.reason || cause.code] }); }
+    }
     const branch = checked.original?.ypokatasthma ?? input.currentEmployee.ypokatasthma;
     const referenceCount = (input.protectedReferenceSummary?.[selected.targetHistoryId] || []).length;
     if (legacyLayout) {

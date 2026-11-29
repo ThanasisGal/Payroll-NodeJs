@@ -78,11 +78,17 @@ async function prepare({ input, baseline, completions, original, dependencies: d
     }
     const candidate = { ...reviewed, ...patch };
     validateDates(reviewed, candidate, patch);
+    const departureCorrection = require('./employeeHistoryProposalDepartureService').prepare({
+        input, original: reviewed, candidate, patch, evidence });
     const period = { from: day(effectiveStart(candidate)), to: day(effectiveEnd(candidate)) };
     if (inserting && (period.from !== selected.period.from || period.to !== selected.period.to)) throw P.failure('DATES', 422);
     const oldPeriod = inserting ? period : { from: day(effectiveStart(original)), to: day(effectiveEnd(original)) };
     const affected = { from: [oldPeriod.from, period.from].filter(Boolean).sort()[0] || null,
         to: oldPeriod.to && period.to ? [oldPeriod.to, period.to].sort().at(-1) : null };
+    if (departureCorrection) {
+        affected.from = [affected.from, departureCorrection.oldDeparture, departureCorrection.newDeparture].filter(Boolean).sort()[0];
+        if (affected.to) affected.to = [affected.to, departureCorrection.oldDeparture, departureCorrection.newDeparture].filter(Boolean).sort().at(-1);
+    }
     // Serialize even absent periods using the existing company write fence. A
     // locked/finalized/unknown window always selects an immutable edition.
     const protection = await Telemetry.measure('protection.read', () => require('./employeeHistoryLegacyProtectionService').readLegacyProtection({
@@ -102,11 +108,11 @@ async function prepare({ input, baseline, completions, original, dependencies: d
     // An approval freezes its source even when that approval originally used
     // PHYSICAL_UPDATE or APPROVAL_ONLY in an OPEN, unreferenced period.
     const mode = inserting ? 'INSERT' : !Object.keys(patch).length ? 'APPROVAL_ONLY' :
-        previousApproval || hasCorrectionEdition || !bounded ||
+        departureCorrection || previousApproval || hasCorrectionEdition || !bounded ||
         protectedPeriod || hasReferences || ambiguous ? 'CORRECTION_EDITION' : 'PHYSICAL_UPDATE';
     const contents = { operation: selected.operation, caseId: selected.id, targetHistoryId: selected.targetHistoryId,
         period, affected, branch: original?.ypokatasthma || input.currentEmployee.ypokatasthma,
-        patch, candidate, reviewedOriginal: reviewed, explicit, evidence, declaration, certification: null,
+        patch, candidate, ...(departureCorrection ? { departureCorrection } : {}), reviewedOriginal: reviewed, explicit, evidence, declaration, certification: null,
         referenceEvidence, rowApproval: { version: VERSION, status: STATUS, mode, hasCorrectionEdition: hasCorrectionEdition || mode === 'CORRECTION_EDITION',
             previousApprovalId: previousApproval?.diagnostics.approvalId || null,
             originalRowHash: A.hash(original || null), facts: factsAudit(inserting ? {} : reviewed, candidate, explicit, baseline.editableCells) } };

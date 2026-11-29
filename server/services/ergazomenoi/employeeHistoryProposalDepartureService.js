@@ -1,0 +1,105 @@
+'use strict';
+
+// Manual proposals reuse the dedicated departure planner. They never create a
+// first departure, cancel a departure, rehire, or move a terms boundary by echo.
+const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
+const C = require('./employeeHistoryAutomaticReconstructionContract');
+const P = require('./employeeHistoryApprovedProposalContract');
+const D = require('./employeeDepartureDateCorrectionPlannerService');
+const { calendarDate } = require('../../utils/ergazomenoi/employmentProfileContract');
+const { effectiveStart } = require('../../utils/ergazomenoi/employmentProfileHistory');
+const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
+const { buildEmploymentCycles } = require('./employeeEmploymentCycleResolverService');
+const { canonicalizeEmployeeHistory, CANONICAL_STATUSES } = require('./employeeHistoryCanonicalizationService');
+const day = value => calendarDate(value)?.toISOString().slice(0, 10) || null;
+const id = row => String(row?._id || '');
+
+function editable(input, original) {
+    if (!original || input.currentEmployee?.archived === true ||
+        !semanticHistoryRows([original]).length) return false;
+    const hire = day(original[C.HIRE]);
+    return Boolean(hire && (day(original[C.DEPARTURE]) ||
+        hire === day(input.currentEmployee[C.HIRE]) && day(input.currentEmployee[C.DEPARTURE])));
+}
+
+function prepare({ input, original, candidate, patch, evidence }) {
+    if (!Object.hasOwn(patch, C.DEPARTURE)) return null;
+    if (!editable(input, original) || !day(candidate[C.DEPARTURE])) throw P.failure('LIFECYCLE', 422);
+    if (!String(evidence || '').trim()) throw P.failure('DEPARTURE_EVIDENCE', 422);
+    if (Object.keys(patch).some(field => ![C.DEPARTURE, C.END].includes(field))) throw P.failure('DEPARTURE_SEPARATE', 422);
+    const hire = day(original[C.HIRE]), requested = day(candidate[C.DEPARTURE]);
+    if (!hire || requested < hire) throw P.failure('DATES', 422);
+    const projected = require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows;
+    const active = semanticHistoryRows(projected);
+    const cycleRows = active.filter(row => day(row[C.HIRE]) === hire);
+    const sameCurrent = hire === day(input.currentEmployee[C.HIRE]);
+    const storedCurrentDeparture = sameCurrent ? day(input.currentEmployee[C.DEPARTURE]) : null;
+    const oldDeparture = day(original[C.DEPARTURE]);
+    // A current open relationship remains open: a historical proposal cannot
+    // deactivate it, even when a stale historical row still carries a date.
+    if (sameCurrent && !storedCurrentDeparture) throw P.failure('LIFECYCLE', 422);
+    const departures = cycleRows.filter(row => day(row[C.DEPARTURE]));
+    const missing = !oldDeparture;
+    if (missing && (!sameCurrent || requested !== storedCurrentDeparture || departures.length ||
+        cycleRows.some(row => day(effectiveStart(row)) > day(effectiveStart(original)))))
+        throw P.failure('DEPARTURE_EVIDENCE', 422);
+    if (!missing && (departures.length !== 1 || id(departures[0]) !== id(original)))
+        throw P.failure('LIFECYCLE', 422);
+
+    // Build a cycle-local planning view for an old, already closed relationship.
+    // The real current Employee is never replaced by this view or written back.
+    const profile = [...cycleRows].filter(row => day(effectiveStart(row)))
+        .sort((a, b) => day(effectiveStart(a)).localeCompare(day(effectiveStart(b)))).at(-1) || original;
+    const planningCurrent = sameCurrent ? input.currentEmployee : { ...profile,
+        ...input.scope, [C.HIRE]: original[C.HIRE], [C.DEPARTURE]: original[C.DEPARTURE], energos: false };
+    const matchingCurrent = storedCurrentDeparture === requested && oldDeparture !== storedCurrentDeparture;
+    const planningRows = missing || matchingCurrent ? projected.map(row => id(row) === id(original) ? candidate : row) : projected;
+    const plan = D.planEmployeeDepartureDateCorrection({ scope: input.scope,
+        currentEmployee: planningCurrent, completeHistoryRows: planningRows,
+        requestedDepartureDate: requested, protectedReferences: input.protectedReferenceSummary,
+        departureAuditContext: input.departureAuditContext || [] });
+    if (![D.PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY, D.PLAN_STATUSES.APPLYABLE_WITH_PROVEN_CLAMP, D.PLAN_STATUSES.NO_OP].includes(plan.status)) {
+        const error = P.failure('DEPARTURE_PROTECTED', 422);
+        error.blockedChecks = [plan.reason];
+        throw error;
+    }
+    // Only the selected row and explicitly reviewed dates may change. A
+    // coordinated change of another row stays in protected maintenance.
+    if (Object.keys(plan.currentPatch).some(field => ![C.DEPARTURE, C.END, 'employment_departure_restore'].includes(field)) ||
+        Object.entries(plan.historyPatches).some(([key, values]) => key !== id(original) ||
+            Object.keys(values).some(field => ![C.DEPARTURE, C.END].includes(field) || !Object.hasOwn(patch, field) || !A.equal(patch[field], values[field])))) throw P.failure('DEPARTURE_SEPARATE', 422);
+    if (Object.hasOwn(patch, C.END) && !Object.hasOwn(plan.historyPatches[id(original)] || {}, C.END))
+        throw P.failure('DEPARTURE_SEPARATE', 422);
+    if (Object.hasOwn(plan.currentPatch, C.END) &&
+        (!Object.hasOwn(patch, C.END) || !A.equal(patch[C.END], plan.currentPatch[C.END])))
+        throw P.failure('DEPARTURE_SEPARATE', 422);
+    const currentPatch = sameCurrent && storedCurrentDeparture !== requested ? plan.currentPatch : {};
+    const proposedCurrent = { ...input.currentEmployee, ...currentPatch };
+    const proposedRows = projected.map(row => id(row) === id(original) ? candidate : row);
+    // Includes the real next hire and every cycle, rather than only the local view.
+    buildEmploymentCycles({ currentEmployee: proposedCurrent, history: proposedRows });
+    const canonical = canonicalizeEmployeeHistory({ scope: input.scope, currentEmployee: proposedCurrent, historyRows: proposedRows });
+    if (canonical.status !== CANONICAL_STATUSES.CLEAN || canonical.cleanupRequired || !canonical.idempotent)
+        throw P.failure('DEPARTURE_PROTECTED', 422);
+    return { operation: D.OPERATION, oldDeparture, newDeparture: requested, missing,
+        plannerFingerprint: plan.planFingerprint, currentPatch };
+}
+
+async function loadAuditContext(input, auditModel, session = null) {
+    if (!auditModel) return;
+    input.departureAuditContext = await auditModel.find({
+        ...Object.fromEntries(C.SCOPE_FIELDS.map(field => ['employeeScope.' + field, input.scope[field]])),
+        'employeeScope.employee_id': input.currentEmployee._id
+    }).sort({ repairedAt: -1, _id: -1 }).limit(100).session(session).lean();
+}
+
+function verifyCurrent(input, audit) {
+    const correction = audit.diagnostics.departureCorrection;
+    if (!correction || !Object.keys(correction.currentPatch).length) return;
+    if (!input.currentEmployee || day(input.currentEmployee[C.DEPARTURE]) !== correction.newDeparture ||
+        day(input.currentEmployee[C.HIRE]) !== day(audit.currentBefore[C.HIRE]) ||
+        !A.equal(input.currentEmployee.energos, audit.currentBefore.energos) ||
+        Object.entries(correction.currentPatch).some(([field, value]) => !A.equal(input.currentEmployee[field], value))) throw P.failure('VERIFICATION');
+}
+
+module.exports = { editable, prepare, loadAuditContext, verifyCurrent };

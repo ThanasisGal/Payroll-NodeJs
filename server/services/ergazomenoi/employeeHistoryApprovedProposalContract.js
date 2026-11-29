@@ -7,7 +7,7 @@ const FLAG = 'PAYROLL_EMPLOYEE_HISTORY_APPROVED_XLSX_APPLY_ENABLED';
 const VERSION = 'approved-history-proposal:v6';
 const transactionOptions = { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' };
 const proofs = new WeakSet();
-const permittedFields = Object.freeze([...C.PROFILE_FIELDS, C.CHANGE, C.START, C.END, C.CONTRACT_END,
+const permittedFields = Object.freeze([...C.PROFILE_FIELDS, C.CHANGE, C.START, C.END, C.CONTRACT_END, C.DEPARTURE,
     'hmeromhnia_allaghs_orarioy_apo', 'hmeromhnia_allaghs_orarioy_eos']);
 const enabled = (env = process.env) => env[FLAG] === 'true';
 function failure(reason, statusCode = 409) {
@@ -51,6 +51,19 @@ function assertExecution(proof, { currentBefore, filter, employeeId, session, cu
         proof.before.some(row => !C.SCOPE_FIELDS.every(field => row[field] === filter[field])) ||
         new Set(proof.before.map(row => String(row._id))).size !== proof.before.length)
         throw failure('BOUNDARY');
+    if (Object.hasOwn(proof.patch, C.DEPARTURE) !== Boolean(proof.departureCorrection) ||
+        proof.departureCorrection && (proof.operation !== 'UPDATE' ||
+            proof.rowApproval.mode !== 'CORRECTION_EDITION' || !proof.evidence.trim() ||
+            proof.departureCorrection.operation !== 'HISTORY_DEPARTURE_DATE_CORRECTION' ||
+            !/^[a-f\d]{64}$/.test(proof.departureCorrection.plannerFingerprint || '') ||
+            Object.keys(proof.departureCorrection.currentPatch).length &&
+                (!proof.originalCurrent[C.DEPARTURE] ||
+                !A.equal(proof.departureCorrection.currentPatch[C.DEPARTURE], proof.candidate[C.DEPARTURE])) ||
+            Object.keys(proof.patch).some(field => ![C.DEPARTURE, C.END].includes(field)) ||
+            Object.keys(proof.departureCorrection.currentPatch).some(field =>
+                ![C.DEPARTURE, C.END, 'employment_departure_restore'].includes(field) ||
+                field === C.END && !A.equal(proof.patch[C.END], proof.departureCorrection.currentPatch[C.END])) ||
+            !A.equal(proof.candidate[C.DEPARTURE], new Date(proof.departureCorrection.newDeparture)))) throw failure('BOUNDARY');
     if (!A.equal(proof.candidate, { ...proof.reviewedOriginal, ...proof.patch })) throw failure('BOUNDARY');
     if (proof.operation === 'UPDATE') {
         if (!proof.before.some(row => String(row._id) === proof.targetHistoryId) ||
