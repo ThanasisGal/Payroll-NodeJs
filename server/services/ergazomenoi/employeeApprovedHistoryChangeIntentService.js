@@ -32,7 +32,8 @@ function status(code, extra = {}) {
 }
 function latestCurrentRow(history, current) {
     const hire = day(current?.[HIRE]);
-    const candidates = history.filter(row => day(row?.[HIRE]) === hire && day(row?.[START]));
+    const candidates = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus')
+        .semanticHistoryRows(history).filter(row => day(row?.[HIRE]) === hire && day(row?.[START]));
     candidates.sort((a,b) => day(b[START]).localeCompare(day(a[START])));
     if (!candidates.length || candidates.length > 1 && day(candidates[0][START]) === day(candidates[1][START])) return null;
     return candidates[0];
@@ -108,4 +109,4 @@ function planApprovedHistoryChangeIntent(input, request) {
         nextStep: 'SIGNED_CORRECTION_WITH_REFERENCE_AUDIT_AND_FROZEN_PERIOD_GUARDS'
     });
 }
-module.exports = { VERSION, planApprovedHistoryChangeIntent };
+module.exports = { VERSION, latestCurrentRow, planApprovedHistoryChangeIntent };
