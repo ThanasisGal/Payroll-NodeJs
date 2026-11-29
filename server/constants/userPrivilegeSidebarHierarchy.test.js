@@ -55,7 +55,8 @@ assert.deepStrictEqual(byForm.get('EktyposhOristikouApologistikouPinaka').ancest
 assert.ok(byForm.get('KatastashElegxouApologistikouPinaka').itemOrder <
     byForm.get('EktyposhOristikouApologistikouPinaka').itemOrder);
 assert.strictEqual(byForm.has('ApologistikosPinakasOrarion'), false);
-assert.deepStrictEqual(userPrivilegeNonNavigationPlacements, [{
+assert.ok(userPrivilegeNonNavigationPlacements.some((entry) => entry.form === 'ErgazomenoiTabStathera'));
+assert.deepStrictEqual(userPrivilegeNonNavigationPlacements.filter(entry => entry.form === 'ApologistikosPinakasOrarion'), [{
     form: 'ApologistikosPinakasOrarion',
     itemLabel: 'Απολογιστικός Πίνακας Ωραρίων',
     itemOrder: 100,
@@ -65,6 +66,10 @@ assert.deepStrictEqual(userPrivilegeNonNavigationPlacements, [{
         { key: 'file-submissions', label: 'Αποστολή Αρχείων', order: 600 }
     ]
 }]);
+const placementsForTabs = userPrivilegeNonNavigationPlacements.filter(entry => entry.form.startsWith('ErgazomenoiTab'));
+assert.equal(placementsForTabs.length, 8);
+assert.deepEqual(placementsForTabs.map(entry => entry.itemOrder), [100,200,300,400,500,600,700,800]);
+assert.ok(placementsForTabs.every(entry => entry.ancestors.map(item => item.key).join('/') === 'files/employees/employee-form'));
 assert.deepStrictEqual(byForm.get('ApologistikosPinakasYperorion').ancestors.map((item) => item.key),
     ['files', 'ergani-ii', 'file-submissions']);
 assert.deepStrictEqual(byForm.get('YpobolhAdeion').ancestors.map((item) => item.key),

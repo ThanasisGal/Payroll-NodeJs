@@ -233,6 +233,11 @@
             }
             phase = 'controls';
             verifyControls();
+            // Complete read-only tab hydration before locking enhanced controls.
+            for (const select of page.querySelectorAll('[data-employee-tab][data-tab-update="false"] select')) {
+                select.disabled = true;
+                select.tomselect?.disable();
+            }
             phase = 'render';
             await waitForRender();
             if (!loading() || pending.size) return;

@@ -34,21 +34,20 @@ document.addEventListener('DOMContentLoaded', function () {
     if (visibleTitle) visibleTitle.textContent = `${titleBase}${tabName ? ` (${tabName})` : ''}`;
   };
 
-  // ➤ Εμφάνισε μόνο το πρώτο section και κάνε active το πρώτο tab αν δεν υπάρχει
-  sections.forEach(section => section.classList.remove('visible'));
-  if (sections.length > 0) sections[0].classList.add('visible');
-
-  if (![...tabLinks].some(l => l.classList.contains('active')) && tabLinks.length > 0) {
-    tabLinks[0].classList.add('active');
-  }
-
-  // ➤ Αρχικός τίτλος
-  const initialTab = document.querySelector('.menu_Links li.active') || tabLinks[0];
-  setVisibleTitle(getTabName(initialTab));
+  // Select the first permitted tab; preserve positional matching with empty sections.
+  const availableTabIndex = [...tabLinks].findIndex(link =>
+    !link.classList.contains('disabled') && link.getAttribute('aria-disabled') !== 'true');
+  sections.forEach((section, index) => section.classList.toggle('visible', index === availableTabIndex));
+  tabLinks.forEach((link, index) => link.classList.toggle('active', index === availableTabIndex));
+  setVisibleTitle(getTabName(tabLinks[availableTabIndex]));
 
   // ➤ Click switching
   tabLinks.forEach((link, index) => {
-    link.addEventListener('click', () => {
+    link.addEventListener('click', (event) => {
+      if (link.classList.contains('disabled') || link.getAttribute('aria-disabled') === 'true') {
+        event.preventDefault();
+        return;
+      }
       // Tabs
       tabLinks.forEach(l => l.classList.remove('active'));
       link.classList.add('active');

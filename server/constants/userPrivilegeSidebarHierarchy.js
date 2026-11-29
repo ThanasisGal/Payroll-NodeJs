@@ -112,6 +112,7 @@ const movements = { key: 'movements', label: 'Κινήσεις', order: 200 };
 const reports = { key: 'reports', label: 'Εκτυπώσεις', order: 300 };
 const companies = { key: 'companies', label: 'Εταιρείες', order: 100 };
 const employees = { key: 'employees', label: 'Εργαζόμενοι', order: 200 };
+const employeeForm = { key: 'employee-form', label: 'Στοιχεία Εργαζομένων', order: 100 };
 const ergani = { key: 'ergani-ii', label: 'ΕΡΓΑΝΗ ΙΙ', order: 300 };
 const declaredSchedulesDownload = { key: 'declared-schedules-download', label: 'Λήψη Προδηλωμένων Ωραρίων', order: 200 };
 const digitalCardsDownload = { key: 'digital-cards-download', label: 'Λήψη Ψηφιακών Καρτών', order: 300 };
@@ -127,7 +128,7 @@ const userPrivilegeSidebarHierarchy = [
     entry('Passwords', 'li214', 'Κωδικοί Πρόσβασης', 400, [files, companies]),
     entry('Antistoixiseis', 'li215', 'Αντιστοιχίσεις Κ.Π.Κ.', 500, [files, companies]),
     entry('Trapezes', 'li216', 'Τράπεζες Ανά Εταιρεία', 600, [files, companies]),
-    entry('Ergazomenoi', 'li221', 'Στοιχεία Εργαζομένων', 100, [files, employees]),
+    entry('Ergazomenoi', 'li221', 'Στοιχεία Εργαζομένων', 50, [files, employees, employeeForm]),
     entry('AntigrafhProgrammatonErgasias', 'li232', 'Αντιγραφή Προγράμματος Από Έως Ημερ/νία', 100, [files, ergani]),
     entry('LhpshOrarionApoErganh', 'li233', 'ΜΗ Δανειζόμενων Εργαζόμενων', 100, [files, ergani, declaredSchedulesDownload]),
     entry('LhpshProdhlomenonOrarionMonoDaneizomenon', 'li2382', 'ΜΟΝΟ Δανειζόμενων Εργαζόμενων', 200, [files, ergani, declaredSchedulesDownload]),
@@ -158,8 +159,16 @@ const userPrivilegeNonNavigationPlacements = [
         100,
         [files, ergani, submissions]
     ),
-    nonNavigationPlacement('ErgazomenoiApodoxes', 'Ολοκλήρωση Αποδοχών', 200, [files, employees]),
-    nonNavigationPlacement('ErgazomenoiKrathseis', 'Ολοκλήρωση Κρατήσεων', 300, [files, employees])
+    nonNavigationPlacement('ErgazomenoiApodoxes', 'Εργαζόμενοι — Ολοκλήρωση Αποδοχών', 900, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiKrathseis', 'Εργαζόμενοι — Ολοκλήρωση Κρατήσεων', 910, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabStathera', 'Εργαζόμενος — Σταθερά Στοιχεία', 100, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabApodoxes', 'Εργαζόμενος — Αποδοχές', 200, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabKrathseis', 'Εργαζόμενος — Κρατήσεις', 300, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabAllodapoi', 'Εργαζόμενος — Αλλοδαποί', 400, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabKatartish', 'Εργαζόμενος — Επαγγ. Κατάρτιση', 500, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabDiafora', 'Εργαζόμενος — Διάφορα', 600, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabOraria', 'Εργαζόμενος — Ωράρια', 700, [files, employees, employeeForm]),
+    nonNavigationPlacement('ErgazomenoiTabIstoriko', 'Εργαζόμενος — Ιστορικό', 800, [files, employees, employeeForm])
 ];
 
 function validateUserPrivilegeNonNavigationPlacements(

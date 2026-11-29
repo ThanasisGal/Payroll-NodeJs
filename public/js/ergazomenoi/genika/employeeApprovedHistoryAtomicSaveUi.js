@@ -70,7 +70,7 @@
     function changedFromRenderedBaseline(form, dataset) {
         if (!dataset) return true; // Missing evidence: never silently use legacy Save.
         const changedNumeric = [[DAYS,'atomicDays'],[HOURS,'atomicHours'],[DAILY,'atomicDaily']]
-            .some(([field, key]) => asNumber(form[field]) !== asNumber(dataset[key]));
+            .some(([field, key]) => Object.hasOwn(form, field) && asNumber(form[field]) !== asNumber(dataset[key]));
         const originalWeek = String(dataset.atomicWeek ?? '').trim();
         const enteredWeek = String(form[WEEK] ?? '').trim();
         const originalContract = contractDays(dataset.atomicContract);
@@ -152,7 +152,7 @@
             // Draft first-finalization is owned by the original, authorized
             // lifecycle, which creates the first History rather than revising a
             // pre-existing approved History version. The server rechecks state.
-            if (isTemporary) return { handled:false };
+            if (isTemporary || baselineNode?.dataset?.statheraReadable === 'false') return { handled:false };
             const baseline = baselineFromNode(baselineNode);
             const renderedProfile = profileBaseline(baselineNode);
             const profileChanges = renderedProfile ? profileDifference(formData,renderedProfile) : {};
@@ -190,7 +190,7 @@
                         'Η ιστορική μεταβολή δεν εφαρμόζεται κατά την επαναπρόσληψη. Χρησιμοποιήστε την ειδική ελεγχόμενη διαδικασία επαναπρόσληψης.');
                     return { handled:true, saved:false };
                 }
-                const workTerms = submittedTerms(formData,baselineNode);
+                const workTerms = submittedTerms({...baseline, ...formData},baselineNode);
                 const correctedTerms = workTerms && {...profileChanges,...workTerms};
                 if (!correctedTerms) {
                     await notify('warning','Ασυνεπείς ημέρες και ώρες',

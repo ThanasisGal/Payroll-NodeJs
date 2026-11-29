@@ -51,6 +51,62 @@
       "showInPrivileges": true
     },
     {
+      "form": "ErgazomenoiTabStathera",
+      "formLabel": "Εργαζόμενος — Σταθερά Στοιχεία",
+      "sidebarOrder": 7210,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabApodoxes",
+      "formLabel": "Εργαζόμενος — Αποδοχές",
+      "sidebarOrder": 7220,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabKrathseis",
+      "formLabel": "Εργαζόμενος — Κρατήσεις",
+      "sidebarOrder": 7230,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabAllodapoi",
+      "formLabel": "Εργαζόμενος — Αλλοδαποί",
+      "sidebarOrder": 7240,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabKatartish",
+      "formLabel": "Εργαζόμενος — Επαγγ. Κατάρτιση",
+      "sidebarOrder": 7250,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabDiafora",
+      "formLabel": "Εργαζόμενος — Διάφορα",
+      "sidebarOrder": 7260,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabOraria",
+      "formLabel": "Εργαζόμενος — Ωράρια",
+      "sidebarOrder": 7270,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "ErgazomenoiTabIstoriko",
+      "formLabel": "Εργαζόμενος — Ιστορικό",
+      "sidebarOrder": 7280,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
       "form": "ErgazomenoiApodoxes",
       "formLabel": "Εργαζόμενοι — Ολοκλήρωση Αποδοχών",
       "sidebarOrder": 7100,

@@ -3,17 +3,23 @@
 <div id="employeeSaveState" hidden data-temporary="<%= ergazomenoiData.oristikh_enhmerosh === false %>" data-token="<%= typeof employeeStateToken !== 'undefined' ? employeeStateToken : '' %>"></div>
 <% /* PR406 Stage5F: typed persisted baseline; server revalidates it before any write. */ %>
 <div id="employeeApprovedHistoryAtomicBaseline" hidden
+     data-stathera-readable="<%= typeof employeeTabAccess === 'undefined' || employeeTabAccess.stathera?.read !== false %>"
      data-profile-baseline="<%= typeof employeeHistoryComparison !== 'undefined' && employeeHistoryComparison ? JSON.stringify(employeeHistoryComparison) : '' %>"
      data-atomic-days="<%= ergazomenoiData.hmeres_ergasias_ebdomadas ?? '' %>"
      data-atomic-week="<%= ergazomenoiData.typos_ebdomadas ?? '' %>"
      data-atomic-contract="<%= ergazomenoiData.apasxolhsh_basei_symbashs ?? '' %>"
      data-atomic-hours="<%= ergazomenoiData.ores_ergasias_ebdomadas ?? '' %>"
      data-atomic-daily="<%= ergazomenoiData.mo_oron_hmerhsias_ergasias ?? '' %>"></div>
+<input type="hidden" id="ergazomenoiId" value="<%= ergazomenoiData._id %>">
 <div class="tadded-container employee-maintenance-form maintenance-responsive-form" inert>
     <% const pendingHistory = ergazomenoiData.employee_pending_history;
        const pendingView = typeof employeePendingHistoryView !== 'undefined' ? employeePendingHistoryView : null;
-       const canSeePendingPay = !pendingHistory || pendingView?.canViewApodoxes === true;
-       const canSeePendingWithholdings = !pendingHistory || pendingView?.canViewKrathseis === true;
+       const eta = typeof employeeTabAccess !== 'undefined' && employeeTabAccess ? employeeTabAccess : {};
+       const tabRead = (key) => !eta[key] || eta[key].read === true;
+   const tabUpdate = (key) => tabRead(key) && (!eta[key] || eta[key].update === true);
+       const canSeePendingPay = tabRead('apodoxes') && (!pendingHistory || pendingView?.canViewApodoxes === true);
+       const canSeePendingWithholdings = tabRead('krathseis') && (!pendingHistory || pendingView?.canViewKrathseis === true);
+       const canSeeIstoriko = tabRead('istoriko') && (!pendingHistory || (canSeePendingPay && canSeePendingWithholdings));
        if (pendingHistory) { %>
     <div id="employeePendingHistory" class="alert alert-warning text-break m-2" role="status"
          data-pending-id="<%= pendingHistory.id %>"
@@ -32,17 +38,24 @@
         <span>Κωδικός αναφοράς: PENDING_EMPLOYEE_RECONCILIATION.</span>
     </div>
     <% } %>
+    <% if (!tabRead('stathera') && tabRead('oraria') && typeof employeeScheduleTabContext !== 'undefined') { %>
+    <div hidden data-employee-schedule-context>
+        <input id="hmeromhnia_allaghs_orarioy_apo" value="<%= employeeScheduleTabContext.dates[0] || '' %>">
+        <input id="hmeromhnia_allaghs_orarioy_eos" value="<%= employeeScheduleTabContext.dates.at(-1) || '' %>">
+        <input id="kodikosHidden" value="<%= employeeScheduleTabContext.kodikos || '' %>">
+    </div>
+    <% } %>
     <div class="container-fluid height-vh-100 padding-0">
     	<div class="menu_Links">
             <ul class="white-space-nowrap" tabindex="0" aria-label="Ενότητες εργαζομένου">
-               	<li class="active margin-left-1_5rem margin-right-0_5rem">Σταθερά Στοιχεία</li>
+                <li class="active margin-left-1_5rem margin-right-0_5rem <%= tabRead('stathera') ? '' : 'disabled' %>" aria-disabled="<%= !tabRead('stathera') %>">Σταθερά Στοιχεία</li>
                 <li class="<%= canSeePendingPay ? '' : 'disabled' %>" aria-disabled="<%= !canSeePendingPay %>">Αποδοχές</li>
                 <li class="<%= canSeePendingWithholdings ? '' : 'disabled' %>" aria-disabled="<%= !canSeePendingWithholdings %>">Κρατήσεις</li>
-                <li>Αλλοδαποί</li>
-                <li>Επαγγ. Κατάρτιση</li>
-                <li>Διάφορα</li>
-                <li data-tab-caption="Ωράρια" aria-label="Ωράρια"><span hidden>Ωράριο Εργασίας</span></li>
-                <li class="align-right <%= (!pendingHistory || (canSeePendingPay && canSeePendingWithholdings)) ? '' : 'disabled' %>" data-tab-caption="Ιστορικό" aria-label="Ιστορικό" aria-disabled="<%= Boolean(pendingHistory && !(canSeePendingPay && canSeePendingWithholdings)) %>"><span hidden>Ιστορικό</span></li>
+                <li class="<%= tabRead('allodapoi') ? '' : 'disabled' %>" aria-disabled="<%= !tabRead('allodapoi') %>">Αλλοδαποί</li>
+                <li class="<%= tabRead('katartish') ? '' : 'disabled' %>" aria-disabled="<%= !tabRead('katartish') %>">Επαγγ. Κατάρτιση</li>
+                <li class="<%= tabRead('diafora') ? '' : 'disabled' %>" aria-disabled="<%= !tabRead('diafora') %>">Διάφορα</li>
+                <li class="<%= tabRead('oraria') ? '' : 'disabled' %>" data-tab-caption="Ωράρια" aria-label="Ωράρια" aria-disabled="<%= !tabRead('oraria') %>"><span hidden>Ωράριο Εργασίας</span></li>
+                <li class="align-right <%= canSeeIstoriko ? '' : 'disabled' %>" data-tab-caption="Ιστορικό" aria-label="Ιστορικό" aria-disabled="<%= !canSeeIstoriko %>"><span hidden>Ιστορικό</span></li>
       		</ul>
     	</div>
   
@@ -58,6 +71,7 @@
 
 		<div class="sections">
 		    <section class="sel_1_section visible employee-add-fixed-details" data-section="Σταθερά Στοιχεία">
+                <% if (tabRead('stathera')) { %><fieldset data-employee-tab="stathera" data-tab-update="<%= tabUpdate('stathera') %>" <%= tabUpdate('stathera') ? '' : 'disabled' %> style="min-width:0">
         		<div>
           			<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -70,7 +84,6 @@
 
 							<div class="card-body overflow-auto flex-grow-1 w-100 bg-white"  id="cardBody">
 					
-								<input type="hidden" name="ergazomenoiId" id="ergazomenoiId" class="form-control input-contents" value="<%= ergazomenoiData._id %>" />
 								<input type="hidden" name="istorikoId" id="istorikoId" class="form-control input-contents" value="<%= originalEmploymentHistoryId %>" />
 								<input type="hidden" name="historyExpectedRevision" id="historyExpectedRevision" class="form-control input-contents" value="<%= originalEmploymentHistoryRevision %>" />
 								<input type="hidden" name="team" id="team" class="form-control input-contents" value="<%= ergazomenoiData.team %>" />
@@ -112,9 +125,10 @@
             			</div>
           			</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
 			<section class="sel_2_section" data-section="Αποδοχές">
+                <% if (tabRead('apodoxes')) { %><fieldset data-employee-tab="apodoxes" data-tab-update="<%= tabUpdate('apodoxes') %>" <%= tabUpdate('apodoxes') ? '' : 'disabled' %> style="min-width:0">
 				<div>
 					<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -142,9 +156,10 @@
             			</div>
           			</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
 			<section class="sel_3_section" data-section="Κρατήσεις">
+                <% if (tabRead('krathseis')) { %><fieldset data-employee-tab="krathseis" data-tab-update="<%= tabUpdate('krathseis') %>" <%= tabUpdate('krathseis') ? '' : 'disabled' %> style="min-width:0">
 				<div>
 					<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -168,9 +183,10 @@
 						</div>
 					</form>
 				</div>
-			</section>
+            </fieldset><% } %></section>
 
 			<section class="sel_4_section" data-section="Αλλοδαποί">
+                <% if (tabRead('allodapoi')) { %><fieldset data-employee-tab="allodapoi" data-tab-update="<%= tabUpdate('allodapoi') %>" <%= tabUpdate('allodapoi') ? '' : 'disabled' %> style="min-width:0">
 				<div>
 					<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -192,9 +208,10 @@
 						</div>
 					</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
 			<section class="sel_5_section" data-section="Επαγγ.Κατάρτιση">
+                <% if (tabRead('katartish')) { %><fieldset data-employee-tab="katartish" data-tab-update="<%= tabUpdate('katartish') %>" <%= tabUpdate('katartish') ? '' : 'disabled' %> style="min-width:0">
 				<div>
 					<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -216,9 +233,10 @@
             			</div>
           			</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
 			<section class="sel_6_section" data-section="Διάφορα">
+                <% if (tabRead('diafora')) { %><fieldset data-employee-tab="diafora" data-tab-update="<%= tabUpdate('diafora') %>" <%= tabUpdate('diafora') ? '' : 'disabled' %> style="min-width:0">
 				<div>
 					<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -240,9 +258,10 @@
             			</div>
           			</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
             <section class="sel_8_section" data-section="Ωράριο Εργασίας">
+                <% if (tabRead('oraria')) { %><fieldset data-employee-tab="oraria" data-tab-update="<%= tabUpdate('oraria') %>" <%= tabUpdate('oraria') ? '' : 'disabled' %> style="min-width:0">
         		<div>
           			<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -272,9 +291,10 @@
 			            </div>
           			</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
             <section class="sel_7_section" data-section="Ιστορικό Προσλήψεων/Αλλαγών">
+                <% if (tabRead('istoriko')) { %><fieldset data-employee-tab="istoriko" data-tab-update="<%= tabUpdate('istoriko') %>" <%= tabUpdate('istoriko') ? '' : 'disabled' %> style="min-width:0">
         		<div>
 					<form class="formRadius">
 						<% if (typeof csrfToken !== 'undefined' && csrfToken) { %>
@@ -298,7 +318,7 @@
             			</div>
           			</form>
         		</div>
-      		</section>
+            </fieldset><% } %></section>
 
   		</div>
   

@@ -569,6 +569,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sections.forEach((section) => {
             const inputs = section.querySelectorAll('input, select, textarea');
             inputs.forEach((input) => {
+                if (!input.name || input.closest?.('[data-tab-update="false"]')) return;
                 if (window.serializeEmploymentProfileField(input, formData)) return;
                 if (input.tagName === 'INPUT') {
                     if (input.type === 'checkbox') {
@@ -746,6 +747,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const errors = [];
 
             const addError = (fieldName, displayName) => {
+                const permissionField = document.querySelector(`[name="${fieldName}"]`);
+                if (!permissionField || permissionField.closest('[data-tab-update="false"]')) return;
                 const value = formData[fieldName];
                 if (isEmpty(value)) {
                     const isCritical = CRITICAL_FIELDS.hasOwnProperty(fieldName);

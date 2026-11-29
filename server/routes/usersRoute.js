@@ -487,6 +487,15 @@ router.delete(
     ergazomenoiController.deleteSymbashDaneismoyPdf
 );
 
+// Employee History previews contain snapshots from multiple protected tabs.
+router.use('/api/ergazomenoi/:id/:employeeTabOperation', (req, res, next) => {
+    if (!req.params.employeeTabOperation.startsWith('history-')) return next();
+    return require('../services/ergazomenoi/employeeFormTabHttpPolicy')
+        .requireRelatedEmployeeTabAccess('history')(req, res, next);
+});
+router.post('/api/getProdhlomenaOraria', checkAuth,
+    require('../services/ergazomenoi/employeeFormTabHttpPolicy').requireRelatedEmployeeTabAccess('schedule'));
+
 router.post(
     '/api/ergazomenoi/:id/history-reconstruction-apply',
     checkAuth,

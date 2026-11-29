@@ -23,6 +23,7 @@ public/txt-cache/
 # Test files
 server/utils/test-*.js
 scripts/**
+!scripts/planEmployeeFormTabCatalogUpdate.js
 !scripts/employeeHistoryIsolatedAdmin.js
 !scripts/setupWtoDailyRevisionStorage.js
 !scripts/setupEmployeeHistoryRepairAudit.js

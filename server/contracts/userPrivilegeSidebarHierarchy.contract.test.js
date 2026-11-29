@@ -76,7 +76,20 @@ const nonNavigationCatalogForms = visibleCatalog
 
 assert.strictEqual(sidebarForms.length, 28);
 assert.strictEqual(sortedHierarchy.length, 28);
-assert.deepStrictEqual(nonNavigationCatalogForms, ['ErgazomenoiApodoxes', 'ErgazomenoiKrathseis', 'ApologistikosPinakasOrarion']);
+const expectedNonNavigationForms = [
+    'ErgazomenoiApodoxes',
+    'ErgazomenoiKrathseis',
+    'ErgazomenoiTabStathera',
+    'ErgazomenoiTabApodoxes',
+    'ErgazomenoiTabKrathseis',
+    'ErgazomenoiTabAllodapoi',
+    'ErgazomenoiTabKatartish',
+    'ErgazomenoiTabDiafora',
+    'ErgazomenoiTabOraria',
+    'ErgazomenoiTabIstoriko',
+    'ApologistikosPinakasOrarion'
+];
+assert.deepStrictEqual(nonNavigationCatalogForms, expectedNonNavigationForms);
 assert.ok(catalogByForm.has('ApologistikosPinakasOrarion'));
 assert.ok(!sidebarFormNames.includes('ApologistikosPinakasOrarion'));
 assert.ok(!sortedHierarchy.some((entry) => entry.form === 'ApologistikosPinakasOrarion'));
@@ -87,13 +100,21 @@ assert.deepStrictEqual(
 );
 assert.deepStrictEqual(sortedHierarchy.map((entry) => entry.form), sidebarFormNames);
 
+const hierarchyAncestorOverrides = new Map([
+    [
+        'Ergazomenoi',
+        ['Αρχεία', 'Εργαζόμενοι', 'Στοιχεία Εργαζομένων']
+    ]
+]);
+
 sortedHierarchy.forEach((entry, index) => {
     const sidebar = sidebarForms[index];
     assert.strictEqual(entry.itemLabel, sidebar.itemLabel, `${entry.form}: leaf label`);
     assert.strictEqual(entry.sidebarNodeId, sidebar.sidebarNodeId, `${entry.form}: sidebar node id`);
+    const expectedAncestors = hierarchyAncestorOverrides.get(entry.form) || sidebar.ancestorLabels;
     assert.deepStrictEqual(
         entry.ancestors.map(({ label }) => label),
-        sidebar.ancestorLabels,
+        expectedAncestors,
         `${entry.form}: hierarchy path`
     );
 });
