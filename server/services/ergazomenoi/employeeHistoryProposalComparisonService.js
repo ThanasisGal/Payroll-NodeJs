@@ -173,7 +173,7 @@ function buildEmployeeHistoryProposalComparisons(input, plan, selection = select
             if (field === C.DEPARTURE) {
                 editable = selectedCase.operation === 'UPDATE' &&
                     require('./employeeHistoryProposalDepartureService').editable(input, original);
-                reason = editable ? 'Διόρθωση τεκμηριωμένης παλαιάς αποχώρησης με χωριστή έγκριση εφαρμογής. Η συμπλήρωση κενής ημερομηνίας χρειάζεται αιτιολογία.' :
+                reason = editable ? 'Η παλαιά αποχώρηση ελέγχεται μαζί με τις υπόλοιπες διορθώσεις της ίδιας εγγραφής. Η συμπλήρωση κενής ημερομηνίας χρειάζεται αιτιολογία.' :
                     'Η νέα αποχώρηση και η επαναπρόσληψη καταχωρίζονται από τις ειδικές διαδικασίες του εργαζομένου.';
             }
             return { field, label: labels[field], group: proposalGroupFor(field), before: copy(old),

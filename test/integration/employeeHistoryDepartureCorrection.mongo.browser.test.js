@@ -187,6 +187,272 @@ test('Διόρθωση αποχώρησης: Editor/XLSX, εγκρίσεις κ�
         const { result } = await submit(f, values);
         assert.equal(result.selectedCaseStatus, Row.STATUS);
     });
+    const commandLog = [];
+    db.connection.getClient().on('commandStarted', event => commandLog.push(event));
+    async function allData() {
+        const collections = await db.connection.db.collections(), state = {};
+        for (const collection of collections) state[collection.collectionName] =
+            (await collection.find({}).sort({ _id: 1 }).toArray()).map(row => require('mongoose').mongo.BSON.serialize(row).toString('base64'));
+        return A.stringify(state);
+    }
+    async function xlsx(f, values) {
+        const input = await f.input(), selection = `UPDATE:${f.history[0]._id}`;
+        const baseline = await X.buildEmployeeHistoryProposalWorkbook(input, f.catalogs, { selection });
+        const proposal = await approvedProposalBody(f, { values });
+        E.applyLocalCompletion(baseline, proposal.completion, f.req, f.catalogs);
+        return { baseline, proposal, input, buffer: await X.serializeEmployeeHistoryProposalWorkbook(baseline.workbook) };
+    }
+    for (const scenario of [
+        { name: 'Α. αποχώρηση μόνο', values: { [C.DEPARTURE]: '2026-03-31' } },
+        { name: 'Β. αποχώρηση και ΕΩΣ', clamp: true, values: { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02' } },
+        { name: 'Γ. αποχώρηση και άλλες έγκυρες διορθώσεις', values: { [C.DEPARTURE]: '2026-03-31', nomimosMisthos: '1456,78', evelikth_proselefsh: '10' } },
+        { name: 'Δ. αποχώρηση, ΕΩΣ και πολλές έγκυρες διορθώσεις', clamp: true, values: { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02',
+            nomimosMisthos: '1456,78', pragmatikosMisthos: '1555', evelikth_proselefsh: '10', ores_ergasias_ebdomadas: '35', mo_oron_hmerhsias_ergasias: '7' } }
+    ]) await t.test(`Ενιαία διόρθωση ${scenario.name}: μία υπογραφή, ένα επιχειρησιακό commit και κοινό audit`, async () => {
+        const f = await fixture({ clamp: scenario.clamp });
+        const originals = await db.historyModel.collection.find(f.scope).sort({ _id: 1 }).toArray();
+        const originalCurrent = await db.employeeModel.collection.findOne({ _id: f.employee._id });
+        const start = commandLog.length, { proposal, preview, result, service, audit } = await submit(f, scenario.values);
+        const expectedFields = Object.keys(scenario.values).sort();
+        assert.deepEqual(preview.rows.map(row => row.fieldId).sort(), expectedFields);
+        assert.deepEqual(audit.diagnostics.approvedFields.sort(), expectedFields);
+        assert.equal(audit.diagnostics.departureCorrection.candidateFingerprint, A.hash(audit.diagnostics.rowApproval.approvedContent));
+        assert.deepEqual(Object.keys(audit.diagnostics.departureCorrection.temporalPatch).sort(), expectedFields.filter(field => [C.DEPARTURE, C.END].includes(field)));
+        const payload = require('../../server/services/ergazomenoi/employeeHistoryApprovedProposalContract').verify(preview.approval.token, f.dependencies.approvalSecret);
+        assert.equal(payload.requestHash, A.hash(proposal)); assert.equal(payload.approved, true);
+        for (const row of preview.rows) assert.deepEqual(audit.diagnostics.rowApproval.approvedContent[row.fieldId], row.after);
+        assert.deepEqual(await db.historyModel.collection.find(f.scope).sort({ _id: 1 }).toArray(), originals);
+        const current = await db.employeeModel.collection.findOne({ _id: f.employee._id });
+        for (const field of expectedFields.filter(field => ![C.DEPARTURE, C.END].includes(field)))
+            assert.deepEqual(current[field], originalCurrent[field], 'Οι διορθώσεις Ιστορικού δεν αλλάζουν σιωπηρά τα Σταθερά Στοιχεία');
+        const events = commandLog.slice(start), inserted = events.find(event => event.commandName === 'insert' &&
+            event.command.insert === db.auditModel.collection.name && String(event.command.documents[0]._id) === result.auditId);
+        assert.ok(inserted); assert.equal(inserted.command.autocommit, false);
+        const transaction = event => A.equal(event.command.lsid, inserted.command.lsid) && String(event.command.txnNumber) === String(inserted.command.txnNumber);
+        assert.equal(events.filter(event => transaction(event) && event.commandName === 'commitTransaction').length, 1);
+        if (scenario.clamp) assert.ok(events.some(event => transaction(event) && event.commandName === 'update' &&
+            event.command.update === db.employeeModel.collection.name && event.command.updates.some(update => update.u.$set?.[C.DEPARTURE])));
+        const committed = await allData();
+        await service.apply(f.req, approved(proposal, preview));
+        assert.equal(await allData(), committed, 'Η επανάληψη της ίδιας έγκρισης δεν ξαναγράφει διορθώσεις');
+        assert.equal(await db.auditModel.countDocuments({ 'employeeScope.employee_id': f.employee._id }), 1);
+    });
+    await t.test('Ε. μη έγκυρο πεδίο ή ασύμβατες ώρες: πλήρης απόρριψη Editor και XLSX', async () => {
+        for (const invalid of [{ nomimosMisthos: '-2' }, { ores_ergasias_ebdomadas: '33', mo_oron_hmerhsias_ergasias: '8' }]) {
+            const f = await fixture(), values = { [C.DEPARTURE]: '2026-03-31', nomimosMisthos: '1456', ...invalid };
+            const proposal = await approvedProposalBody(f, { values }), before = await allData();
+            await assert.rejects(create(f.dependencies).preview(f.req, proposal), error => ['VALUE', 'INCOMPLETE'].includes(error.reason));
+            assert.equal(await allData(), before);
+            if (!Object.hasOwn(invalid, 'nomimosMisthos')) {
+                const sample = await xlsx(f, values);
+                await assert.rejects(I.previewEmployeeHistoryProposalImport({ buffer: sample.buffer, input: sample.input, catalogs: f.catalogs, req: f.req }),
+                    error => error.importReason === 'WORK_TERMS' && error.problems.some(problem => problem.check === 'WEEKLY_HOURS_PRODUCT_MISMATCH'));
+                assert.equal(await allData(), before);
+            }
+        }
+    });
+    await t.test('ΣΤ/Ζ. ελλείπον ΕΩΣ ή αιτιολογία: σαφές μήνυμα και αμετάβλητες συμπληρώσεις', async () => {
+        for (const [options, values, required] of [
+            [{ clamp: true }, { [C.DEPARTURE]: '2026-04-02', nomimosMisthos: '1456' }, /Ημ\/νία Ισχύος Όρων Εργασίας Έως.*στήλη ΜΕΤΑ με 02\/04\/2026/],
+            [{ missing: true }, { [C.DEPARTURE]: '2026-03-31', nomimosMisthos: '1456', EVIDENCE: '' }, /Αιτιολογία μεταβολών.*τέλος του πίνακα/]
+        ]) {
+            const f = await fixture(options), proposal = await approvedProposalBody(f, { values });
+            const before = await allData(), completions = A.stringify(proposal);
+            await assert.rejects(create(f.dependencies).preview(f.req, proposal), error => {
+                const message = require('../../server/services/ergazomenoi/employeeHistoryProposalDepartureGuidance').presentation(error);
+                assert.match(message, required); assert.match(message, /Δεν αποθηκεύτηκε καμία αλλαγή/);
+                assert.doesNotMatch(message, /χωριστά από|Αφήστε κενά τα ΜΕΤΑ/); return true;
+            });
+            const sample = await xlsx(f, values);
+            await assert.rejects(I.previewEmployeeHistoryProposalImport({ buffer: sample.buffer, input: sample.input, catalogs: f.catalogs, req: f.req }), error => {
+                let response; const res = { set() { return this; }, status() { return this; }, json(body) { response = body; } };
+                I.sendImportFailure(res, error); assert.match(response.message, required);
+                assert.match(response.message, /Επιλέξτε αρχείο/); return true;
+            });
+            assert.equal(A.stringify(proposal), completions); assert.equal(await allData(), before);
+        }
+    });
+    await t.test('Η. σύγκρουση επαναπρόσληψης και άλλη έγκυρη διόρθωση: καμία εγγραφή', async () => {
+        const f = await fixture({ matching: true }), input = await f.input();
+        const next = { ...input.completeHistoryRows.at(-1), _id: new (require('mongoose').Types.ObjectId)(), aa_eggrafhs: '0004',
+            [C.HIRE]: date('2026-04-01'), [C.START]: date('2026-04-01'), [C.END]: null, [C.DEPARTURE]: null, afora_proslhpsh: true };
+        await db.historyModel.collection.insertOne(next);
+        const proposal = await approvedProposalBody(f, { values: { [C.DEPARTURE]: '2026-04-02', nomimosMisthos: '1456' } }), before = await allData();
+        await assert.rejects(create(f.dependencies).preview(f.req, proposal), error => error.blockedChecks?.includes('HIRE_OR_REHIRE_BETWEEN_DEPARTURES'));
+        assert.equal(await allData(), before);
+    });
+    await t.test('Θ. τεχνητή αποτυχία μετά την εγγραφή του πλήρους audit: πραγματικό rollback όλων των συλλογών', async () => {
+        const f = await fixture({ clamp: true }), proposal = await approvedProposalBody(f, { values: {
+            [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02', nomimosMisthos: '1456', pragmatikosMisthos: '1555' } });
+        let injected = false;
+        const auditModel = new Proxy(db.auditModel, { get(target, key) {
+            if (key === 'create') return async (...args) => {
+                await target.create(...args); injected = true;
+                throw require('../../server/services/ergazomenoi/employeeHistoryApprovedProposalContract').failure('AUDIT_FAILED');
+            };
+            const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+        } });
+        const service = create({ ...f.dependencies, auditModel }), preview = await service.preview(f.req, proposal);
+        const before = await allData(), start = commandLog.length;
+        await assert.rejects(service.apply(f.req, approved(proposal, preview)), error => error.reason === 'AUDIT_FAILED');
+        assert.equal(injected, true); assert.equal(await allData(), before);
+        const events = commandLog.slice(start);
+        assert.ok(events.some(event => event.commandName === 'update' && event.command.update === db.employeeModel.collection.name &&
+            event.command.updates.some(update => update.u.$set?.[C.DEPARTURE])));
+        assert.ok(events.some(event => event.commandName === 'abortTransaction'));
+        assert.equal(events.some(event => event.commandName === 'commitTransaction'), false);
+    });
+    await t.test('Ι. αλλαγή δεδομένων ή αιτήματος μετά την έγκριση: ασφαλής απόρριψη όλων', async () => {
+        const f = await fixture({ clamp: true }), service = create(f.dependencies);
+        const proposal = await approvedProposalBody(f, { values: { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02', nomimosMisthos: '1456' } });
+        const preview = await service.preview(f.req, proposal), edited = structuredClone(proposal);
+        edited.completion.changes[2].value = '1555';
+        const before = await allData();
+        await assert.rejects(service.apply(f.req, approved(edited, preview)), error => error.reason === 'APPROVAL');
+        assert.equal(await allData(), before);
+        await db.historyModel.collection.updateOne({ _id: f.history[1]._id }, { $set: { updatedAt: date('2026-10-01') } });
+        const changed = await allData();
+        await assert.rejects(service.apply(f.req, approved(proposal, preview)), error => error.reason === 'STALE');
+        assert.equal(await allData(), changed);
+    });
+    await t.test('ΙΑ. ίδιο πλήρες σύνολο διορθώσεων Editor/XLSX και μία τελική εφαρμογή', async () => {
+        const f = await fixture({ clamp: true }), values = { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02',
+            nomimosMisthos: '1456,78', pragmatikosMisthos: '1555', evelikth_proselefsh: '10', ores_ergasias_ebdomadas: '35', mo_oron_hmerhsias_ergasias: '7' };
+        const sample = await xlsx(f, values), service = create(f.dependencies), before = await allData();
+        const editor = await service.preview(f.req, sample.proposal);
+        const imported = await I.previewEmployeeHistoryProposalImport({ buffer: sample.buffer, input: sample.input, catalogs: f.catalogs, req: f.req });
+        const byField = new Map(imported.editorValues.values.map(item => [item.fieldId, item.value]));
+        const proposal = { ...sample.proposal, completion: { ...sample.proposal.completion, changes: sample.baseline.editableCells.map((entry, index) => {
+            const raw = byField.get(entry.canonicalField || entry.fieldId), choices = E.editorChoices(entry, f.catalogs);
+            return { index, value: raw == null ? '' : choices.length ? String(choices.findIndex(choice => A.equal(choice.id, raw))) : raw };
+        }) } };
+        const preview = await service.preview(f.req, proposal);
+        assert.deepEqual(preview.rows, editor.rows); assert.deepEqual(preview.departureCorrection, editor.departureCorrection);
+        assert.equal(await allData(), before);
+        const result = await service.apply(f.req, approved(proposal, preview)); assert.equal(result.selectedCaseStatus, Row.STATUS);
+        assert.equal(await db.auditModel.countDocuments({ 'employeeScope.employee_id': f.employee._id }), 1);
+    });
+    await t.test('ΙΒ. προηγούμενος εργασιακός κύκλος, αρχικές εγγραφές και οριστικοποιημένες αναφορές παραμένουν ανέπαφα', async () => {
+        const f = await fixture({ clamp: true }), input = await f.input();
+        const old = { ...input.completeHistoryRows[0], _id: new (require('mongoose').Types.ObjectId)(), aa_eggrafhs: '0000',
+            [C.HIRE]: date('2025-12-01'), [C.START]: date('2025-12-01'), [C.CHANGE]: date('2025-12-01'),
+            [C.END]: date('2025-12-31'), [C.DEPARTURE]: date('2025-12-31'), [C.CONTRACT_END]: date('2025-12-31'), afora_proslhpsh: true };
+        await db.historyModel.collection.insertOne(old);
+        const frozen = await seedLegacyFrozen(f, { finalized: true, from: '2026-03-01', to: '2026-03-31' }), rawFrozen = await frozen.raw();
+        const rawOld = await db.historyModel.collection.findOne({ _id: old._id }, { raw: true });
+        const rawHistory = await db.historyModel.collection.find(f.scope).sort({ _id: 1 }).toArray();
+        const controls = await db.periodControlModel.collection.find({ company_kod: f.scope.company_kod }).toArray();
+        await submit(f, { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02', nomimosMisthos: '1456', evelikth_proselefsh: '10' });
+        assert.deepEqual(await frozen.raw(), rawFrozen);
+        assert.deepEqual(await db.historyModel.collection.findOne({ _id: old._id }, { raw: true }), rawOld);
+        assert.deepEqual(await db.historyModel.collection.find(f.scope).sort({ _id: 1 }).toArray(), rawHistory);
+        assert.deepEqual(await db.periodControlModel.collection.find({ company_kod: f.scope.company_kod }).toArray(), controls);
+    });
+    await t.test('Προηγούμενη έγκριση: νέα ενιαία διόρθωση χωρίς μεταβολή πρωτοτύπου ή παλαιάς απόφασης', async () => {
+        const f = await fixture({ clamp: true });
+        const original = await db.historyModel.collection.findOne({ _id: f.history[0]._id }, { raw: true });
+        const first = await submit(f, { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02', nomimosMisthos: '1456' });
+        const firstAudit = await db.auditModel.collection.findOne({ _id: first.audit._id }, { raw: true });
+        const second = await submit(f, { [C.DEPARTURE]: '2026-04-03', [C.END]: '2026-04-03', pragmatikosMisthos: '1555' });
+        assert.equal(second.audit.diagnostics.rowApproval.approvedContent.nomimosMisthos, 1456);
+        assert.equal(second.audit.diagnostics.rowApproval.approvedContent.pragmatikosMisthos, 1555);
+        assert.equal(await db.auditModel.countDocuments({ 'employeeScope.employee_id': f.employee._id }), 2);
+        assert.deepEqual(await db.auditModel.collection.findOne({ _id: first.audit._id }, { raw: true }), firstAudit);
+        assert.deepEqual(await db.historyModel.collection.findOne({ _id: f.history[0]._id }, { raw: true }), original);
+    });
+    await t.test('Αρχειοθέτηση ή ανάκληση δικαιώματος πεδίου μετά την έγκριση απορρίπτει ολόκληρο το σύνολο', async () => {
+        for (const action of ['archive', 'rights']) {
+            const f = await fixture({ clamp: true }), service = create(f.dependencies);
+            const proposal = await approvedProposalBody(f, { values: { [C.DEPARTURE]: '2026-04-02', [C.END]: '2026-04-02', nomimosMisthos: '1456' } });
+            const preview = await service.preview(f.req, proposal);
+            if (action === 'rights') await db.privilegeModel.collection.updateOne({ userId: String(f.actor), form: 'ErgazomenoiApodoxes' }, { $set: { 'privileges.update': false } });
+            else {
+                const Archive = require('../../server/services/ergazomenoi/employeeHistoryArchiveService');
+                const input = await require('../../server/services/ergazomenoi/employeeHistoryMaintenanceApprovalService').loadMaintenanceApprovalInput(await f.input(), db.auditModel);
+                const row = input.completeHistoryRows.find(row => String(row._id) === String(f.history[0]._id));
+                await Archive.createEmployeeHistoryArchiveService(db).archive(f.req, { ...Archive.descriptor(f.req, input, row), confirmed: true });
+            }
+            const before = await allData();
+            await assert.rejects(service.apply(f.req, approved(proposal, preview)), error => action === 'rights' ? error.statusCode === 403 : ['STALE', 'CASE'].includes(error.reason));
+            assert.equal(await allData(), before);
+        }
+    });
+    await t.test('Chromium: όλες οι συμπληρώσεις διατηρούνται σε απορρίψεις Editor/XLSX και εγκρίνονται μαζί', async () => {
+        const f = await fixture({ clamp: true }), service = create(f.dependencies), http = await startApprovedProposalHttp(f, service, { csrf: true });
+        const browser = await chromium.launch({ headless: true }), before = await allData();
+        const folder = await fs.mkdtemp('/tmp/payroll-combined-departure-browser-');
+        try {
+            const page = await browser.newPage(), errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            await page.route('**/*', route => new URL(route.request().url()).origin === http.origin ? route.continue() : route.abort());
+            await page.goto(`${http.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=UPDATE:${f.history[0]._id}`);
+            const field = name => page.locator(`[data-field-id="${name}"]`);
+            const values = { [C.DEPARTURE]: '2026-04-02', nomimosMisthos: '1456', pragmatikosMisthos: '1555',
+                evelikth_proselefsh: '10', ores_ergasias_ebdomadas: '35', mo_oron_hmerhsias_ergasias: '7', EVIDENCE: 'Συνθετική ενιαία διόρθωση' };
+            for (const [name, value] of Object.entries(values)) await field(name).fill(value);
+            await field('DECLARATION').selectOption({ label: 'Ναι' });
+            const inputs = () => page.locator('[data-edit-index]').evaluateAll(nodes => nodes.map(node => [node.dataset.editIndex, node.value]));
+            const filled = await inputs(), preview = () => {
+                const response = page.waitForResponse(response => response.url().endsWith('/history-proposal-apply-preview'));
+                return page.locator('#previewProposalApply').click().then(() => response);
+            };
+            const rejected = await preview(); assert.equal(rejected.status(), 422);
+            assert.match((await rejected.json()).message, /στήλη ΜΕΤΑ με 02\/04\/2026/);
+            assert.deepEqual(await inputs(), filled); assert.equal(await allData(), before);
+            const sample = await xlsx(f, values);
+            const importResponse = page.waitForResponse(response => response.url().endsWith('/history-proposal-import-preview'));
+            await page.locator('#proposalImportFile').setInputFiles({ name: 'synthetic-combined.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: sample.buffer });
+            const imported = await importResponse; assert.equal(imported.status(), 422);
+            assert.match((await imported.json()).message, /Οι υπόλοιπες διορθώσεις σας διατηρούνται/);
+            assert.deepEqual(await inputs(), filled); assert.equal(await allData(), before);
+            for (const [width, height] of [[1440, 900], [900, 700], [480, 700], [900, 450]]) for (const sidebar of [false, true]) {
+                await page.setViewportSize({ width, height });
+                await page.locator('.proposal-page').evaluate((node, sidebar) => { node.style.width = sidebar ? 'calc(100% - 160px)' : ''; node.style.marginLeft = sidebar ? '160px' : ''; }, sidebar);
+                await field(C.DEPARTURE).scrollIntoViewIfNeeded();
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+                assert.ok(await field(C.DEPARTURE).evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 13.6));
+                await page.screenshot({ path: `${folder}/${width}x${height}-${sidebar}.png` });
+            }
+            await field(C.END).fill('2026-04-02'); await field('nomimosMisthos').fill('-1');
+            const invalidInputs = await inputs(), invalid = await preview();
+            assert.equal(invalid.status(), 422); assert.equal((await invalid.json()).saved, false);
+            assert.deepEqual(await inputs(), invalidInputs); assert.equal(await allData(), before);
+            await field('nomimosMisthos').fill('1456');
+            const accepted = await preview(), result = await accepted.json();
+            assert.equal(accepted.status(), 200, JSON.stringify(result)); assert.equal(result.rows.length, 7);
+            const proposal = accepted.request().postDataJSON();
+            const noCsrf = await page.request.post(`${http.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-apply`, { data: approved(proposal, result) });
+            assert.equal(noCsrf.status(), 403); assert.equal(await allData(), before);
+            const appliedResponse = page.waitForResponse(response => response.url().endsWith('/history-proposal-apply'));
+            await page.locator('#approveProposalApply').click();
+            const applied = await appliedResponse; assert.equal(applied.status(), 200);
+            assert.equal((await applied.json()).selectedCaseStatus, Row.STATUS);
+            const audit = await db.auditModel.findOne({ 'employeeScope.employee_id': f.employee._id }).lean();
+            assert.equal(audit.diagnostics.approvedFields.length, 7);
+            assert.equal(audit.diagnostics.rowApproval.approvedContent.nomimosMisthos, 1456);
+            assert.equal(audit.diagnostics.rowApproval.approvedContent[C.END].toISOString().slice(0, 10), '2026-04-02');
+            assert.deepEqual(errors, []);
+            console.log(`Εικόνες συνδυασμένων διορθώσεων και διατήρησης τιμών: ${folder}`);
+        } finally { await browser.close(); await http.close(); }
+    });
+    await t.test('Chromium: ελλείπουσα αιτιολογία διατηρεί όλες τις υπόλοιπες διορθώσεις', async () => {
+        const f = await fixture({ missing: true }), http = await startApprovedProposalHttp(f, create(f.dependencies));
+        const browser = await chromium.launch({ headless: true });
+        try {
+            const page = await browser.newPage();
+            await page.route('**/*', route => new URL(route.request().url()).origin === http.origin ? route.continue() : route.abort());
+            await page.goto(`${http.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=UPDATE:${f.history[0]._id}`);
+            await page.locator(`[data-field-id="${C.DEPARTURE}"]`).fill('2026-03-31');
+            await page.locator('[data-field-id="nomimosMisthos"]').fill('1456');
+            const values = await page.locator('[data-edit-index]').evaluateAll(nodes => nodes.map(node => [node.dataset.editIndex, node.value])), before = await allData();
+            const response = page.waitForResponse(response => response.url().endsWith('/history-proposal-apply-preview'));
+            await page.locator('#previewProposalApply').click();
+            const result = await (await response).json(); assert.equal(result.saved, false);
+            assert.match(result.message, /Αιτιολογία μεταβολών.*τέλος του πίνακα/);
+            assert.deepEqual(await page.locator('[data-edit-index]').evaluateAll(nodes => nodes.map(node => [node.dataset.editIndex, node.value])), values);
+            assert.equal(await allData(), before);
+        } finally { await browser.close(); await http.close(); }
+    });
     await t.test('Chromium: πραγματικό πεδίο ημερομηνίας, προσαρμογή πλάτους και πλήρης διαδρομή έως Reconcile', async () => {
         const f = await fixture(), service = create(f.dependencies), http = await startApprovedProposalHttp(f, service);
         const browser = await chromium.launch({ headless: true });

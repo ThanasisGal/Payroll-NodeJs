@@ -61,7 +61,7 @@ function validateDates(original, candidate, patch) {
                 check: 'DATE_OUTSIDE_EMPLOYMENT_CYCLE', values: { date: day(candidate[field]), hire: day(candidate[C.HIRE]), departure: day(candidate[C.DEPARTURE]) } });
     }
 }
-async function prepare({ input, baseline, completions, original, dependencies: d, session, evidence, declaration, proofs = null }) {
+function prepareChanges({ input, baseline, completions, original, historyModel, evidence }) {
     const selected = baseline.caseSelection.selectedCase;
     const inserting = selected.operation === 'INSERT';
     const reviewed = inserting ? { ...input.scope, [C.HIRE]: calendarDate(selected.period.hire),
@@ -69,18 +69,37 @@ async function prepare({ input, baseline, completions, original, dependencies: d
         afora_proslhpsh: false, afora_allagh_oron_ergasias: true } : reviewedRow(input, original);
     const explicit = {}, patch = {};
     for (const answer of completions.filter(answer => answer.entry.role === 'ANSWER' && !blank(answer.raw))) {
-        const field = answer.entry.canonicalField, path = d.historyModel.schema.path(field);
+        const field = answer.entry.canonicalField, path = historyModel.schema.path(field);
         if (!P.permittedFields.includes(field)) throw P.failure('LIFECYCLE', 422);
         if (!path) throw P.failure('VALUE', 422);
         const value = path.cast(answer.raw);
         if (blank(value)) throw P.failure('VALUE', 422);
-        explicit[field] = value;
-        if (!A.equal(reviewed[field], value)) patch[field] = value;
+        // XLSX and Editor may represent one calendar day as a string or Date.
+        // Equal days preserve the exact recorded representation.
+        const same = path.instance === 'Date' ? day(reviewed[field]) === day(value) : A.equal(reviewed[field], value);
+        explicit[field] = same ? reviewed[field] : value;
+        if (!same) patch[field] = value;
     }
     const candidate = { ...reviewed, ...patch };
     validateDates(reviewed, candidate, patch);
+    if (Object.hasOwn(patch, C.DEPARTURE)) {
+        const view = require('./employeeHistoryProfileCertificationService').validationView(candidate, reviewed);
+        const inspection = require('./employeeHistoryAutomaticReconstructionPlannerService').inspectEmployeeHistoryProposedRow(view);
+        if (inspection.issues.length) {
+            const error = P.failure('INCOMPLETE', 422);
+            error.problems = require('./employeeHistoryApprovedProposalDiagnostics').incompleteProblems(inspection);
+            throw error;
+        }
+    }
     const departureCorrection = require('./employeeHistoryProposalDepartureService').prepare({
         input, original: reviewed, candidate, patch, evidence });
+    return { reviewed, explicit, patch, candidate, departureCorrection };
+}
+async function prepare({ input, baseline, completions, original, dependencies: d, session, evidence, declaration, proofs = null }) {
+    const selected = baseline.caseSelection.selectedCase;
+    const inserting = selected.operation === 'INSERT';
+    const { reviewed, explicit, patch, candidate, departureCorrection } = prepareChanges({
+        input, baseline, completions, original, historyModel: d.historyModel, evidence });
     const period = { from: day(effectiveStart(candidate)), to: day(effectiveEnd(candidate)) };
     if (inserting && (period.from !== selected.period.from || period.to !== selected.period.to)) throw P.failure('DATES', 422);
     const oldPeriod = inserting ? period : { from: day(effectiveStart(original)), to: day(effectiveEnd(original)) };
@@ -172,4 +191,4 @@ function verify(input, audit) {
             selectedCaseResolved: true, auditId: String(audit._id), rowFingerprint: decision.persistedRowHash,
             approvedContentHash: decision.approvedContentHash } };
 }
-module.exports = { VERSION, STATUS, blank, state, loadDecisions, activeDecision, reviewedRow, prepare, verify, acceptedFindings, pendingFinding };
+module.exports = { VERSION, STATUS, blank, state, loadDecisions, activeDecision, reviewedRow, prepareChanges, prepare, verify, acceptedFindings, pendingFinding };
