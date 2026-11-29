@@ -270,3 +270,35 @@ test('dot/comma decimal inputs become the same numeric XLSX value while malforme
         require('../../../test/fixtures/responsiveForms').dataFor(template));
     assert.match(inventoryHtml, /historyProposalEditor/);
 });
+
+
+test('ενεργές 0001/0002 διαθέσιμες, διατηρημένη 0003 εκτός νέων ελέγχων, κοινή αρίθμηση χωρίς εγγραφή', async () => {
+    const fs = require('node:fs');
+    const data = fixture(), retired = data.completeHistoryRows[2];
+    retired.employment_history_canonical_status = 'REDUNDANT_REFERENCED';
+    retired.employment_history_canonical_survivor_id = data.completeHistoryRows[1]._id;
+    delete retired.krathsh_01;
+    // Sorting by effective date used to replace persisted identities with positions.
+    data.completeHistoryRows[0][C.START] = '2026-04-01';
+    data.completeHistoryRows[1][C.START] = '2026-01-01';
+    const before = A.stringify(data);
+    const automatic = select(data);
+    assert.ok(automatic.cases.every(item => !item.sourceHistoryIds.includes(retired._id)));
+    assert.ok(automatic.reviewFindings.every(item => !item.sourceHistoryIds.includes(retired._id)));
+    for (const row of data.completeHistoryRows.slice(0, 2)) {
+        const chosen = selectEmployeeHistoryProposalCase(data, { status: 'REVIEW_REQUIRED' }, undefined, `UPDATE:${row._id}`);
+        assert.equal(chosen.selectedCase.targetHistoryId, row._id);
+    }
+    assert.throws(() => selectEmployeeHistoryProposalCase(data, { status: 'REVIEW_REQUIRED' }, undefined, `UPDATE:${retired._id}`), { statusCode: 404 });
+    const controller = fs.readFileSync(path.resolve(__dirname, '../../controllers/ergazomenoi/ergazomenoiController.js'), 'utf8');
+    assert.match(controller, /historyPresentationPreserveSequence: true,/);
+    const rows = require('../../utils/ergazomenoi/employmentHistoryPresentation').sortHistoryForPresentation(data.completeHistoryRows);
+    const html = await ejs.renderFile(path.resolve(__dirname, '../../../views/ergazomenoi/ergazomenoi/partials/edit/cardBodies/section7/istoriko.ejs'), {
+        ergazomenoiData: data.currentEmployee, istorikoData: rows, historyPresentationPreserveSequence: true,
+        employeeHistoryAccessMode: 'NONE'
+    });
+    const displayed = [...html.matchAll(/data-id="([^"]+)"[\s\S]*?<td class="text-center istoriko-aa-col">([^<]+)<\/td>/g)];
+    assert.deepEqual(displayed.map(match => [match[1], match[2]]), rows.map(row => [row._id, row.aa_eggrafhs]));
+    assert.match(html, /data-preserve-sequence="true"/);
+    assert.equal(A.stringify(data), before);
+});

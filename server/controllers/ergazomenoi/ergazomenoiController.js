@@ -1027,7 +1027,8 @@ class ergazomenoiController {
                 historyBoundaryVerificationFailed:historyDisplay.hasAtomic && !historyDisplay.verified,
                 employeeHistoryReviewStatus: historySaveInspection.status,
                 employeePendingHistoryView,
-                historyPresentationPreserveSequence: archiveInput.archiveAudits.length > 0,
+                // Match Editor identities even when presentation sorts retained artifacts last.
+                historyPresentationPreserveSequence: true,
                 canWithdrawEmployeeHistory: withdrawalAccess.mode === ACCESS_MODES.ADMIN_FULL ||
                     withdrawalAccess.mode === ACCESS_MODES.WITHDRAWAL_ONLY,
                 problematicHistoryIds: historyProblemScope?.deterministicallyResolved
