@@ -44,15 +44,9 @@
     <form id="proposalCaseSelector" class="proposal-selector" method="get" action="<%= selectionUrl %>">
         <label for="proposalSelection">Επιλέξτε περίπτωση — ανοίγει αυτόματα</label>
         <select id="proposalSelection" name="selection">
-            <option value=""><%= !model.selection && model.activeLabel ? model.activeLabel : 'Επόμενη εκκρεμότητα του ελέγχου' %></option>
-            <% for (const operation of ['INSERT', 'UPDATE', 'COMPLETED']) { %>
-            <% const choices = model.choices.filter(choice => operation === 'COMPLETED' ? choice.completed : choice.operation === operation && !choice.completed); if (choices.length) { %>
-            <optgroup label="<%= operation === 'COMPLETED' ? 'Εγκεκριμένες — Ολοκληρωμένες εγγραφές' : operation === 'INSERT' ? 'Συμπλήρωση ελλείπουσας περιόδου — INSERT' : 'Διόρθωση υπάρχουσας ιστορικής εγγραφής — UPDATE' %>">
-                <% for (const choice of choices) { %>
-                <option value="<%= choice.value %>" <%= model.selection === choice.value ? 'selected' : '' %>><%= choice.label %></option>
-                <% } %>
-            </optgroup>
-            <% } %>
+            <option value="">Επιλέξτε εγγραφή</option>
+            <% for (const choice of model.choices) { %>
+            <option value="<%= choice.value %>" <%= model.selection === choice.value ? 'selected' : '' %>><%= choice.label %></option>
             <% } %>
         </select>
         <p>Οι διορθώσεις στα επεξεργάσιμα πεδία της ίδιας εγγραφής ελέγχονται και αποθηκεύονται μαζί, ακόμη και αν περιλαμβάνουν παλαιά αποχώρηση. Για νέα αποχώρηση, πρόσληψη ή επαναπρόσληψη, χρησιμοποιήστε τις ειδικές διαδικασίες του εργαζομένου. Κάθε XLSX αφορά μία περίπτωση. Οι άλλες εκκρεμότητες παραμένουν ανοικτές.</p>
@@ -84,7 +78,7 @@
         <div id="proposalImportIssues" hidden></div>
         <p id="proposalImportPending" class="proposal-pending" hidden></p>
     </section>
-    <section id="proposalEditorContent">
+    <section id="proposalEditorContent" data-no-corrections="<%= !model.exportAvailable && !(model.choices || []).length %>">
     <% if (!model.exportAvailable) { %>
         <p class="proposal-guidance" style="white-space:pre-line"><%= model.message %></p>
     <% } else { %>

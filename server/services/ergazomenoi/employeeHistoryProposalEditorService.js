@@ -227,10 +227,19 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
         } catch(error) {return service.sendImportFailure(res,error);}
     }
     try {
-        const selection = req.query?.selection ?? '';
+        let selection = req.query?.selection ?? '';
         if (req.method !== 'POST' && !req.path?.endsWith('/history-proposal-editor'))
             return await X.sendEmployeeHistoryProposalXlsx(res, input, catalogs, { selection });
-        const result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
+        let result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
+        const activeRows = require('./employeeHistoryArchiveStateService').visibleRows(input,
+            semanticHistoryRows(input.completeHistoryRows)).filter(row =>
+                ['team', 'company_kod', 'kodikos'].every(field => row[field] === input.scope[field]));
+        const completed = new Set((result.caseSelection.completedRows || []).map(row => row.historyId));
+        const remainingRows = activeRows.filter(row => !completed.has(String(row._id)));
+        if (req.method !== 'POST' && !selection && !result.caseSelection.selectedCase && remainingRows.length) {
+            selection = `UPDATE:${remainingRows[0]._id}`;
+            result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
+        }
         if (req.method === 'POST') {
             if (authorizeFields) {
                 const changes = prepareLocalCompletion(result, req.body, req, catalogs);
@@ -267,14 +276,20 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
         model.activeLabel = selected && ['UPDATE','INSERT'].includes(selected.operation) ? `${selected.operation} · ${selected.operation === 'UPDATE' ?
             `Ιστορική εγγραφή ${original?.aa_eggrafhs || 'χωρίς αρίθμηση'}` : 'Ελλείπουσα περίοδος'} · ${date(selected.period.from, 'χωρίς καταγεγραμμένη έναρξη')} – ${date(selected.period.to)}` : selected ?
                 `${selected.label} · ${date(selected.period.from, 'χωρίς καταγεγραμμένη έναρξη')} – ${date(selected.period.to)}` : 'Δεν έχει ανοίξει επεξεργάσιμη περίπτωση';
-        model.choices = [
+        const pendingIds = new Set(result.caseSelection.cases.filter(item => item.operation === 'UPDATE').map(item => item.targetHistoryId));
+        const businessRows = require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows;
+        model.choices = [...new Map([
             ...result.caseSelection.cases.filter(item => item.operation === 'INSERT').map(item => ({
-                value: `INSERT:${item.id}`, operation: 'INSERT', label: `Ελλείπουσα περίοδος ${item.period.from} – ${item.period.to || 'χωρίς λήξη'}` })),
-            ...require('./employeeHistoryArchiveStateService').visibleRows(input, semanticHistoryRows(input.completeHistoryRows)).filter(row => ['team', 'company_kod', 'kodikos'].every(field => row[field] === input.scope[field]))
-                .map(row => ({ value: `UPDATE:${String(row._id)}`, operation: 'UPDATE',
-                    completed: model.completedRows.some(item => item.historyId === String(row._id)),
-                    label: `Εγγραφή ${row.aa_eggrafhs || 'χωρίς αρίθμηση'} · ${formatValue('hmeromhnia_allaghs_symbashs', row.hmeromhnia_allaghs_symbashs)}` }))
-        ];
+                value: `INSERT:${item.id}`, operation: 'INSERT',
+                label: `Ελλείπουσα περίοδος — ${date(item.period.from, 'Χωρίς καταγεγραμμένη έναρξη')} έως ${date(item.period.to, 'Χωρίς λήξη')} — Εκκρεμεί διόρθωση` })),
+            ...remainingRows.map(row => {
+                const effective = businessRows.find(item => String(item._id) === String(row._id)) || row;
+                return { value: `UPDATE:${String(row._id)}`, operation: 'UPDATE',
+                    label: `Εγγραφή ${row.aa_eggrafhs || 'χωρίς αρίθμηση'} — ${date(effective.hmeromhnia_isxyos_oron_ergasias_apo, 'Χωρίς καταγεγραμμένη έναρξη')}${effective.hmeromhnia_isxyos_oron_ergasias_eos ? ' έως ' : ' — '}${date(effective.hmeromhnia_isxyos_oron_ergasias_eos, 'Χωρίς λήξη')}${pendingIds.has(String(row._id)) ? ' — Εκκρεμεί διόρθωση' : ''}` };
+            })
+        ].map(choice => [choice.value, choice])).values()];
+        if (!model.choices.length && !model.exportAvailable)
+            model.message = 'Δεν υπάρχουν άλλες εγγραφές προς διόρθωση';
         return require('../../controllers/ergazomenoi/employeeHistoryProposalEditorController').renderEmployeeHistoryProposalEditor(res, { layout: false,
             model, pageContext: editorContext(req, ''), snapshotFingerprint: result.snapshotFingerprint,
             editorContext: result.caseSelection.selectedCase ? editorContext(req, result.snapshotFingerprint, result.caseSelection.selectedCase.id) : '', csrfToken: res.locals.csrfToken || '',

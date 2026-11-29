@@ -443,3 +443,74 @@ test('Chromium: κοινές λίστες, ιστορικές τιμές, πλη
         assert.equal(A.stringify(h.state), before); assert.equal(h.counts.applyRequests, 0);
     } finally { await browser.close(); await h.close(); mock.restoreAll(); }
 });
+
+test('pending selection lifecycle: unique active rows, verified advance, empty state and failure preserves edits', { timeout: 60000 }, async () => {
+    forbidRealSettlementMongo(mock);
+    const R = require('../fixtures/employeeHistoryResolvedProposal');
+    const C = require('../../server/services/ergazomenoi/employeeHistoryAutomaticReconstructionContract');
+    const data = F.employee0002HistoryProposalFixture({ reviewRequired: false });
+    data.completeHistoryRows[0][C.END] = new Date('2026-03-31');
+    const audits = [R.approveSyntheticEdition(data, { nomimosMisthos: 1200 })];
+    const retired = { ...data.completeHistoryRows[2], _id: '620000000000000000000098', aa_eggrafhs: '0098', employment_history_canonical_status: 'REDUNDANT_REFERENCED' };
+    const deleted = { ...data.completeHistoryRows[2], _id: '620000000000000000000099', aa_eggrafhs: '0099' };
+    data.completeHistoryRows.push(retired, deleted);
+    data.protectedReferenceSummary[retired._id] = []; data.protectedReferenceSummary[deleted._id] = [];
+    const Archive = require('../../server/services/ergazomenoi/employeeHistoryArchiveStateService');
+    audits.push({ employeeScope: { ...data.scope, employee_id: data.currentEmployee._id }, mutationSource: Archive.OPERATION,
+        diagnostics: { version: Archive.VERSION, newState: Archive.STATUS, outcome: 'COMMITTED', actorUserId: 'synthetic',
+            targetHistoryId: deleted._id, originalRowHash: Archive.rowHash(deleted) } });
+    const historyAuditModel = { find(query) {
+        const rows = audits.filter(audit => Object.entries(query).every(([key, value]) => key.split('.').reduce((node, field) => node?.[field], audit) === value));
+        return { sort() { return this; }, session() { return this; }, lean: async () => rows };
+    } };
+    const h = await startUnifiedPreviewHarness({ data, catalogs: F.catalogs, historyAuditModel });
+    const physical = A.stringify(h.state.completeHistoryRows), browser = await chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));
+        await page.route('**/*', route => new URL(route.request().url()).origin === h.origin ? route.continue() : route.abort());
+        let reject = true, selected;
+        await page.route('**/history-proposal-apply-preview', route => {
+            selected = JSON.parse(route.request().postData()).selection.slice(7);
+            return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, saved: false, previewOnly: true,
+                rows: [], approval: { token: 'synthetic' }, approved: true, executionEnabled: true, declaration: 'Ναι', evidence: '',
+                period: { from: '2026-04-01', to: null }, employeeCode: '0002', operation: 'UPDATE', message: 'Συνθετική προεπισκόπηση' }) });
+        });
+        await page.route('**/history-proposal-apply', route => {
+            if (reject) return route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ success: false, saved: false, outcome: 'REJECTED', message: 'Συνθετική απόρριψη' }) });
+            const row = h.state.completeHistoryRows.find(item => String(item._id) === selected);
+            const input = { ...h.state, completeHistoryRows: [row, ...h.state.completeHistoryRows.filter(item => item !== row)], approvedHistoryDecisions: audits };
+            audits.push(R.approveSyntheticEdition(input, { nomimosMisthos: 1250 }, { n: audits.length + 1 }));
+            return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, saved: true, outcome: 'COMMITTED',
+                verification: { persisted: true, auditId: 'synthetic' }, auditId: 'synthetic', selectedCaseStatus: 'APPROVED_RESOLVED',
+                targetHistoryId: selected, historyStatus: 'REVIEW_REQUIRED', message: 'Συνθετική επιτυχία' }) });
+        });
+        const ids = data.completeHistoryRows.slice(1, 3).map(row => String(row._id));
+        await page.goto(`${h.origin}/api/ergazomenoi/${data.currentEmployee._id}/history-proposal-editor?selection=UPDATE:${ids[0]}`);
+        const choices = () => page.locator('#proposalSelection option[value]:not([value=""])').evaluateAll(nodes => nodes.map(node => ({ value: node.value, text: node.textContent })));
+        const initial = await choices(); assert.deepEqual(initial.map(item => item.value), ids.map(id => `UPDATE:${id}`));
+        assert.equal(new Set(initial.map(item => item.value)).size, 2);
+        assert.match(initial[0].text, /Εγγραφή 0002 — 01\/04\/2026 έως 02\/06\/2026/);
+        assert.match(initial[1].text, /Εγγραφή 0003 — 03\/06\/2026 — Χωρίς λήξη/);
+        assert.ok(initial.every(item => !/UPDATE|INSERT/.test(item.text)));
+        for (const width of [1440, 480]) for (const sidebar of [false, true]) {
+            await page.setViewportSize({ width, height: 800 });
+            await page.locator('.proposal-page').evaluate((node, sidebar) => { node.style.width = sidebar ? 'calc(100% - 160px)' : ''; node.style.marginLeft = sidebar ? '160px' : ''; }, sidebar);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        }
+        const salary = page.locator('[data-field-id="nomimosMisthos"]'); await salary.fill('1234.56');
+        await page.locator('#previewProposalApply').click(); await page.locator('#approveProposalApply').click();
+        await page.waitForFunction(() => document.getElementById('proposalApplyStatus').textContent === 'Συνθετική απόρριψη');
+        assert.equal(await salary.inputValue(), '1234.56'); assert.equal(await page.locator('#proposalSelection').inputValue(), `UPDATE:${ids[0]}`);
+        reject = false;
+        await page.locator('#previewProposalApply').click(); await page.locator('#approveProposalApply').click();
+        await page.waitForFunction(id => document.getElementById('proposalActiveCase').dataset.selection === `UPDATE:${id}`, ids[1]);
+        assert.deepEqual((await choices()).map(item => item.value), [`UPDATE:${ids[1]}`]);
+        assert.match(await page.locator('#proposalCaseCounts').textContent(), /Ενεργές εκκρεμότητες: 0/);
+        await page.locator('[data-field-id="nomimosMisthos"]').fill('1234.56');
+        await page.locator('#previewProposalApply').click(); await page.locator('#approveProposalApply').click();
+        await page.getByText('Δεν υπάρχουν άλλες εγγραφές προς διόρθωση', { exact: true }).first().waitFor();
+        assert.equal(await page.locator('#proposalSelection').count(), 0);
+        assert.equal(await page.locator('#historyProposalEditor').count(), 0);
+        assert.equal(A.stringify(h.state.completeHistoryRows), physical); assert.deepEqual(errors, []);
+    } finally { await browser.close(); await h.close(); mock.restoreAll(); }
+});
