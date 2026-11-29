@@ -72,7 +72,13 @@ function normalizeProfileValues(values, current = {}) {
 function clientBaseline(current = {}) {
     const comparison = createHistoricalComparison(current);
     return { version: 1, fields: fields.filter(entry => entry.writable).map(entry => {
-        const identity = {...entry,recorded:Object.hasOwn(current,entry.field) && current[entry.field] !== undefined};
+        // Match the server's existing legacy semantics when a blank numeric
+        // control is serialized as zero. This is comparison evidence only;
+        // neither the stored Employee nor any approved History is defaulted.
+        const neutralDefault = entry.type === 'Number' && current[entry.field] == null &&
+            comparison.same(entry.field, 0) ? 0 : entry.neutralDefault;
+        const identity = {...entry,neutralDefault,
+            recorded:Object.hasOwn(current,entry.field) && current[entry.field] !== undefined};
         try { return {...identity,value:comparison.normalize(entry.field,current[entry.field]) ?? null}; }
         catch { return {...identity,value:String(current[entry.field] ?? ''),invalid:true}; }
     }) };

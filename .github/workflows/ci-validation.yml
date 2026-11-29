@@ -879,6 +879,7 @@ jobs:
             "server/services/ergazomenoi/employeeExternalRecoveryService.test.js"
             "server/controllers/ergazomenoi/employeeApprovedHistoryFullForm.controller.test.js"
             "server/controllers/ergazomenoi/employeeGeneralHistoryFullForm.controller.test.js"
+            "test/integration/employeeApprovedHistoryUnchangedSave.test.js"
             "server/utils/ergazomenoi/historicalProfileComparison.test.js"
             "server/services/ergazomenoi/employeeHistoryLegacyProtectionService.test.js"
             "public/js/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.test.js"
