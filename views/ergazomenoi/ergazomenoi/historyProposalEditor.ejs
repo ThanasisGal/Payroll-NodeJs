@@ -140,7 +140,6 @@
                                         <option value="<%= option.value %>" data-code="<%= option.code || option.value %>" data-parent="<%= option.parent || '' %>" data-raw-value="<%= JSON.stringify(option.rawValue) %>" <%= selected ? 'selected' : '' %> <%= option.disabled ? 'disabled' : '' %>><%= option.label %></option>
                                     <% } %>
                                 </select>
-                                <% if (control.message) { %><p class="proposal-choice-warning"><%= control.message %></p><% } %>
                             <% } else if (['Number', 'Date', 'Time'].includes(control.type)) { %>
                                 <input id="value-<%= control.index %>" data-edit-index="<%= control.index %>" data-field-id="<%= control.fieldId %>" data-profile-fact="<%= control.profileFact === true %>" data-type="<%= control.type %>"
                                     type="<%= control.type === 'Number' ? 'text' : control.type === 'Date' ? 'date' : 'time' %>"
@@ -151,6 +150,7 @@
                                 <textarea id="value-<%= control.index %>" data-edit-index="<%= control.index %>" data-field-id="<%= control.fieldId %>" data-profile-fact="<%= control.profileFact === true %>" data-type="String"
                                     rows="2" maxlength="4000" aria-label="<%= row.afterLabel %>"><%= control.value ?? '' %></textarea>
                             <% } %>
+                            <% if (control?.message) { %><p class="proposal-choice-warning"><%= control.message %></p><% } %>
                             </td>
                         </tr>
                     <% } %>

@@ -107,6 +107,9 @@ function createEmployeeHistoryApprovedProposalService(overrides = {}) {
             const declaration = completions.find(item => item.entry.role === 'DECLARATION')?.raw ?? 'Όχι';
             if (typeof evidence !== 'string' || evidence.length > 4000 || !['Ναι', 'Όχι'].includes(declaration)) throw P.failure('VALUE', 422);
             if (selected.operation === 'UPDATE' && (!original || isInactiveHistoryRow(original))) throw P.failure('CASE');
+            if (completions.some(item => item.entry.canonicalField === 'hmeromhnia_apoxorhshs' &&
+                !RowApproval.blank(item.raw)))
+                await require('./employeeHistoryProposalDepartureService').loadAuditContext(input, d.auditModel, session);
             return await Telemetry.measure('correction.prepare', () => RowApproval.prepare({ input, baseline, completions, original, dependencies: d, session, evidence, declaration, proofs }));
         } catch (error) {
             if (!error.problems?.length && error.reason) error.problems = require('./employeeHistoryApprovedProposalDiagnostics')
@@ -139,7 +142,8 @@ function createEmployeeHistoryApprovedProposalService(overrides = {}) {
             const permissionIds = await authorizeFields(input, Object.keys(audit.diagnostics.explicitChanges ||
                 audit.diagnostics.patch || {}), session);
             let verified;
-            try { verified = RowApproval.verify(input, audit); }
+            try { verified = RowApproval.verify(input, audit);
+                require('./employeeHistoryProposalDepartureService').verifyCurrent(input, audit); }
             catch { const error = P.failure('COMMITTED_STATE_CHANGED'); error.saved = true; throw error; }
             const selectedReferenceIds = new Set(Object.values(audit.diagnostics.referenceEvidence).filter(Array.isArray).flat().map(reference => reference.documentId));
             const independentProofs = createAttemptProofs(d.connection, session);
@@ -203,6 +207,8 @@ function createEmployeeHistoryApprovedProposalService(overrides = {}) {
                     employeeCode: input.scope.kodikos, historySequence: input.completeHistoryRows.find(row => String(row._id) === prepared.targetHistoryId)?.aa_eggrafhs || null,
                     period: prepared.period, rows: prepared.rows, evidence: prepared.evidence, declaration: prepared.declaration,
                     certification: prepared.certification,
+                    departureCorrection: prepared.departureCorrection ? { oldDeparture: prepared.departureCorrection.oldDeparture,
+                        newDeparture: prepared.departureCorrection.newDeparture, missing: prepared.departureCorrection.missing } : null,
                     beforePeriodEvidence: prepared.affected.beforeEvidence || null,
                     protectedReferences: Object.values(prepared.referenceEvidence).filter(Array.isArray).flat()
                         .map(reference => ({ collection: reference.collection, documentId: reference.documentId, bsonSha256: reference.bsonSha256 })),
@@ -210,7 +216,7 @@ function createEmployeeHistoryApprovedProposalService(overrides = {}) {
                         fields: prepared.rowApproval && prepared.rowApproval.mode !== 'PHYSICAL_UPDATE' ? [] : Object.keys(prepared.patch),
                         mode: prepared.rowApproval?.mode || prepared.operation, revisionField: 'updatedAt',
                         coordinatedRows: null },
-                        employee: { fields: ['employee_profile_mutation_sequence'] }, audit: { rows: 1 },
+                        employee: { fields: ['employee_profile_mutation_sequence', ...Object.keys(prepared.departureCorrection?.currentPatch || {})] }, audit: { rows: 1 },
                         company: prepared.rowApproval ? { fields: [PeriodSerialization.field] } : null,
                         referencePayloadsModified: false, finalizedResultsModified: false },
                     certificationApproval: null,

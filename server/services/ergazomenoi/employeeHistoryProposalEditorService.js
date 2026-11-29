@@ -88,7 +88,8 @@ function editorModel(result, catalogs = {}, sources = {}) {
             control.proposedRaw = raw;
             control.profileFact = FACT_FIELDS.includes(entry.canonicalField);
             control.required = entry.role === 'DECLARATION';
-            control.message = entry.choiceDiagnostic || '';
+            control.message = entry.choiceDiagnostic || (entry.canonicalField === 'hmeromhnia_apoxorhshs' ?
+                'Μόνο διόρθωση παλαιάς αποχώρησης. Για κενή ημερομηνία απαιτούνται αιτιολογία και ήδη αποθηκευμένο τεκμήριο αποχώρησης. Κενό ΜΕΤΑ: καμία μεταβολή. Κάθε αλλαγή άλλης ημερομηνίας πρέπει να εγκρίνεται ρητά.' : '');
             if (entry.selectionRequired) control.value = '';
         }
         rows.push({ kind: 'field', beforeLabel: row.getCell('A').text, before: displayChoices?.find(option => A.equal(option.id, entry.rawBefore))?.label ??

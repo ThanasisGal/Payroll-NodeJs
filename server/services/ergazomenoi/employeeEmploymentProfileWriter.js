@@ -536,6 +536,14 @@ async function executeFinalMutationPlan({ physicalPlan, currentBefore, currentPa
                 Object.keys(source).some(field => !A.equal(source[field], target[field]))) throw P.failure('BOUNDARY');
             if (!(await historyModel.collection.insertOne(target, { session })).acknowledged) throw P.failure('INSERT_FAILED');
         } else throw P.failure('BOUNDARY');
+        let currentAfter = currentBefore;
+        if (Object.keys(proof.departureCorrection?.currentPatch || {}).length) {
+            const patch = proof.departureCorrection.currentPatch;
+            const result = await employeeModel.updateOne({ ...filter, _id: employeeId },
+                { $set: { ...patch, updatedAt: mutationTime } }, { session, runValidators: true, timestamps: false, upsert: false });
+            if (result.matchedCount !== 1) throw P.failure('STALE');
+            currentAfter = { ...currentBefore, ...patch, updatedAt: mutationTime };
+        }
         const expected = proof.operation === 'UPDATE' ? proof.before.map(row => coordinated.get(String(row._id)) || row) : [...proof.before, target];
         const audit = { _id: proof.payload.approvalId.slice(0, 24), employeeScope: { ...filter, employee_id: currentBefore._id },
             repairedAt: mutationTime, currentBefore: proof.originalCurrent, historyBefore: proof.before, historyAfter: expected,
@@ -544,11 +552,12 @@ async function executeFinalMutationPlan({ physicalPlan, currentBefore, currentPa
                 binding: proof.payload.binding, fingerprint: proof.payload.fingerprint, requestHash: proof.payload.requestHash,
                 operation: proof.operation, caseId: proof.caseId, targetHistoryId: String(target._id),
                 approvedFields: Object.keys(proof.patch),
+                ...(proof.departureCorrection ? { departureCorrection: proof.departureCorrection } : {}),
                 explicitChanges: proof.explicit || proof.patch, reviewedOriginal: proof.reviewedOriginal || original || null,
                 rowApproval: proof.rowApproval ? { ...proof.rowApproval, status: 'COMMITTED_AWAITING_VERIFICATION', persistedRowHash: A.hash(target),
                     approvedContent: proof.candidate, approvedContentHash: A.hash(proof.candidate),
                     acceptedFindings: require('./employeeHistoryRowApprovalService').acceptedFindings({ scope: filter,
-                        currentEmployee: currentBefore, completeHistoryRows: expected }, String(target._id)) } : null, evidence: proof.evidence, declaration: proof.declaration,
+                        currentEmployee: currentAfter, completeHistoryRows: expected }, String(target._id)) } : null, evidence: proof.evidence, declaration: proof.declaration,
                 profileCertification: null, legacyCertification: null,
                 companySerialization: proof.companySerialization || null,
                 beforePeriodEvidence: proof.affected.beforeEvidence || null,
@@ -556,7 +565,7 @@ async function executeFinalMutationPlan({ physicalPlan, currentBefore, currentPa
                 periodProtection: proof.protection, affectedPeriod: proof.affected, branch: proof.branch,
                 referenceHistoryIds: Object.entries(proof.referenceEvidence).filter(([, value]) => Array.isArray(value)).map(([key]) => key),
                 certificationApproval: proof.certificationApproval || null,
-                actualBefore: original || null, actualAfter: target, currentAfter: currentBefore, outcome: 'COMMITTED' } };
+                actualBefore: original || null, actualAfter: target, currentAfter, outcome: 'COMMITTED' } };
         const recorded = await ProposalTelemetry.operation('audit.insert', 'insert', 'Employee_History_Repair_Audit',
             () => auditModel.create([audit], { session }), { insert: 'Employee_History_Repair_Audit', documents: [audit], ordered: true });
         if (recorded?.length !== 1 || String(recorded[0]._id) !== String(audit._id)) throw P.failure('AUDIT_FAILED');
@@ -565,7 +574,7 @@ async function executeFinalMutationPlan({ physicalPlan, currentBefore, currentPa
         const query = historyModel.find(filter); query.mongooseOptions({ includeRedundantHistoryArtifacts: true });
         const persistedHistory = await query.select('+history_reference_fence').session(session).lean();
         const persistedAudit = await auditModel.findById(audit._id).session(session).lean();
-        if (!A.equal(currentBefore, persistedCurrent) || !A.equal(A.ordered(expected), A.ordered(persistedHistory)) ||
+        if (!A.equal(currentAfter, persistedCurrent) || !A.equal(A.ordered(expected), A.ordered(persistedHistory)) ||
             !A.equal(persistedAudit, { ...audit, _id: new mongoose.Types.ObjectId(audit._id) })) throw P.failure('VERIFICATION');
         return { success: true, saved: true, applied: true, alreadyApplied: false, outcome: 'COMMITTED',
             historyStatus: 'UNVERIFIED', operation: proof.operation, approvalId: proof.payload.approvalId,
