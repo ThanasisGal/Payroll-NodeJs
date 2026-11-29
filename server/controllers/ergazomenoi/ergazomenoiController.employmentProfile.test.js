@@ -1328,7 +1328,7 @@ test('all controller methods outside the canonical persistence seams are byte-id
 `);
             assert.equal(actual, code, name);
         } else if (name === 'getIstorikoData') {
-            // Only the approved read-only presentation/archive block may differ; keep
+            // Only the approved read-only presentation/archive/edition block may differ; keep
             // the rest of this method and every unrelated method byte-identical.
             const oldRead = `            const rawIstorikoData = await IstorikoProslhpseonAllagonModel.find({
                 team: userTeam,
@@ -1349,7 +1349,10 @@ test('all controller methods outside the canonical persistence seams are byte-id
             const Archive = require('../../services/ergazomenoi/employeeHistoryArchiveStateService');
             const archiveInput = { scope: { team: userTeam, company_kod: companyId, kodikos: ergazomenoiKod }, currentEmployee, completeHistoryRows: rawIstorikoData };
             archiveInput.archiveAudits = await Archive.loadArchives(archiveInput, require('../../models/employeeHistoryRepairAudit'));
-            const istorikoData = await enrichIstorikoRowsForDetails(sortHistoryForPresentation(Archive.visibleRows(archiveInput)));`;
+            const historyDisplay = await require('../../services/ergazomenoi/employeeApprovedHistoryDisplayProjectionService')
+                .verifiedEmployeeHistoryDisplay({scope:archiveInput.scope,currentEmployee,
+                    physicalRows:rawIstorikoData,auditModel:require('../../models/employeeHistoryRepairAudit')});
+            const istorikoData = await enrichIstorikoRowsForDetails(sortHistoryForPresentation(Archive.visibleRows(archiveInput, historyDisplay.historyRows)));`;
             assert.ok(code.includes(oldRead), 'The historical presentation baseline must match exactly');
             assert.equal(after.get(name), code.replace(oldRead, approvedRead), name);
         } else if (name === 'checkAfmErgazomenoy') {
