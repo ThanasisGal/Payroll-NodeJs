@@ -76,7 +76,7 @@ function fieldCoverage(window, period) {
 }
 
 function buildEmployeeHistoryProposalComparisons(input, plan, selection = selectEmployeeHistoryProposalCase(input, plan), catalogs = {}) {
-    const stored = input.completeHistoryRows || [];
+    const stored = require('./employeeHistoryArchiveStateService').visibleRows(input, input.completeHistoryRows || []);
     const active = semanticHistoryRows(stored);
     const { gaps, selectedCase } = selection;
     const periods = selectedCase ? [selectedCase.period] : [];

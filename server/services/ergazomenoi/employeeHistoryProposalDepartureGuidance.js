@@ -20,6 +20,44 @@ function failure(reason, type, details = {}) {
     return Object.assign(P.failure(reason, 422), { departureGuidance: { type, ...details } });
 }
 
+function canonicalGuidance(canonical, { input, original, candidate, projected }) {
+    if (!canonical) return null;
+    // Explain only changes actually required by the strict checker. This does
+    // not accept a plan, fill a value, or waive any other row's protection.
+    const updates = canonical.rowsToUpdate || [];
+    if (canonical.status === 'AUTO_REPAIRABLE' && canonical.cleanupRequired === true &&
+        !Object.keys(canonical.employeePatch || {}).length &&
+        !canonical.rowsToDelete.length && !canonical.rowsToInsert.length &&
+        updates.length === 1 && updates[0].historyId === String(original._id) &&
+        A.equal(Object.keys(updates[0].patch), [C.END]) &&
+        day(updates[0].patch[C.END]) === day(candidate[C.DEPARTURE]) && day(candidate[C.DEPARTURE]))
+        return { type: 'END_REQUIRED', requiredDate: day(updates[0].patch[C.END]) };
+    if (canonical.diagnostics?.reason !== 'CONFLICTING_PROFILE_EVENTS') return null;
+    const ids = new Set(canonical.diagnostics.historyIds);
+    const rows = projected.filter(row => ids.has(String(row._id)))
+        .map(row => String(row._id) === String(original._id) ? candidate : row);
+    const meaningful = value => value !== undefined && value !== null && value !== '' &&
+        (typeof value !== 'number' || Number.isFinite(value));
+    const fields = require('./employeeHistoryCanonicalizationService').PROFILE_EQUIVALENCE_FIELDS
+        .filter(field => labels[field] && new Set(rows.filter(row => meaningful(row[field]))
+            .map(row => A.stringify(row[field]))).size > 1);
+    const types = rows.map(row => require('../../utils/ergazomenoi/employmentTypeSemantics')
+        .resolveEmploymentTypeSemantics(row)).filter(type => type.hasEvidence);
+    if (new Set(types.map(type => type.comparisonKey)).size > 1) fields.push('typos_apasxolhshs');
+    const archived = require('./employeeHistoryArchiveStateService').archivedIds(input);
+    return { type: 'PROFILE_CONFLICT', fields, rows: rows.map(row => ({
+        sequence: /^\d{1,6}$/.test(String(row.aa_eggrafhs)) ? String(row.aa_eggrafhs) : 'χωρίς αρίθμηση',
+        from: day(row[C.START]), archived: archived.has(String(row._id)) })) };
+}
+
+function plannerFailure(plan, context) {
+    const canonical = plan.canonicalResult || plan.canonicalBefore;
+    const details = canonicalGuidance(canonical, context) || { type: 'PLANNER_BLOCKED', reason: plan.reason };
+    const error = failure('DEPARTURE_PROTECTED', details.type, details);
+    error.blockedChecks = [plan.reason];
+    return error;
+}
+
 function separateFailure(plan, original, patch) {
     const selectedId = String(original._id);
     const historyPatch = plan.historyPatches[selectedId] || {};
@@ -65,6 +103,15 @@ function presentation(error, { retryAction = retry } = {}) {
         steps = [`Στον πίνακα ΠΡΙΝ / ΜΕΤΑ, ελέγξτε ${fields.length > 1 ? 'τα πεδία' : 'το πεδίο'} ${fields.map(field => `«${field}»`).join(' και ')} στη στήλη ΜΕΤΑ. Συμπληρώστε τη σωστή ημερομηνία.`, retry];
         break;
     }
+    case 'PROFILE_CONFLICT': {
+        const records = g.rows.map(row => `${row.sequence}${displayDate(row.from) ? ` (από ${displayDate(row.from)})` : ''}`);
+        problem = `Ο έλεγχος σταμάτησε επειδή οι εγγραφές Ιστορικού ${records.join(' και ')} έχουν διαφορετικούς όρους για την ίδια περίοδο.` +
+            (g.fields.length ? ` Διαφέρουν τα πεδία: ${g.fields.map(field => `«${labels[field]}»`).join(', ')}.` : '') +
+            ' Η συμπλήρωση μόνο της ημερομηνίας λήξης δεν διορθώνει αυτή τη σύγκρουση.';
+        steps = ['Αποθηκεύστε τις συμπληρώσεις σας με «Αποθήκευση XLSX στον υπολογιστή».',
+            'Ελέγξτε από τα πρωτότυπα στοιχεία ποιες ημερομηνίες και ποιοι όροι ίσχυαν για καθεμία από τις παραπάνω εγγραφές. Ζητήστε από τον διαχειριστή Ιστορικού να τακτοποιήσει τη μεταξύ τους σύγκρουση, διατηρώντας τις συνδεδεμένες καταχωρίσεις και τα οριστικοποιημένα αποτελέσματα.', retry];
+        break;
+    }
     case 'PLANNER_BLOCKED':
         problem = ['HIRE_OR_REHIRE_BETWEEN_DEPARTURES', 'EMPLOYMENT_CYCLE_OVERLAP'].includes(g.reason) ?
             'Η ημερομηνία αποχώρησης συγκρούεται με άλλη περίοδο εργασίας του εργαζομένου.' :
@@ -92,4 +139,4 @@ function previewMessage(result) {
                 '2. Ζητήστε από τον διαχειριστή να ελέγξει γιατί δεν είναι διαθέσιμο το κουμπί «Εφαρμογή στο Ιστορικό».');
 }
 
-module.exports = { inlineInstructions, failure, separateFailure, presentation, previewMessage };
+module.exports = { inlineInstructions, failure, plannerFailure, canonicalGuidance, separateFailure, presentation, previewMessage };

@@ -17,29 +17,28 @@ function plan(fixture = legacyFixture(), requestedDepartureDate = '2026-09-23', 
         requestedDepartureDate, ...extra });
 }
 
-test('THA/0004/0014-shaped legacy correction keeps independently recorded end unchanged', () => {
+function coveredFixture({ clamp = false } = {}) {
     const fixture = legacyFixture();
-    const result = plan(fixture);
-    assert.equal(result.status, PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY);
+    // Positive SYNTHETIC evidence only: production must never invent this period.
+    fixture.completeHistoryRows.find(row => row._id === IDS.firstProfile)
+        .hmeromhnia_isxyos_oron_ergasias_apo = '2026-04-25';
+    if (clamp) fixture.currentEmployee.employment_departure_restore = {
+        departure: '2026-09-20', terminal_id: IDS.terminal, profile_id: IDS.latestProfile,
+        employee_end_clamped: true, profile_end_clamped: true,
+        employee_end_before: '2026-10-15', profile_end_before: null };
+    return fixture;
+}
+test('Real initial and terminal gaps block correction without extending an independent end by assumption', () => {
+    const fixture = legacyFixture(), before = JSON.stringify(fixture), result = plan(fixture);
+    assert.equal(result.status, PLAN_STATUSES.BLOCKED_FINAL_CANONICAL);
+    assert.equal(result.reason, 'HISTORY_COVERAGE_MISSING');
     assert.equal(result.clampOwnership.currentEnd, CLAMP_OWNERSHIP.INDEPENDENT);
     assert.equal(result.clampOwnership.profileEnd, CLAMP_OWNERSHIP.INDEPENDENT);
-    assert.deepEqual(Object.keys(result.currentPatch), ['hmeromhnia_apoxorhshs']);
-    assert.equal(date(result.currentPatch.hmeromhnia_apoxorhshs), '2026-09-23');
-    assert.deepEqual(Object.keys(result.historyPatches), [IDS.terminal]);
-    assert.deepEqual(Object.keys(result.historyPatches[IDS.terminal]),
-        ['hmeromhnia_apoxorhshs']);
-    assert.equal(date(result.historyPatches[IDS.terminal].hmeromhnia_apoxorhshs),
-        '2026-09-23');
-    assert.equal(date(result.desiredHistoryRows.find(row => row._id === IDS.latestProfile)
-        .hmeromhnia_isxyos_oron_ergasias_eos), '2026-09-20');
-    assert.equal(date(fixture.currentEmployee.hmeromhnia_isxyos_oron_ergasias_eos),
-        '2026-09-20');
-    assert.equal(date(fixture.currentEmployee.hmeromhnia_lhxhs_symbashs), '2026-10-31');
-    assert.deepEqual(result.diagnostics.profileGap,
-        ['2026-09-21', '2026-09-22', '2026-09-23']);
-    assert.equal(result.canonicalResult.status, CANONICAL_STATUSES.CLEAN);
-    assert.equal(result.canonicalResult.cleanupRequired, false);
-    assert.equal(result.secondCanonicalResult.idempotent, true);
+    assert.deepEqual(result.currentPatch, {}); assert.deepEqual(result.historyPatches, {});
+    assert.deepEqual(result.canonicalResult.diagnostics.coverageGaps.map(gap => [gap.from, gap.to]),
+        [['2026-04-25', '2026-05-24'], ['2026-09-21', '2026-09-23']]);
+    assert.equal(result.canonicalResult.status, CANONICAL_STATUSES.TRUE_AMBIGUITY);
+    assert.equal(JSON.stringify(fixture), before);
 });
 
 test('current and History departure mismatch is blocked', () => {
@@ -70,11 +69,11 @@ test('later rehire between old and requested departure is blocked', () => {
     assert.equal(plan(fixture).status, PLAN_STATUSES.BLOCKED_REHIRE_CONFLICT);
 });
 
-test('unknown equal end provenance is never guessed and departure-only remains allowable', () => {
+test('unknown end provenance and missing coverage never authorize departure-only correction', () => {
     const fixture = legacyFixture();
     fixture.departureAuditContext = [];
     const result = plan(fixture);
-    assert.equal(result.status, PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY);
+    assert.equal(result.status, PLAN_STATUSES.BLOCKED_FINAL_CANONICAL);
     assert.equal(result.clampOwnership.currentEnd, CLAMP_OWNERSHIP.UNKNOWN);
     assert.equal(result.clampOwnership.profileEnd, CLAMP_OWNERSHIP.UNKNOWN);
     assert.equal(Object.hasOwn(result.currentPatch,
@@ -84,7 +83,7 @@ test('unknown equal end provenance is never guessed and departure-only remains a
 });
 
 test('controlled departure provenance moves only explicitly owned clamp boundaries', () => {
-    const fixture = legacyFixture();
+    const fixture = coveredFixture();
     fixture.currentEmployee.employment_departure_restore = {
         departure: '2026-09-20', terminal_id: IDS.terminal,
         profile_id: IDS.latestProfile, employee_end_clamped: true,
@@ -118,8 +117,8 @@ test('earlier departure cannot silently clamp an independent or unknown later pr
 });
 
 test('frozen provenance references are retained in an in-place correction plan', () => {
-    const result = plan();
-    assert.equal(result.status, PLAN_STATUSES.APPLYABLE_DEPARTURE_ONLY);
+    const result = plan(coveredFixture({ clamp: true }));
+    assert.equal(result.status, PLAN_STATUSES.APPLYABLE_WITH_PROVEN_CLAMP);
     assert.deepEqual(result.diagnostics.protectedReferenceSummary[IDS.terminal], {
         count: 1, collections: ['Apasxoliseis_Period_Frozen_Snapshots']
     });
@@ -149,9 +148,17 @@ test('a non-clean final canonical state blocks the plan', () => {
 });
 
 test('repeated correction to the already stored date is an idempotent NO_OP', () => {
-    const result = plan(legacyFixture(), '2026-09-20');
+    const result = plan(coveredFixture(), '2026-09-20');
     assert.equal(result.status, PLAN_STATUSES.NO_OP);
     assert.deepEqual(result.currentPatch, {});
     assert.deepEqual(result.historyPatches, {});
     assert.equal(result.diagnostics.secondPassIdempotent, true);
+});
+
+test('The same stored date with missing initial coverage stays blocked, never certified CLEAN', () => {
+    const result = plan(legacyFixture(), '2026-09-20');
+    assert.equal(result.status, PLAN_STATUSES.BLOCKED_FINAL_CANONICAL);
+    assert.equal(result.reason, 'HISTORY_COVERAGE_MISSING');
+    assert.deepEqual(result.canonicalBefore.diagnostics.coverageGaps.map(gap => [gap.from, gap.to]),
+        [['2026-04-25', '2026-05-24']]);
 });

@@ -4,7 +4,6 @@
 // BSON, approval editions, references and operational readers stay unchanged.
 const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const C = require('./employeeHistoryAutomaticReconstructionContract');
-const { ENABLED } = require('../../utils/ergazomenoi/employmentProfileContract');
 const VERSION = 'employee-history-management-archive:v1';
 const OPERATION = 'EMPLOYEE_HISTORY_MANAGEMENT_ARCHIVE';
 const STATUS = 'ARCHIVED_MANAGEMENT';
@@ -26,13 +25,21 @@ function archives(input) {
         ['team', 'company_kod', 'kodikos'].every(key => audit.employeeScope[key] === input.scope[key]));
 }
 function validArchives(input) {
-    return archives(input).filter(audit => input.completeHistoryRows?.some(row =>
+    return archives(input).filter(audit => (input.archiveSourceRows || input.completeHistoryRows)?.some(row =>
         String(row._id) === audit.diagnostics.targetHistoryId && rowHash(row) === audit.diagnostics.originalRowHash));
 }
 function archivedIds(input) { return new Set(validArchives(input).map(audit => audit.diagnostics.targetHistoryId)); }
 function visibleRows(input, rows = input.completeHistoryRows) {
     const ids = archivedIds(input);
     return rows.filter(row => !ids.has(String(row._id)));
+}
+// Explicit read boundary for NEW History checks only. Retained originals remain
+// available for audit/fences and old dependencies; no model/global read filter.
+function activeCheckInput(input) {
+    const rows = visibleRows(input);
+    return rows.length === input.completeHistoryRows.length ? input : { ...input,
+        archiveSourceRows: input.archiveSourceRows || input.completeHistoryRows,
+        completeHistoryRows: rows };
 }
 function contextHash(input) {
     // Independent Employee contact fields and reference-fence increments are
@@ -48,47 +55,9 @@ function findingHash(input, item) {
         ...((item.reasons || []).some(reason => ['CURRENT_PROFILE_MISMATCH', 'ACTIVE_PERIOD_NOT_OPEN'].includes(reason))
             ? { current: Object.fromEntries(C.PROFILE_FIELDS.map(key => [key, input.currentEmployee[key]])) } : {}) });
 }
-function findingResolved(input, item) {
-    const signature = findingHash(input, item);
-    if (validArchives(input).some(audit => audit.diagnostics.acceptedFindings.includes(signature))) return true;
-    return approvedProjectionConflictResolved(input, item);
-}
-// A verified correction can change the comparison against a retired physical
-// event without introducing a new event. Bind that exception to the archive's
-// exact physical business context and unchanged temporal/event identity. Never
-// waive overlaps, new sources, unapproved rows or a changed archived source.
-function approvedProjectionConflictResolved(input, item) {
-    if (item.kind !== 'AMBIGUITY' || item.operation !== 'REVIEW_REQUIRED' ||
-        !item.reasons.length || item.reasons.some(reason => reason !== 'CONFLICTING_PROFILE_EVENTS')) return false;
-    const receipts = validArchives(input).filter(audit => audit.diagnostics.contextHash === contextHash(input));
-    const retired = new Set(receipts.map(audit => audit.diagnostics.targetHistoryId));
-    if (!item.sourceHistoryIds.some(id => retired.has(id))) return false;
-    const state = require('./employeeHistoryProposalReadService').proposalHistoryState(input);
-    let corrected = false;
-    return item.sourceHistoryIds.every(id => {
-        if (retired.has(id)) return true;
-        const original = input.completeHistoryRows.find(row => String(row._id) === id);
-        const audit = state.decisions.find(audit => audit.diagnostics.targetHistoryId === id);
-        if (!original || !audit || audit.diagnostics.rowApproval.mode !== 'CORRECTION_EDITION') return false;
-        const content = audit.diagnostics.rowApproval.approvedContent;
-        const temporal = [...new Set([...C.FIELD_GROUPS.TEMPORAL_SEMANTIC,
-            ...Object.keys(original), ...Object.keys(content)].filter(field =>
-                C.FIELD_GROUPS.TEMPORAL_SEMANTIC.includes(field) || /^(?:afora_|hmeromhnia_|hmnia_)/.test(field)))];
-        if (temporal.some(field => {
-            // Legacy absence reads as the default disabled arrangement. An
-            // independently verified explicit false adds no temporal event.
-            // Keep every date, other event flag and activation strictly bound.
-            if (field === ENABLED && !Object.hasOwn(original, field) && content[field] === false) return false;
-            return !A.equal(original[field], content[field]);
-        })) return false;
-        corrected = true;
-        return true;
-    }) && corrected;
-}
 function activeFindings(input, findings, business) {
     const hidden = archivedIds(input);
-    return findings.filter(item => !findingResolved(input, item) &&
-        !(item.operation === 'UPDATE' && hidden.has(item.targetHistoryId)))
+    return findings.filter(item => !(item.operation === 'UPDATE' && hidden.has(item.targetHistoryId)))
         .map(item => require('./employeeHistoryRowApprovalService').pendingFinding(
             { ...input, approvedHistoryDecisions: business.decisions }, item, business.historyRows)).filter(Boolean);
 }
@@ -97,56 +66,18 @@ function issueHash(issue, input) {
     return A.hash({ ...finding, ...(['CURRENT_PROFILE_MISMATCH', 'ACTIVE_PERIOD_NOT_OPEN'].includes(issue.reason)
         ? { currentValue: input?.currentEmployee?.[issue.field || C.END] } : {}) });
 }
-// A correction can make the canonicalizer select the retired duplicate as
-// terminal and move an old master comparison onto that row. Retire only that
-// derived mismatch, under the same verified conflict/context proof, and only
-// when the remaining projected history passes the ordinary save inspection.
-function approvedProjectionCurrentMismatchResolved(input, issue, findings) {
-    if (issue.reason !== 'CURRENT_PROFILE_MISMATCH' || !issue.field ||
-        !validArchives(input).some(audit => audit.diagnostics.targetHistoryId === issue.historyId &&
-            audit.diagnostics.contextHash === contextHash(input)) ||
-        !findings.some(item => item.sourceHistoryIds.includes(issue.historyId) &&
-            approvedProjectionConflictResolved(input, item))) return false;
-    const historyRows = require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows
-        .filter(row => String(row._id) !== issue.historyId);
-    const checked = require('./employeeHistorySaveValidationService').inspectEmployeeHistorySave({
-        scope: input.scope, currentEmployee: input.currentEmployee, historyRows,
-        approvedHistoryInput: { ...input, archiveAudits: [] }, includeIssueDetails: true });
-    return checked.issues.length === 0;
-}
-function managementInspection(input, inspection) {
-    const receipts = validArchives(input);
-    if (!receipts.length || inspection.status === 'CLEAN') return inspection;
-    const selection = require('./employeeHistoryProposalCaseService').selectEmployeeHistoryProposalCase(
-        { ...input, archiveAudits: [] }, { status: 'REVIEW_REQUIRED' });
-    const cases = [...selection.cases, ...(selection.reviewFindings || [])];
-    const issues = inspection.issues.filter(issue => {
-        if (issue.historyId) return !receipts.some(audit => audit.diagnostics.targetHistoryId === issue.historyId &&
-            audit.diagnostics.acceptedIssues.includes(issueHash(issue, input))) &&
-            !approvedProjectionCurrentMismatchResolved(input, issue, cases);
-        const related = cases.filter(item => item.reasons.includes(issue.reason));
-        if (related.length) return !related.every(item => findingResolved(input, item));
-        // Unattributed diagnostics are retired only for the exact original
-        // business context; they never grant a blanket waiver to new data.
-        return !receipts.some(audit => audit.diagnostics.contextHash === contextHash(input) &&
-            audit.diagnostics.acceptedIssues.includes(issueHash(issue, input)));
-    });
-    return { ...inspection, issues, status: issues.length ? inspection.status : 'MANAGEMENT_RESOLVED',
-        accessMode: issues.length ? inspection.accessMode : 'NORMAL',
-        managementResolved: !issues.length, historyCertified: false,
-        archivedFindingCount: inspection.issues.length - issues.length };
-}
 function managementPreview(input) {
     if (!archives(input).length) return null;
     const selection = require('./employeeHistoryProposalCaseService').selectEmployeeHistoryProposalCase(
         input, { status: 'REVIEW_REQUIRED' });
     const remaining = selection.cases.length + (selection.reviewFindings || []).length;
-    return { state: remaining ? 'unknown' : 'resolved', previewOnly: true, executionEnabled: false,
-        questions: [], assumptions: [], actions: [], managementResolved: !remaining,
-        historyStatus: remaining ? 'REVIEW_REQUIRED' : 'MANAGEMENT_RESOLVED',
-        message: remaining
-            ? `Παραμένουν ${remaining} ξεχωριστές περιπτώσεις Ιστορικού προς έλεγχο. Οι αρχειοθετημένες εγγραφές δεν αποτελούν εκκρεμότητα. Δεν αποθηκεύτηκε αλλαγή.\n1. Ανοίξτε την αντίστοιχη περίπτωση στον επεξεργαστή Ιστορικού.\n2. Ελέγξτε τα πραγματικά στοιχεία πριν εγκρίνετε νέα μεταβολή.\nΚωδικός αναφοράς: ΙΣΤ-ΑΡΧΕΙΟ-ΕΛΕΓΧΟΣ.`
-            : 'Δεν υπάρχουν ανοιχτές εκκρεμότητες Ιστορικού. Οι αρχειοθετημένες εγγραφές διατηρούν την ιστορική ισχύ και τις αναφορές τους. Η αρχειοθέτηση δεν αποτελεί επιβεβαίωση της ορθότητας των τιμών.' };
+    const resolved = selection.historyStatus === 'MANAGEMENT_RESOLVED';
+    return { state: resolved ? 'resolved' : 'unknown', previewOnly: true, executionEnabled: false,
+        questions: [], assumptions: [], actions: [], managementResolved: resolved,
+        historyStatus: resolved ? 'MANAGEMENT_RESOLVED' : 'REVIEW_REQUIRED',
+        message: !resolved
+            ? `${remaining ? `Παραμένουν ${remaining} ξεχωριστές περιπτώσεις Ιστορικού προς έλεγχο.` : 'Οι ενεργές εγγραφές Ιστορικού χρειάζονται ακόμη έλεγχο.'} Οι διαγραμμένες εγγραφές δεν αποτελούν εκκρεμότητα. Δεν αποθηκεύτηκε αλλαγή.\n1. Ανοίξτε την αντίστοιχη περίπτωση στον επεξεργαστή Ιστορικού.\n2. Ελέγξτε τα πραγματικά στοιχεία πριν εγκρίνετε νέα μεταβολή.\nΚωδικός αναφοράς: ΙΣΤ-ΑΡΧΕΙΟ-ΕΛΕΓΧΟΣ.`
+            : 'Δεν υπάρχουν ανοιχτές εκκρεμότητες Ιστορικού. Οι διαγραμμένες εγγραφές εξαιρούνται από τους νέους ελέγχους. Τα πρωτότυπα και οι παλιές αναφορές τους διατηρούνται. Η διαγραφή δεν επιβεβαιώνει την ορθότητα των τιμών.' };
 }
 const managementReady = inspection => ['CLEAN', 'MANAGEMENT_RESOLVED'].includes(inspection?.status);
 function assertArchivesPreserved(input, rows) {
@@ -158,5 +89,5 @@ function assertArchivesPreserved(input, rows) {
     }
 }
 module.exports = { VERSION, OPERATION, STATUS, source, rowHash, scopeFilter, loadArchives, archives,
-    archivedIds, validArchives, activeFindings, visibleRows, contextHash, findingHash, findingResolved, issueHash, managementInspection,
+    archivedIds, validArchives, activeFindings, visibleRows, activeCheckInput, contextHash, findingHash, issueHash,
     managementReady, managementPreview, assertArchivesPreserved };

@@ -82,8 +82,11 @@ async function applyEmployeeHistoryAutomaticReconstruction({ scope, employeeId, 
             if (!current) throw A.failure('STALE');
             await authorizeEmployeeMaintenance({ actorUserId, scope, employeeId, current, session, userModel, privilegeModel });
             const history = await readHistory(historyModel, scope, session);
-            const plan = planner({ scope, currentEmployee: current, completeHistoryRows: history });
-            const freshToken = A.buildAutomaticReconstructionPreviewToken({ scope, currentEmployee: current, completeHistoryRows: history, plan, actorUserId });
+            const approvedHistoryInput = await require('./employeeHistoryMaintenanceApprovalService').loadMaintenanceApprovalInput({
+                scope, currentEmployee: current, completeHistoryRows: history }, auditModel, session);
+            const archiveAudits = approvedHistoryInput?.archiveAudits || [];
+            const plan = planner({ scope, currentEmployee: current, completeHistoryRows: history, archiveAudits });
+            const freshToken = A.buildAutomaticReconstructionPreviewToken({ scope, currentEmployee: current, completeHistoryRows: history, plan, actorUserId, archiveAudits });
             const matching = A.tokenMatches(previewToken, freshToken);
             // Exact duplicate recognition is scoped to this employee and actor,
             // and proves the entire non-informational persisted state still matches.
@@ -107,7 +110,7 @@ async function applyEmployeeHistoryAutomaticReconstruction({ scope, employeeId, 
             }
             if (A.isNoOp(plan)) {
                 // Authorization above also protects clean/duplicate results.
-                const historyStatus = A.historyCompletionStatus({ scope, currentEmployee: current, completeHistoryRows: history, plan });
+                const historyStatus = A.historyCompletionStatus({ scope, currentEmployee: current, completeHistoryRows: history, plan, archiveAudits });
                 throw { [noOp]: true, result: { success: true, applied: false, alreadyApplied: Boolean(completed),
                     changedRows: 0, changedFields: 0, historyStatus,
                     message: A.historyCompletionMessage(historyStatus) } };
@@ -115,15 +118,15 @@ async function applyEmployeeHistoryAutomaticReconstruction({ scope, employeeId, 
             if (!['PLANNED', 'REVIEW_REQUIRED'].includes(plan.status)) throw A.failure('BLOCKED');
             const physicalPlan = A.buildAutomaticReconstructionPhysicalPlan({ plan, completeHistoryRows: history });
             A.assertAutomaticReconstructionBoundary({ plan, completeHistoryRows: history, physicalPlan });
-            const expectedPlan = planner({ scope, currentEmployee: current, completeHistoryRows: physicalPlan.expectedRows });
+            const expectedPlan = planner({ scope, currentEmployee: current, completeHistoryRows: physicalPlan.expectedRows, archiveAudits });
             const persistedToken = A.buildAutomaticReconstructionPreviewToken({ scope, currentEmployee: current,
-                completeHistoryRows: physicalPlan.expectedRows, plan: expectedPlan, actorUserId });
+                completeHistoryRows: physicalPlan.expectedRows, plan: expectedPlan, actorUserId, archiveAudits });
             const auditRecord = buildAutomaticReconstructionAudit({ scope, current, history, physicalPlan,
                 plan, actorUserId, previewToken, persistedToken });
             return executeEmployeeHistoryAutomaticReconstructionPlan({ physicalPlan, currentBefore: current,
                 filter: scope, employeeId, session, employeeModel, historyModel, auditModel,
                 connection, auditCollectionChecker, referenceChecker,
-                automaticReconstructionPlan: plan, automaticHistoryBefore: history, automaticAuditRecord: auditRecord });
+                automaticReconstructionPlan: plan, automaticHistoryBefore: history, automaticAuditRecord: auditRecord, approvedHistoryInput });
         });
     } catch (error) {
         if (error?.[noOp]) return error.result;

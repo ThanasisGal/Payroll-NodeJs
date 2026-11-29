@@ -20,7 +20,8 @@ function assessApprovedMaintenanceBaseline(input, proposed = null) {
         !Array.isArray(input.approvedHistoryDecisions)) {
         throw new TypeError('APPROVED_HISTORY_BASELINE_INPUT_REQUIRED');
     }
-    const original = input.completeHistoryRows;
+    const Archive = require('./employeeHistoryArchiveStateService');
+    const original = Archive.visibleRows(input);
     const projection = proposalHistoryState(input); // validates each audit against persisted original
     const approved = projection.decisions;
     const physicalGaps = employeeHistoryCoverageGaps({
@@ -41,13 +42,22 @@ function assessApprovedMaintenanceBaseline(input, proposed = null) {
         .map(issue => issue.reason)).size;
     const priorFindingsResolved = (approved.length > 0 || require('./employeeHistoryArchiveStateService').archives(input).length > 0) &&
         require('./employeeHistoryArchiveStateService').managementReady(inspection);
+    const latestStart = projection.historyRows.filter(row => day(row.hmeromhnia_proslhpshs) ===
+        day(input.currentEmployee.hmeromhnia_proslhpshs)).map(row => day(row.hmeromhnia_isxyos_oron_ergasias_apo))
+        .filter(Boolean).sort().at(-1);
+    // Retiring an old event can leave an honest historical gap. A later real
+    // change may preserve that gap, never fill/certify it. The atomic boundary
+    // independently requires identical old gaps and no new validation issue.
+    const priorGapsPreserved = Archive.validArchives(input).length > 0 && acceptedGaps.length > 0 &&
+        acceptedGaps.every(gap => !gap.reason && gap.to && latestStart && gap.to < latestStart) &&
+        inspection.issues.length > 0 && inspection.issues.every(issue => issue.reason === 'HISTORY_COVERAGE_MISSING');
     const state = !approved.length ? 'NO_VERIFIED_APPROVALS' :
         priorFindingsResolved ? 'VERIFIED_PRIOR_FINDINGS_RESOLVED' :
             'APPROVED_BUT_RESIDUAL_FINDINGS';
     const plan = proposed == null ? null : (() => {
         // Pure eligibility check only. The physical write boundary still owns
         // authorization, full profile validation, concurrency and all mutations.
-        if (!priorFindingsResolved) return 'PRIOR_FINDINGS_STILL_OPEN';
+        if (!priorFindingsResolved && !priorGapsPreserved) return 'PRIOR_FINDINGS_STILL_OPEN';
         if (input.currentEmployee.employee_pending_history) return 'PRIOR_CHANGE_PENDING';
         const when = day(proposed.effectiveFrom), hire = day(input.currentEmployee.hmeromhnia_proslhpshs);
         const departure = day(input.currentEmployee.hmeromhnia_apoxorhshs);
@@ -75,6 +85,7 @@ function assessApprovedMaintenanceBaseline(input, proposed = null) {
         // Deliberately NOT "CLEAN". A passed prior approval does not mean a new
         // mutation is valid, or permit overwriting historical physical rows.
         priorFindingsResolved,
+        priorGapsPreserved,
         newMutationAuthorized: false,
         requiresNewEffectiveDateAndPhysicalWritePlan: true
     };

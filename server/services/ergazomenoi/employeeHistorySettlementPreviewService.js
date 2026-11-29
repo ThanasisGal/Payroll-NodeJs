@@ -40,6 +40,7 @@ function verifiedUniquePlan(input, unique) {
 
 // Presentation only: no physical plans, identities or approval capabilities leave this boundary.
 function buildEmployeeHistorySettlementPreview(input, catalogs = {}, { simpleDecisionsOnly = false, unified = false } = {}) {
+    input = require('./employeeHistoryArchiveStateService').activeCheckInput(input);
     // Application requests use the coordinator. The old projection remains for
     // the already-issued isolated synthetic writer/approval contract only.
     if (unified) return buildUnifiedEmployeeHistorySettlementPreview(input, catalogs);
@@ -95,6 +96,7 @@ function buildEmployeeHistorySettlementPreview(input, catalogs = {}, { simpleDec
 }
 
 function buildUnifiedEmployeeHistorySettlementPreview(input, catalogs = {}) {
+    input = require('./employeeHistoryArchiveStateService').activeCheckInput(input);
     const management = require('./employeeHistoryArchiveStateService').managementPreview(input);
     if (management) return management;
     const { coordinateEmployeeHistorySettlement } = require('./employeeHistorySettlementCoordinatorService');

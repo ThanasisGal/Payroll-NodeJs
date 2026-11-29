@@ -15,7 +15,7 @@ function evidencedBeforePeriod(input, original) {
     let from = day(effectiveStart(original)), to = day(effectiveEnd(original));
     if (from && to) return { from, to, evidence: null };
     const hire = day(original[C.HIRE]);
-    const rows = semanticHistoryRows(input.completeHistoryRows);
+    const rows = semanticHistoryRows(require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows);
     if (!hire || original.afora_proslhpsh !== true ||
         rows.some(row => String(row._id) !== String(original._id) && day(row[C.HIRE]) === hire &&
             (!effectiveStart(row) || day(effectiveStart(row)) <= (from || hire)))) throw P.failure('BEFORE_BOUNDS_REQUIRED');
@@ -53,7 +53,8 @@ function affectedPeriod(input, candidate, original, operation) {
 function verifyCompletion(input, audit) {
     const { inspectEmployeeHistorySave, inspectEmployeeHistoryProposedRowSave } = require('./employeeHistorySaveValidationService');
     const inspection = inspectEmployeeHistorySave({ scope: input.scope, currentEmployee: input.currentEmployee,
-        historyRows: input.completeHistoryRows, includeIssueDetails: true });
+        historyRows: require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows,
+        approvedHistoryInput: input, includeIssueDetails: true });
     const target = input.completeHistoryRows.find(row => String(row._id) === audit.diagnostics.targetHistoryId);
     const targetIssues = target ? inspectEmployeeHistoryProposedRowSave(target).issues : [{ reason: 'TARGET_MISSING' }];
     const scopedIssues = inspection.issues.filter(issue => String(issue.historyId) === String(target?._id));

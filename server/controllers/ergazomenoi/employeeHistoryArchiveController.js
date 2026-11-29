@@ -5,7 +5,7 @@ function createEmployeeHistoryArchiveController({ service = require('../../servi
         res.set('Cache-Control', 'no-store');
         try {
             return res.json({ ...await service.archive(req, req.body),
-                message: 'Η εγγραφή αρχειοθετήθηκε και αφαιρέθηκε από το εμφανιζόμενο Ιστορικό. Οι ιστορικές τιμές, οι όροι εργασίας και τα εξαρτώμενα αρχεία διατηρήθηκαν.' });
+                message: 'Η διαγραφή της εγγραφής αποθηκεύτηκε. Η εγγραφή αφαιρέθηκε από το Ιστορικό και εξαιρείται από τους νέους ελέγχους και τις νέες διορθώσεις. Το πρωτότυπο και τα παλιά αποτελέσματα διατηρήθηκαν. Η διαγραφή δεν αποτελεί έγκριση ορθότητας.' });
         } catch (error) {
             const uncertain = error.code === 'EMPLOYEE_HISTORY_ARCHIVE_COMMIT_UNCERTAIN';
             const code = error.code?.startsWith('EMPLOYEE_HISTORY_ARCHIVE_') ? error.code : 'EMPLOYEE_HISTORY_ARCHIVE_FAILED';

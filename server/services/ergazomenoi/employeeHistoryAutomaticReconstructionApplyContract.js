@@ -8,8 +8,9 @@ const NO_OP_STATUSES = new Set(['NO_OP', 'NO_HISTORY', 'NO_ACTIVE_HISTORY']);
 // This is only a fixed point of reconstruction, never a CLEAN certificate.
 const isNoOp = plan => NO_OP_STATUSES.has(plan.status) ||
     (['PLANNED', 'REVIEW_REQUIRED'].includes(plan.status) && plan.rowDiffs.length === 0);
-function historyCompletionStatus({ scope, currentEmployee, completeHistoryRows, plan } = {}) {
+function historyCompletionStatus({ scope, currentEmployee, completeHistoryRows, plan, archiveAudits = [] } = {}) {
     if (!scope || !currentEmployee || !Array.isArray(completeHistoryRows) || plan?.status === 'BLOCKED') return 'UNVERIFIED';
+    completeHistoryRows = require('./employeeHistoryArchiveStateService').visibleRows({ scope, currentEmployee, completeHistoryRows, archiveAudits });
     // A structural fixed point cannot hide unresolved historical applicability.
     if (plan?.warnings?.some(item => item.code === 'HISTORICAL_PROFILE_FACT_UNRECORDED')) return 'REVIEW_REQUIRED';
     try {
@@ -70,13 +71,14 @@ const ordered = rows => [...rows].sort((a, b) => identity(a).localeCompare(ident
 function failure(suffix, statusCode = 409) {
     return Object.assign(new Error(PREFIX + suffix), { code: PREFIX + suffix, statusCode });
 }
-function buildAutomaticReconstructionPreviewToken({ scope, currentEmployee, completeHistoryRows, plan, actorUserId = null }) {
+function buildAutomaticReconstructionPreviewToken({ scope, currentEmployee, completeHistoryRows, plan, actorUserId = null, archiveAudits = [] }) {
     const project = record => Object.fromEntries(Object.entries(record).filter(([field]) => !TOKEN_IGNORED.has(field)));
     // Public opaque digest, not a client-side execution plan or authorization.
     // Informational schedule dates cannot alter either evidence or token identity.
     return hash({ operation: APPLY_VERSION, engine: C.VERSION, scope, actorUserId: actorUserId == null ? null : String(actorUserId),
         semanticFingerprint: plan.semanticFingerprint,
         employee: project(currentEmployee), history: ordered(completeHistoryRows).map(project),
+        ...(archiveAudits.length ? { archives: archiveAudits } : {}),
         result: { version: plan.version, status: plan.status, rowDiffs: plan.rowDiffs,
             logicalPeriods: plan.logicalPeriods, assumptions: plan.assumptions, warnings: plan.warnings } });
 }

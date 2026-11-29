@@ -41,7 +41,9 @@ test('PR419 P1: πραγματική πλήρης φόρμα με historyPreflig
             const inspection = Validation.inspectEmployeeHistorySave({ scope: f.scope, currentEmployee: managed.currentEmployee,
                 historyRows: require('../../server/services/ergazomenoi/employeeHistoryProposalReadService').proposalHistoryState(managed).historyRows,
                 approvedHistoryInput: managed });
-            assert.equal(inspection.status, 'MANAGEMENT_RESOLVED', JSON.stringify(inspection.issues));
+            assert.equal(inspection.status, 'LEGACY_REVIEW_REQUIRED', JSON.stringify(inspection.issues));
+            assert.ok(inspection.issues.every(issue => issue.reason === 'HISTORY_COVERAGE_MISSING'));
+            assert.ok(inspection.verification.coverageGaps.length);
             assert.equal(inspection.historyCertified, false);
         }
         const h = await controller(db, f); t.after(h.close);
@@ -87,14 +89,15 @@ test('PR419 P1: πραγματική πλήρης φόρμα με historyPreflig
             assert.equal(audits.get(String(mongoose.mongo.BSON.deserialize(raw)._id))?.equals(raw), true, 'Original Audit BSON');
         assert.equal(after.audit.length, before.audit.length + newAudits);
         const fresh = await s.input();
-        assert.equal(State.visibleRows(fresh).some(row => String(row._id) === String(s.target._id)), false);
+        assert.equal(State.visibleRows(fresh).some(row => String(row._id) === String(s.target._id)),
+            !State.archivedIds(fresh).has(String(s.target._id)));
     }
     await t.test('Α: αρχειοθετημένη επικάλυψη και τηλέφωνο — πραγματική τελική αποθήκευση', async () => {
         const s = await setup(), before = await rawState(s.f);
         const result = await s.save(await s.payload({ thlefono: '2101234567' }));
         assert.equal(result.body.employeeUpdated, true);
         assert.equal(result.body.historyUpdated, false);
-        assert.equal(result.body.historyStatus, 'MANAGEMENT_RESOLVED');
+        assert.equal(result.body.historyStatus, 'LEGACY_REVIEW_REQUIRED');
         assert.equal((await s.input()).currentEmployee.thlefono, '2101234567');
         assert.ok(Object.keys(s.h.requests[0].maintenance.submittedFormValues).length > 300);
         await preserved(s, before);
@@ -141,10 +144,26 @@ test('PR419 P1: πραγματική πλήρης φόρμα με historyPreflig
         assert.equal(final.completeHistoryRows.length, state.completeHistoryRows.length);
         assert.equal(+corrected.hmeromhnia_isxyos_oron_ergasias_apo, +successor.hmeromhnia_isxyos_oron_ergasias_apo);
         await preserved(s, afterNew, { newAudits: 1, changedHistoryId: String(successor._id) });
-        assert.equal(State.managementPreview(final).managementResolved, true);
+        assert.equal(State.managementPreview(final).managementResolved, false);
         const independent = await s.save(await s.payload({ email: 'after-correction@example.invalid' }));
-        assert.equal(independent.body.historyStatus, 'MANAGEMENT_RESOLVED');
+        assert.equal(independent.body.historyStatus, 'LEGACY_REVIEW_REQUIRED');
         assert.equal(independent.body.historyUpdated, false);
+    });
+    await t.test('Νέα μεταβολή μετά τη διαγραφή της μεγαλύτερης αρίθμησης δεν επαναχρησιμοποιεί αριθμό ή πρωτότυπο', async () => {
+        const s = await setup(), input = await s.input();
+        const last = input.completeHistoryRows.find(row => row.aa_eggrafhs === '0003');
+        const retired = { ...last, _id: new mongoose.Types.ObjectId(), aa_eggrafhs: '0009',
+            hmeres_ergasias_ebdomadas: 3, ores_ergasias_ebdomadas: 24, pragmatikosMisthos: 1234 };
+        await db.historyModel.collection.insertOne(retired);
+        await Archive.createEmployeeHistoryArchiveService(db).archive(s.f.req, {
+            ...Archive.descriptor(s.f.req, await s.input(), retired), confirmed: true });
+        const before = await rawState(s.f);
+        await s.save(await s.h.payload('NEW_CHANGE', six));
+        const final = await s.input();
+        const inserted = final.completeHistoryRows.find(row => row.aa_eggrafhs === '0010');
+        assert.ok(inserted); assert.equal(inserted.hmeres_ergasias_ebdomadas, 6);
+        assert.ok(!State.visibleRows(final).some(row => String(row._id) === String(retired._id)));
+        await preserved(s, before, { newAudits: 1 });
     });
     await t.test('Ε: άκυρο νέο ιστορικό απορρίπτεται αυστηρά', async () => {
         const s = await setup({ overlap: false }), before = await rawState(s.f);
@@ -195,12 +214,15 @@ test('PR419 P1: πραγματική πλήρης φόρμα με historyPreflig
         before = await rawState(s.f); response = await s.h.submit(fresh);
         assert.equal(response.body.success, false); assert.deepEqual(await rawState(s.f), before);
     });
-    await t.test('Νέα μη αρχειοθετημένη εκκρεμότητα διατηρεί τον αποκλεισμό', async () => {
+    await t.test('Νέα ενεργή εκκρεμότητα διατηρεί τον αυστηρό έλεγχο όρων χωρίς αποκλεισμό ανεξάρτητου τηλεφώνου', async () => {
         const s = await setup(), before = await s.input();
         const other = before.completeHistoryRows.find(row => row.aa_eggrafhs === '0002');
         await db.historyModel.collection.updateOne({ _id: other._id }, { $set: { mo_oron_hmerhsias_ergasias: -1 } });
-        const snapshot = await rawState(s.f), response = await s.h.submit(await s.payload({ thlefono: '2101234567' }));
-        assert.equal(response.body.success, false); assert.deepEqual(await rawState(s.f), snapshot);
+        const snapshot = await rawState(s.f);
+        await s.save(await s.payload({ thlefono: '2101234567' }));
+        await preserved(s, snapshot);
+        const stored = await rawState(s.f), response = await s.h.submit(await s.h.payload('NEW_CHANGE', six));
+        assert.equal(response.body.success, false); assert.deepEqual(await rawState(s.f), stored);
     });
     await t.test('Παράλληλες αλλαγές με το ίδιο αρχικό αποτύπωμα δεν αλληλοαναιρούνται', async () => {
         const s = await setup(), before = await rawState(s.f);

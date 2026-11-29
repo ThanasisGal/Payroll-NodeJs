@@ -122,7 +122,19 @@ function semanticFingerprint({ scope, currentEmployee, completeHistoryRows }) {
 // BLOCKED returns unchanged physical rows where a temporal state cannot be
 // established. No insert/delete/retirement/current-Employee patch is emitted.
 function planEmployeeHistoryAutomaticReconstruction({ scope, currentEmployee = {}, completeHistoryRows = [],
-    requireRecordedNumericFacts = false, preserveUnrecordedNumbers = false, preserveRecordedBoundaries = false } = {}) {
+    requireRecordedNumericFacts = false, preserveUnrecordedNumbers = false, preserveRecordedBoundaries = false,
+    archiveAudits = [] } = {}) {
+    const archiveInput = { scope, currentEmployee, completeHistoryRows, archiveAudits };
+    const activeRows = archiveAudits.length && Array.isArray(completeHistoryRows)
+        ? require('./employeeHistoryArchiveStateService').visibleRows(archiveInput) : completeHistoryRows;
+    if (Array.isArray(activeRows) && activeRows.length !== completeHistoryRows.length) {
+        const planned = planEmployeeHistoryAutomaticReconstruction({ scope, currentEmployee, completeHistoryRows: activeRows,
+            requireRecordedNumericFacts, preserveUnrecordedNumbers, preserveRecordedBoundaries: true });
+        const proposed = new Map(planned.proposedRows.map(row => [String(row._id), row]));
+        // Full physical parity at the write boundary; retired sources are KEEP
+        // evidence, never planning/source events or permission to fill a gap.
+        return { ...planned, proposedRows: completeHistoryRows.map(row => proposed.get(String(row._id)) || row) };
+    }
     const financialFields = preserveUnrecordedNumbers
         ? new Set(require('./employeeHistoryBusinessFactResolutionPlannerService').PAY_FIELDS) : null;
     const factUsable = (field, value) => preserveUnrecordedNumbers && /^poso_symbashs_/.test(field)
