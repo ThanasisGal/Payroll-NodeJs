@@ -53,7 +53,8 @@ function assertExecution(proof, { currentBefore, filter, employeeId, session, cu
         throw failure('BOUNDARY');
     if (Object.hasOwn(proof.patch, C.DEPARTURE) !== Boolean(proof.departureCorrection) ||
         proof.departureCorrection && (proof.operation !== 'UPDATE' ||
-            proof.rowApproval.mode !== 'CORRECTION_EDITION' || !proof.evidence.trim() ||
+            proof.rowApproval.mode !== 'CORRECTION_EDITION' ||
+            proof.departureCorrection.missing && !proof.evidence.trim() ||
             proof.departureCorrection.operation !== 'HISTORY_DEPARTURE_DATE_CORRECTION' ||
             !/^[a-f\d]{64}$/.test(proof.departureCorrection.plannerFingerprint || '') ||
             Object.keys(proof.departureCorrection.currentPatch).length &&

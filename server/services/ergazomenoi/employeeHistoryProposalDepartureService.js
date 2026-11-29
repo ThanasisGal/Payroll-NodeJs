@@ -32,7 +32,6 @@ function editable(input, original) {
 function prepare({ input, original, candidate, patch, evidence }) {
     if (!Object.hasOwn(patch, C.DEPARTURE)) return null;
     if (!editable(input, original) || !day(candidate[C.DEPARTURE])) throw P.failure('LIFECYCLE', 422);
-    if (!String(evidence || '').trim()) throw P.failure('DEPARTURE_EVIDENCE', 422);
     if (Object.keys(patch).some(field => ![C.DEPARTURE, C.END].includes(field))) throw P.failure('DEPARTURE_SEPARATE', 422);
     const hire = day(original[C.HIRE]), requested = day(candidate[C.DEPARTURE]);
     if (!hire || requested < hire) throw P.failure('DATES', 422);
@@ -47,6 +46,7 @@ function prepare({ input, original, candidate, patch, evidence }) {
     if (sameCurrent && !storedCurrentDeparture) throw P.failure('LIFECYCLE', 422);
     const departures = cycleRows.filter(row => day(row[C.DEPARTURE]));
     const missing = !oldDeparture;
+    if (missing && !String(evidence || '').trim()) throw P.failure('DEPARTURE_EVIDENCE', 422);
     if (missing && (!sameCurrent || requested !== storedCurrentDeparture || departures.length ||
         cycleRows.some(row => day(effectiveStart(row)) > day(effectiveStart(original)))))
         throw P.failure('DEPARTURE_EVIDENCE', 422);

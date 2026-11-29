@@ -114,13 +114,15 @@ test('Διόρθωση αποχώρησης: Editor/XLSX, εγκρίσεις κ�
     });
     await t.test('Ελλιπές τεκμήριο και μη εξουσιοδοτημένος χρήστης: απόρριψη', async () => {
         const f = await fixture(), proposal = await approvedProposalBody(f, { values: { [C.DEPARTURE]: '2026-03-31' } });
-        const noEvidence = await approvedProposalBody(f, { values: { [C.DEPARTURE]: '2026-03-31', EVIDENCE: '' } });
+        const missing = await fixture({ missing: true });
+        const noEvidence = await approvedProposalBody(missing, { values: { [C.DEPARTURE]: '2026-03-31', EVIDENCE: '' } });
         const before = await f.snapshot();
-        await assert.rejects(create(f.dependencies).preview(f.req, noEvidence), error => error.reason === 'DEPARTURE_EVIDENCE');
+        await assert.rejects(create(missing.dependencies).preview(missing.req, noEvidence), error => error.reason === 'DEPARTURE_EVIDENCE');
         await db.userModel.collection.updateOne({ _id: f.actor }, { $set: { privileges: 'U' } });
         const deniedBefore = await f.snapshot();
         await assert.rejects(create(f.dependencies).preview(f.req, proposal), error => error.statusCode === 403);
         assert.equal(await f.snapshot(), deniedBefore); assert.equal(before, deniedBefore);
+        await submit(await fixture(), { [C.DEPARTURE]: '2026-03-31', EVIDENCE: '' });
     });
     await t.test('HR και Supervisor: ίδια ελεγχόμενη διαδρομή, με υποχρεωτικά δικαιώματα καρτελών', async () => {
         for (const role of ['HR', 'S']) {
