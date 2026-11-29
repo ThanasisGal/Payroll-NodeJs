@@ -22,14 +22,14 @@ async function verifiedEmployeeHistoryDisplay({scope,currentEmployee,physicalRow
             'diagnostics.version':B.WRITER_VERSION,
             'diagnostics.operation':'NEW_CHANGE'
         }).sort({repairedAt:-1,_id:-1}).lean();
-        if (!atomic.length) return unchanged;
-        hasAtomic=true;
         const approvals=await Row.loadDecisions({scope,currentEmployee},auditModel);
+        if (!atomic.length && !approvals.length) return unchanged;
+        hasAtomic=atomic.length > 0;
         const projection=proposalHistoryState({scope,currentEmployee,
             completeHistoryRows:physicalRows,approvedHistoryDecisions:approvals,
             atomicBoundaryAudits:atomic});
         const boundaryEnds={};
-        for(const b of projection.atomicBoundaries) {
+        for(const b of (hasAtomic ? projection.atomicBoundaries : [])) {
             if (Object.hasOwn(boundaryEnds,b.priorHistoryId))
                 throw B.invalid('DUPLICATE_DISPLAY_BOUNDARY');
             boundaryEnds[b.priorHistoryId]=b.priorEffectiveTo;
