@@ -53,7 +53,7 @@ const stub={
             return {historyRows:p.historyRows,decisions:input.approvedHistoryDecisions,
                 atomicSuccessors:p.successors};}},
         './employeeApprovedHistoryImmutableBoundaryService':B,
- './employeeApprovedHistoryChangeIntentService':{planApprovedHistoryChangeIntent:input=>({fromHistoryId:String(input.completeHistoryRows.at(-1)._id)})},
+ './employeeApprovedHistoryChangeIntentService':{latestCurrentRow:require('./employeeApprovedHistoryChangeIntentService').latestCurrentRow,planApprovedHistoryChangeIntent:input=>({fromHistoryId:String(input.completeHistoryRows.at(-1)._id)})},
  './employeeApprovedHistoryAtomicProposalService':{prepareApprovedHistoryAtomicProposal:(input,r)=>r.kind==='NEW_CHANGE'?{
     status:'ATOMIC_NEW_VERSION_PREPARED_READ_ONLY',currentEmployeePatch:T6,
     historyInsertDraft:{...last,...T6,hmeromhnia_isxyos_oron_ergasias_apo:mkDay(r.effectiveFrom),hmeromhnia_isxyos_oron_ergasias_eos:null,

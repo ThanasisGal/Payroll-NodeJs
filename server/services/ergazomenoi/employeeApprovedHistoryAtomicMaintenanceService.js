@@ -540,19 +540,16 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             const input = await state(req,session);
             const projection = proposalHistoryState(input);
             const effective = projection.historyRows;
-            const hire = day(input.currentEmployee[C.HIRE]);
-            const currentRows = effective.filter(row => day(row[C.HIRE]) === hire && day(row[C.START]))
-                .sort((a,b) => day(b[C.START]).localeCompare(day(a[C.START])));
-            const unique = currentRows.length > 0 &&
-                (currentRows.length === 1 || day(currentRows[0][C.START]) !== day(currentRows[1][C.START]));
+            const target = require('./employeeApprovedHistoryChangeIntentService')
+                .latestCurrentRow(effective, input.currentEmployee);
             const current = input.currentEmployee;
             return {success:true,contextOnly:true,pendingHistory:!!current.employee_pending_history,
                 approvedHistoryRequired:projection.decisions.length > 0,
                 currentTerms:Object.fromEntries(TERMS.map(field => [field,current[field] ?? null])),
                 currentProfile:HistoricalProfile.clientBaseline(current),
                 currentContract:String(current[CONTRACT] ?? ''),
-                effectiveFrom:unique ? day(currentRows[0][C.START]) : null,
-                targetHistoryId:unique ? id(currentRows[0]) : null};
+                effectiveFrom:target ? day(target[C.START]) : null,
+                targetHistoryId:target ? id(target) : null};
         },null,{readConcern:{level:'snapshot'},readPreference:'primary'});
     }
     return { preview,apply,context,prepareEmployeeSave, isEnabled:ready };

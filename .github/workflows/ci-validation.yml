@@ -875,6 +875,7 @@ jobs:
             "server/services/ergazomenoi/employeeHistorySaveValidationService.test.js"
             "server/services/ergazomenoi/employeeApprovedHistoryMaintenanceNoRecheck.test.js"
             "server/services/ergazomenoi/employeeApprovedHistoryAtomicMaintenanceService.test.js"
+            "server/services/ergazomenoi/employeeActiveHistoryTarget.test.js"
             "server/services/ergazomenoi/employeeHistoryDeferralService.test.js"
             "server/services/ergazomenoi/employeeExternalRecoveryService.test.js"
             "server/controllers/ergazomenoi/employeeApprovedHistoryFullForm.controller.test.js"
