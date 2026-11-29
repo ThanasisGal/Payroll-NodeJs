@@ -88,13 +88,14 @@ function editorModel(result, catalogs = {}, sources = {}) {
             control.proposedRaw = raw;
             control.profileFact = FACT_FIELDS.includes(entry.canonicalField);
             control.required = entry.role === 'DECLARATION';
-            control.message = entry.choiceDiagnostic || (entry.canonicalField === 'hmeromhnia_apoxorhshs' ?
-                'Μόνο διόρθωση παλαιάς αποχώρησης. Για κενή ημερομηνία απαιτούνται αιτιολογία και ήδη αποθηκευμένο τεκμήριο αποχώρησης. Κενό ΜΕΤΑ: καμία μεταβολή. Κάθε αλλαγή άλλης ημερομηνίας πρέπει να εγκρίνεται ρητά.' : '');
+            control.message = entry.canonicalField === 'hmeromhnia_apoxorhshs' ?
+                require('./employeeHistoryProposalDepartureGuidance').inlineInstructions : entry.choiceDiagnostic || '';
             if (entry.selectionRequired) control.value = '';
         }
         rows.push({ kind: 'field', beforeLabel: row.getCell('A').text, before: displayChoices?.find(option => A.equal(option.id, entry.rawBefore))?.label ??
                 (displayChoices !== null && entry.rawBefore ? String(entry.rawBefore) : X.workbookCellText(row.getCell('B'))),
-            afterLabel: row.getCell('C').text, after: X.workbookCellText(cell), color: cell.fill.fgColor?.argb?.slice(2) || 'F8F9FA', control });
+            afterLabel: entry?.role === 'EVIDENCE' && result.editableCells.some(item => item.canonicalField === 'hmeromhnia_apoxorhshs') ?
+                'Αιτιολογία μεταβολών' : row.getCell('C').text, after: X.workbookCellText(cell), color: cell.fill.fgColor?.argb?.slice(2) || 'F8F9FA', control });
     });
     const provenance = result.workbook.getWorksheet('Προέλευση και εκκρεμότητες');
     const attention = [];

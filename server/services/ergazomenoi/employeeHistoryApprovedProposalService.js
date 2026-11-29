@@ -99,6 +99,8 @@ function createEmployeeHistoryApprovedProposalService(overrides = {}) {
                 const error = P.failure(cause.statusCode === 409 ? 'STALE' : 'VALUE', [403, 409].includes(cause.statusCode) ? cause.statusCode : 422);
                 if (cause.validationIssues?.length) error.problems = require('./employeeHistoryApprovedProposalDiagnostics')
                     .incompleteProblems({ issues: cause.validationIssues });
+                const departureIssue = cause.validationIssues?.find(issue => issue.field === 'hmeromhnia_apoxorhshs');
+                if (departureIssue) error.departureGuidance = { type: 'DATE', ...departureIssue };
                 throw error;
             }
             input.manualPermissionIds = await authorizeFields(input, completions.filter(item =>

@@ -46,6 +46,7 @@ function factsAudit(original, candidate, explicit, entries) {
 }
 function validateDates(original, candidate, patch) {
     const reject = issue => { const error = P.failure('DATES', 422);
+        if (Object.hasOwn(patch, C.DEPARTURE)) error.departureGuidance = { type: 'DATE', ...issue };
         error.problems = require('./employeeHistoryApprovedProposalDiagnostics').incompleteProblems({ issues: [issue] }); throw error; };
     for (const [from, to] of [[C.START, C.END], [C.CHANGE, C.CONTRACT_END],
         ['hmeromhnia_allaghs_orarioy_apo', 'hmeromhnia_allaghs_orarioy_eos'],
