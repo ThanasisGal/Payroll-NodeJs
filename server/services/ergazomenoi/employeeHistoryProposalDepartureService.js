@@ -18,8 +18,15 @@ function editable(input, original) {
     if (!original || input.currentEmployee?.archived === true ||
         !semanticHistoryRows([original]).length) return false;
     const hire = day(original[C.HIRE]);
-    return Boolean(hire && (day(original[C.DEPARTURE]) ||
-        hire === day(input.currentEmployee[C.HIRE]) && day(input.currentEmployee[C.DEPARTURE])));
+    if (!hire) return false;
+    const sameCurrent = hire === day(input.currentEmployee[C.HIRE]);
+    if (sameCurrent && !day(input.currentEmployee[C.DEPARTURE])) return false;
+    if (day(original[C.DEPARTURE])) return true;
+    if (!sameCurrent) return false;
+    const rows = semanticHistoryRows(require('./employeeHistoryProposalReadService').proposalHistoryState(input).historyRows)
+        .filter(row => day(row[C.HIRE]) === hire);
+    return !rows.some(row => day(row[C.DEPARTURE]) ||
+        day(effectiveStart(row)) > day(effectiveStart(original)));
 }
 
 function prepare({ input, original, candidate, patch, evidence }) {

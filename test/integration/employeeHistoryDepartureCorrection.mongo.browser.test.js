@@ -62,6 +62,10 @@ test('Διόρθωση αποχώρησης: Editor/XLSX, εγκρίσεις κ�
         const { preview } = await submit(await fixture({ missing: true }));
         assert.equal(preview.departureCorrection.missing, true);
         assert.equal(preview.rows[0].before, null);
+        const f = await fixture({ missing: true });
+        const earlier = f.history[1];
+        const baseline = await X.buildEmployeeHistoryProposalWorkbook(await f.input(), f.catalogs, { selection: `UPDATE:${earlier._id}` });
+        assert.equal(baseline.editableCells.some(entry => entry.canonicalField === C.DEPARTURE), false);
     });
     await t.test('Ειδικός σχεδιαστής αποχώρησης: ρητή έγκριση αποδεδειγμένης λήξης, καμία σιωπηρή ημερομηνία', async () => {
         const f = await fixture({ clamp: true }), before = await f.snapshot();
