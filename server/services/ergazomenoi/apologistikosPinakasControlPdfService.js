@@ -30,7 +30,7 @@ function metadataHeader({ companyName, criteria }) {
         `Περίοδος: ${date(criteria.startIso)}–${date(criteria.endIso)}`;
 }
 
-function generatePdf({ rows = [], criteria, columns = REPORT_COLUMNS, companyName = '—' }) {
+function generatePdf({ rows = [], criteria, columns = REPORT_COLUMNS, companyName = '—', pendingInstructions = [], controlOnly = false }) {
     return new Promise((resolve, reject) => {
         const doc = new PDFDocument({ size: 'A4', layout: 'landscape',
             margins: { top: 32, bottom: 34, left: 24, right: 24 }, bufferPages: true });
@@ -82,6 +82,16 @@ function generatePdf({ rows = [], criteria, columns = REPORT_COLUMNS, companyNam
             doc.font(fonts.regular).fontSize(11).text('Δεν βρέθηκαν εγγραφές για τα επιλεγμένα κριτήρια.', left, 100, { width: tableWidth, align: 'center' });
         } else {
             drawHeader(); rows.forEach(drawRow);
+        }
+        if (controlOnly || pendingInstructions.length) {
+            doc.addPage(); drawPageHeading();
+            doc.font(fonts.bold).fontSize(11).text('Κατάσταση ελέγχου — εκκρεμότητες', left, doc.y, { width: tableWidth });
+            doc.font(fonts.regular).fontSize(9).text('Οι τιμές προέρχονται από τα διαθέσιμα αποθηκευμένα στοιχεία. Η κατάσταση δεν αποτελεί οριστικό πίνακα έτοιμο για υποβολή. Δεν αποθηκεύτηκε καμία αλλαγή.', left, doc.y + 8, { width: tableWidth });
+            for (const instruction of pendingInstructions) {
+                const height = doc.heightOfString(instruction, { width: tableWidth }) + 14;
+                if (doc.y + height > bottom()) { doc.addPage(); drawPageHeading(); }
+                doc.font(fonts.regular).fontSize(9).text(instruction, left, doc.y + 10, { width: tableWidth });
+            }
         }
         addSimplePdfFooters(doc, fonts);
         doc.end();

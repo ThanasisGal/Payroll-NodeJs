@@ -8,7 +8,7 @@ const pdfService = require('../../services/ergazomenoi/apologistikosPinakasContr
 const { getPeriodControl } = require('../../services/ergazomenoi/apasxoliseisPeriodControlService');
 const { loadWtoDailyDeferredBoundaryContext } =
     require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService');
-const { prepareFinalWtoDailyCanonicalControl } =
+const { prepareWtoDailyControlReport } =
     require('../../services/ergazomenoi/wtoDailyDeferredBoundaryIntegrationService');
 
 async function page(req, res, next) {
@@ -47,9 +47,10 @@ async function pdf(req, res, next) {
             }
             const boundaryContext = await loadWtoDailyDeferredBoundaryContext({ scope: periodScope,
                 frozenSnapshot: frozen.frozen_snapshot, session: req.session });
-            const prepared = prepareFinalWtoDailyCanonicalControl({ frozenSnapshot: frozen.frozen_snapshot,
+            const prepared = prepareWtoDailyControlReport({ frozenSnapshot: frozen.frozen_snapshot,
                 ...boundaryContext, periodStart: criteria.startIso, periodEnd: criteria.endIso });
-            report = reportService.buildReportFromCanonical({ canonicalRows: prepared.canonicalRows, criteria });
+            report = { ...reportService.buildReportFromCanonical({ canonicalRows: prepared.canonicalRows, criteria }),
+                pendingInstructions: prepared.pendingInstructions || [], controlOnly: prepared.controlOnly === true };
         } else {
             report = await reportService.buildReport({ ...scope, input });
         }

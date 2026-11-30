@@ -33,7 +33,7 @@ function isValidDecision(decision, deferredWeekId, start, end) {
     });
 }
 
-function resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks = [], decisions = [], periodStart, periodEnd } = {}) {
+function resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks = [], decisions = [], periodStart, periodEnd, employees = [], dailyResults = [] } = {}) {
     const start = dateKey(periodStart, 'period start');
     const end = dateKey(periodEnd, 'period end');
     const affected = deferredWeeks.filter((week) => affectsPeriod(week, start, end));
@@ -50,7 +50,23 @@ function resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks = [], decision
             return true;
         }
     });
+    const pending = unresolved.map((week) => {
+        const source = dailyResults.find(row => String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || '') === String(week.employee_id));
+        const employee = employees.find(item => String(item._id || '') === String(week.employee_id) ||
+            source && String(item.kodikos) === String(source.kodikos)) || {};
+        const label = [employee.kodikos || source?.kodikos, employee.eponymo, employee.onoma].filter(Boolean).join(' ') || String(week.employee_id || '');
+        const date = value => String(value || '').slice(0, 10).split('-').reverse().join('/');
+        return { employee: label, week_start: week.week_start, week_end: week.week_end,
+            message: `Εργαζόμενος ${label}, εβδομάδα ${date(week.week_start)}–${date(week.week_end)}: ` +
+                (week.assessment_error?.code === 'DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED'
+                    ? 'λείπουν στοιχεία για ολόκληρη την εβδομάδα. ' : 'εκκρεμεί έγκυρη απόφαση για τη μεταφορά ρεπό. ') +
+                `1. Μεταβείτε στον «Έλεγχο Απασχολήσεων», στην περίοδο που περιλαμβάνει την ${date(week.week_end)}. ` +
+                '2. Ελέγξτε ολόκληρη την εβδομάδα και ολοκληρώστε την απόφαση μεταφοράς ρεπό, εφόσον απαιτείται. ' +
+                '3. Επιστρέψτε στην αρχική περίοδο και ελέγξτε ξανά τη διαθεσιμότητα αποστολής. Δεν αποθηκεύτηκε καμία αλλαγή. ' +
+                `Κωδικός αναφοράς: ${week.assessment_error?.code || REQUIRED}.` };
+    });
     return Object.freeze({ status: unresolved.length ? REQUIRED : READY,
+        pending: Object.freeze(pending),
         boundary_statuses: Object.freeze(affected.map((week) => ({ deferred_week_id: String(week.deferred_week_id || ''),
             status: week.requirement_status !== 'REQUIRED' ? (week.requirement_status || 'NOT_REQUIRED') :
                 unresolved.includes(week) ? 'REQUIRED' : 'RESOLVED' }))),

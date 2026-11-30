@@ -13,9 +13,9 @@ function integrationError(code, message, details = {}) {
 function prepareFinalWtoDailyCanonicalControl({ frozenSnapshot, deferredWeeks, decisions,
     periodStart, periodEnd } = {}) {
     const readiness = resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks, decisions,
-        periodStart, periodEnd });
+        periodStart, periodEnd, employees: frozenSnapshot?.employees, dailyResults: frozenSnapshot?.daily_results });
     if (readiness.status !== READY) throw integrationError(REQUIRED,
-        'Απαιτείται απόφαση HR για εκκρεμή οριακή εβδομάδα πριν από την τελική WTODailyA.', readiness);
+        'Η αποστολή σταμάτησε επειδή εκκρεμεί ο έλεγχος ολόκληρης εβδομάδας. ' + readiness.pending.map(item => item.message).join(' '), readiness);
     const overlayedRows = applyWtoDailyAccountingOverlay({ frozenDailyResults: frozenSnapshot?.daily_results,
         periodStart, periodEnd, decisions });
     const eligibleSource = filterEligibleApologistikosSource({ rows: overlayedRows,
@@ -36,4 +36,20 @@ function prepareFinalWtoDailyInput({ frozenSnapshot, deferredWeeks, decisions, p
         branch, periodStart, periodEnd, comments }) });
 }
 
-module.exports = { prepareFinalWtoDailyCanonicalControl, prepareFinalWtoDailyInput };
+// Control printing is read-only; final submission continues through the strict preparation above.
+function prepareWtoDailyControlReport(options = {}) {
+    try { return prepareFinalWtoDailyCanonicalControl(options); }
+    catch (error) {
+        if (error.code !== REQUIRED) throw error;
+        const resolvedIds = new Set(error.details.boundary_statuses.filter(item => item.status === 'RESOLVED')
+            .map(item => item.deferred_week_id));
+        const rows = applyWtoDailyAccountingOverlay({ frozenDailyResults: options.frozenSnapshot?.daily_results,
+            periodStart: options.periodStart, periodEnd: options.periodEnd,
+            decisions: (options.decisions || []).filter(item => resolvedIds.has(item.deferred_week_id)) });
+        const eligible = filterEligibleApologistikosSource({ rows,
+            employees: options.frozenSnapshot?.employees || [], requireFrozenEligibility: true });
+        return { readiness: error.details, canonicalRows: buildCanonicalApologistikosRows({ ...eligible, normalizeAdjacent: false }),
+            pendingInstructions: error.details.pending.map(item => item.message), controlOnly: true };
+    }
+}
+module.exports = { prepareFinalWtoDailyCanonicalControl, prepareFinalWtoDailyInput, prepareWtoDailyControlReport };

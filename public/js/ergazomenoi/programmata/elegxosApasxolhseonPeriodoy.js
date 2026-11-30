@@ -8400,13 +8400,13 @@ function renderEmploymentPeriodControl(state) {
     syncEmploymentPeriodActionsVisibility();
     const message = document.getElementById('employmentPeriodControlMessage');
     if (message) {
-        message.textContent = state?.index_readiness?.ready === false
+        message.textContent = state?.final_submission_summary?.validation_error?.message || (state?.index_readiness?.ready === false
             ? 'Η μεταβολή κατάστασης περιόδου δεν είναι προσωρινά διαθέσιμη.'
             : mode === 'HISTORICAL_RECONSTRUCTION_STALE'
                 ? 'Τα πραγματικά δεδομένα της προηγούμενης περιόδου άλλαξαν. Απαιτείται επανεκτίμηση.'
                 : mode === 'CORRECTIVE_ONLY'
                   ? 'Οι κανονικές μεταβολές έχουν απενεργοποιηθεί μετά την προθεσμία.'
-              : '';
+              : '');
     }
 }
 
