@@ -98,7 +98,8 @@ test('real search and Excel/PDF exports retain September measurements before and
             const file = path.join(dir, 'report.pdf'); fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
             const text = execFileSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' });
             assert.match(text, /175[.,]50/);
-            if (legacy) assert.match(text, /Μη\s+διαθέσιμο/);
+            assert.doesNotMatch(text, /Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
+            assert.match(text, /0[.,]00/);
         }
         assert.equal(await data.snapshot(), before, 'Search and exports never write any collection');
     }
