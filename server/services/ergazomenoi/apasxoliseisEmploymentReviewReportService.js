@@ -1457,16 +1457,34 @@ function writeBasicEmployeePresentation(doc, employee, fonts) {
     writeCompactDailyTable(doc, employee.rows, fonts);
     writeTotalsGrid(doc, employee, fonts, 'Σύνολα εργαζομένου');
 }
+// Presentation copies only; source projections and Excel retain their original values.
+function pdfDisplayReport(report) {
+    const printedNumber = value => value == null || String(value).trim() === '' ||
+        String(value).trim() === unavailable ? 0 : value;
+    const numericRecord = (record = {}, fields = []) => Object.fromEntries(
+        [...new Set([...Object.keys(record), ...fields])].map(key => [key, printedNumber(record[key])]));
+    const daily = row => ({ ...row, values: numericRecord(row.values, DAILY_NUMBER_FIELDS.map(([field]) => field)),
+        sixthDayHours: printedNumber(row.sixthDayHours), seventhDayHours: printedNumber(row.seventhDayHours),
+        sixthDayRate: printedNumber(row.sixthDayRate) });
+    const weekly = week => ({ ...week, totals: numericRecord(week.totals),
+        ...Object.fromEntries(['workdays', 'sixthDayRate', 'sixthDayHours', 'sixthDayIllegalOvertimeHours',
+            'seventhDayHours', 'seventhDayIllegalOvertimeHours'].map(key => [key, printedNumber(week[key])])) });
+    const aggregate = value => ({ ...value,
+        totals: numericRecord(value.totals, [...TOTAL_NUMBER_FIELDS.map(([field]) => field), 'sixthDayHours', 'seventhDayHours']),
+        counts: numericRecord(value.counts, COUNT_FIELDS.map(([field]) => field)) });
+    return { ...report, summary: { ...aggregate(report.summary),
+        sixthDays: printedNumber(report.summary.sixthDays), seventhDays: printedNumber(report.summary.seventhDays) },
+        daily: report.daily.map(daily), weekly: report.weekly.map(weekly),
+        employees: report.employees.map(employee => ({ ...aggregate(employee),
+            rows: employee.rows.map(daily), weeks: employee.weeks.map(weekly) })) };
+}
 function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
+    report = pdfDisplayReport(report);
     const fonts = createPdf({ landscape: true });
     const { doc } = fonts;
     if (dossier) writeDossierCover(doc, report, fonts);
     else {
         writeHeader(doc, report, fonts, 'ΕΛΕΓΧΟΣ ΑΠΑΣΧΟΛΗΣΕΩΝ');
-        if (report.metadata.pdfCorrection) doc.font(fonts.regular).fontSize(9).text(report.metadata.pdfCorrection.label);
-        if (!report.metadata.pdfCorrection && report.metadata.frozenFingerprint && report.employees.some(employee => employee.rows.some(row => !row.allResultsDocumented))) {
-            doc.font(fonts.regular).fontSize(9).text('Το αποθηκευμένο οριστικοποιημένο αποτέλεσμα περιέχει μη διαθέσιμες τιμές. Οι σημερινές διορθώσεις Ιστορικού δεν αλλάζουν αυτό το αποτέλεσμα. 1. Ελέγξτε τις ημέρες με ένδειξη «Μη διαθέσιμο». 2. Ζητήστε από τον υπεύθυνο μισθοδοσίας έλεγχο του αποθηκευμένου αποτελέσματος. Δεν έγινε επανυπολογισμός και δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: FINALIZED_HISTORY_VALUES_UNAVAILABLE.');
-        }
         doc.font(fonts.bold).fontSize(10).text('Σύνοψη');
         doc.font(fonts.regular).fontSize(8).text(
             `Εργαζόμενοι: ${report.summary.employeeCount}   Εκκρεμότητες: ${report.summary.pendingCount}   ` +
@@ -1491,21 +1509,6 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
             writeDossierWeekNarratives(doc, employee, fonts);
         });
         writePeriodSummary(doc, report, fonts);
-    }
-    if (report.metadata.pdfCorrection?.issues?.length) {
-        doc.addPage();
-        doc.font(fonts.bold).fontSize(11).text('Πεδία που παραμένουν μη διαθέσιμα');
-        const grouped = new Map();
-        for (const issue of report.metadata.pdfCorrection.issues) {
-            const key = `${issue.employee}|${issue.reason}`;
-            if (!grouped.has(key)) grouped.set(key, { ...issue, fields: new Set(), dates: new Set() });
-            grouped.get(key).fields.add(issue.field); grouped.get(key).dates.add(dateLabel(issue.date));
-        }
-        for (const issue of grouped.values()) {
-            doc.font(fonts.regular).fontSize(8).text(`Εργαζόμενος ${issue.employee}, ημέρες ${[...issue.dates].join(', ')}. ${issue.reason} Πεδία: ${[...issue.fields].join(', ')}.`);
-            doc.moveDown();
-        }
-        doc.font(fonts.regular).fontSize(9).text('1. Ελέγξτε τις εγκεκριμένες ιστορικές διορθώσεις για τις αναφερόμενες ημέρες. 2. Δημιουργήστε ξανά τη διορθωμένη προβολή PDF όταν επαληθευθούν οι όροι. Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: PDF_HISTORY_VALUES_UNAVAILABLE.');
     }
     addSimplePdfFooters(doc, fonts);
     return doc;

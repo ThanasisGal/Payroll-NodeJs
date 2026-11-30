@@ -5688,7 +5688,7 @@ async function loadStoredFinalizedReview(req, input = req.query) {
         .find({ ...scope, case_id: corrective.case_id }).lean();
     projection.corrective = corrective;
     projection.rows.__corrective = corrective;
-    return { scope, state, projection, snapshot: document.frozen_snapshot };
+    return { scope, state, projection };
 }
 
 async function loadStoredDraftReview(req, rows, warnings, scope, employees = []) {
@@ -5715,16 +5715,9 @@ function storedStage1Payload(projection, input) {
 }
 
 async function getReviewRowsForExport(req, { includeLifecycle = true,
-    tolerateIncompleteLifecycle = false, correctedPdf = false } = {}) {
+    tolerateIncompleteLifecycle = false } = {}) {
     const storedRead = await loadStoredFinalizedReview(req);
-    if (storedRead?.projection) {
-        if (!correctedPdf) return storedRead.projection.rows;
-        const corrected = await require('../../services/ergazomenoi/apasxoliseisCorrectedFrozenPdfService').buildCorrectedFrozenPdf({
-            snapshot: storedRead.snapshot, scope: storedRead.scope, from: req.query.apo_hmeromhnia,
-            to: req.query.eos_hmeromhnia, kodikos: req.query.kodikos || '', runAuthoritativeWeek: runFrozenAuthoritativeEmploymentWeek });
-        corrected.rows.__frozenSnapshotFingerprint = storedRead.projection.frozen_snapshot_fingerprint;
-        return corrected.rows;
-    }
+    if (storedRead?.projection) return storedRead.projection.rows;
     const ownershipPeriod = await activeEmploymentReviewPeriodDates(req);
     const reviewFilter = buildProdhlomenaReviewFilter(req);
     const { employees: lifecycleEmployees, employmentScope } = await applyEmploymentDepartureScopeToFilters({
@@ -6307,8 +6300,8 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
     return projection.rows;
 }
 
-async function buildEmploymentReviewReportForRequest(req, { includeLifecycle = true, correctedPdf = false } = {}) {
-    const rows = await getReviewRowsForExport(req, { includeLifecycle, correctedPdf });
+async function buildEmploymentReviewReportForRequest(req, { includeLifecycle = true } = {}) {
+    const rows = await getReviewRowsForExport(req, { includeLifecycle });
     let periodControl = null;
     try {
         const scope = await activeEmploymentReviewPeriodScope(req, req.query.ypokatasthma);
@@ -6340,7 +6333,6 @@ async function buildEmploymentReviewReportForRequest(req, { includeLifecycle = t
             reconstructionVersion: periodControl?.historical_reconstruction_version || '',
             policyVersion: rows.__policyVersion || '',
             frozenFingerprint: rows.__frozenSnapshotFingerprint || '',
-            pdfCorrection: rows.__pdfCorrection || null,
             generatedAt: new Date()
         }
     });
@@ -6363,7 +6355,7 @@ async function sendEmploymentReviewPdf(req, res, { dossier = false } = {}) {
     const sourceScope = await activeEmploymentReviewPeriodScope(req, req.query.ypokatasthma);
     const sourceRevision = await readReviewErganiSourceRevision(sourceScope);
     const report = await buildEmploymentReviewReportForRequest(req, {
-        includeLifecycle: dossier, correctedPdf: true
+        includeLifecycle: dossier
     });
     assertErganiRevisionMatches(sourceRevision, await readReviewErganiSourceRevision(sourceScope));
     const doc = buildEmploymentReviewPdf(report, { dossier });
