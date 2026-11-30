@@ -265,7 +265,6 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         employeeModel: require('../../models/ergazomenoi').ErgazomenoiModel,
         historyModel: require('../../models/ergazomenoi').IstorikoProslhpseonAllagonModel,
         auditModel: require('../../models/employeeHistoryRepairAudit'),
-        companyModel: require('../../models/companies').CompaniesModel,
         userModel: require('../../models/userModel'),
         privilegeModel: require('../../models/privileges').UserPrivilegesModel,
         periodControlModel: require('../../models/apasxoliseisPeriodControl'),
@@ -381,7 +380,8 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             const fields = Object.keys(plan.targetPatch).filter(field => C.PROFILE_FIELDS.includes(field) &&
                 !equal(plan.targetBusinessBefore[field], plan.targetPatch[field]));
             const auth = require('./employeeHistoryManualAuthorizationService');
-            const company = await d.companyModel.findOne({_id:input.scope.company_kod,team:input.scope.team}).session(session).lean();
+            const companyModel = d.companyModel || require('../../models/companies').CompaniesModel;
+            const company = await companyModel.findOne({_id:input.scope.company_kod,team:input.scope.team}).session(session).lean();
             const access = await auth.authorizeManualEmployeeHistory({ ...input, current:input.currentEmployee,
                 company, session, userModel:d.userModel, privilegeModel:d.privilegeModel });
             await auth.authorizeManualEmployeeHistoryFields({access,actorUserId:input.actorUserId,fields,
