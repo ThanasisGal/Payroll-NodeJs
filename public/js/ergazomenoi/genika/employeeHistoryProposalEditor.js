@@ -27,7 +27,7 @@
         const controls = [...form.querySelectorAll('[data-edit-index]')];
         return { caseId: form.dataset.caseId, snapshotFingerprint: form.dataset.snapshot, context: form.dataset.context,
             changes: controls.filter(control => (control.tagName !== 'SELECT' || control.value !== 'current' || control.dataset.rawCompletion === 'true') && (all || control.dataset.rawCompletion === 'true' || control.dataset.edited === 'true' || ['EVIDENCE', 'DECLARATION'].includes(control.dataset.fieldId))).map(control => ({ index: Number(control.dataset.editIndex),
-                value: control.dataset.rawCompletion === 'true' && control.value ? JSON.parse(control.selectedOptions[0].dataset.rawValue) : control.multiple ? control.selectedOptions.length || control.dataset.explicitEmpty === 'true' ? [...control.selectedOptions].map(option => Number(option.value)) : '' : control.value })) };
+                value: control.dataset.clearUntil === 'true' ? 'Διαγραφή τιμής' : control.dataset.rawCompletion === 'true' && control.value ? JSON.parse(control.selectedOptions[0].dataset.rawValue) : control.multiple ? control.selectedOptions.length || control.dataset.explicitEmpty === 'true' ? [...control.selectedOptions].map(option => Number(option.value)) : '' : control.value })) };
     }
     function currentProposal() {
         return { selection: activeSelection(), completion: completion(form.dataset.operation === 'INSERT') };
@@ -393,7 +393,8 @@
         // The DOM remains untouched until every field has passed this preflight.
         return controls.map(control => {
             const raw = values.get(control.dataset.fieldId);
-            let value = raw === null ? '' : raw, historical;
+            const clearing = control.dataset.fieldId === 'hmeromhnia_isxyos_oron_ergasias_eos' && raw === 'Διαγραφή τιμής';
+            let value = raw === null || clearing ? '' : raw, historical;
             if (control.tagName === 'SELECT') {
                 if (control.multiple) {
                     if (raw !== null && (!Array.isArray(raw) || new Set(raw).size !== raw.length)) throw new Error();
@@ -426,7 +427,7 @@
                 const probe = control.cloneNode(true); probe.value = value;
                 if (probe.value !== value) throw new Error();
             }
-            return { control, value, raw, historical };
+            return { control, value, raw, historical, clearing };
         });
     }
     function filterCatalogs(targetForm = form) {
@@ -471,10 +472,13 @@
             const prepared = prepareImportedValues(payload, targetForm);
             if (!await confirmReplacement()) { status.textContent = 'Η φόρτωση ακυρώθηκε. Οι προηγούμενες συμπληρώσεις και το επιλεγμένο XLSX διατηρούνται. Δεν αποθηκεύτηκε καμία αλλαγή στη βάση.'; return; }
             if (id !== serial) return;
-            for (const { control, value, raw, historical } of prepared) {
+            for (const { control, value, raw, historical, clearing } of prepared) {
                 if (historical) control.append(historical);
                 if (control.multiple) for (const option of control.options) option.selected = value.includes(option.value);
                 else control.value = value;
+                control.dataset.clearUntil = String(clearing);
+                const clearStatus = targetForm.querySelector(`[data-clear-until-status="${control.dataset.editIndex}"]`);
+                if (clearStatus) clearStatus.textContent = clearing ? 'Θα αποθηκευτεί κενό μετά την έγκριση.' : '';
                 control.dataset.edited = 'true'; control.dataset.importedNull = String(raw === null);
                 control.dataset.explicitEmpty = String(Array.isArray(raw) && raw.length === 0);
             }
@@ -498,6 +502,9 @@
     importForm.addEventListener('submit', event => { event.preventDefault(); importXlsx(); });
     function edited(event) {
         if (busy || !event.target.matches('#historyProposalEditor [data-edit-index]')) return;
+        event.target.dataset.clearUntil = 'false';
+        const clearStatus = form.querySelector(`[data-clear-until-status="${event.target.dataset.editIndex}"]`);
+        if (clearStatus) clearStatus.textContent = '';
         event.target.dataset.edited = 'true'; delete event.target.dataset.importedNull; delete event.target.dataset.explicitEmpty; markUnsaved(true);
 
     }
@@ -510,6 +517,14 @@
         if (event.target.id === 'proposalCaseSelector' || event.target.id === 'historyProposalEditor') event.preventDefault();
     });
     main.addEventListener('click', event => {
+        const clear = event.target.closest('button[data-clear-until]');
+        if (clear && !busy && !pendingApplication) {
+            const control = form.querySelector(`[data-edit-index="${clear.dataset.clearUntil}"]`);
+            control.value = ''; control.dataset.clearUntil = 'true'; control.dataset.edited = 'true';
+            clear.setAttribute('aria-pressed', 'true');
+            form.querySelector(`[data-clear-until-status="${clear.dataset.clearUntil}"]`).textContent = 'Θα αποθηκευτεί κενό μετά την έγκριση.';
+            markUnsaved(true);
+        }
         if (event.target.closest('#archiveHistoryRow')) archiveHistoryRow();
         if (event.target.closest('#saveProposalXlsx')) saveProposal();
         if (event.target.closest('#previewProposalApply')) previewApplication();
