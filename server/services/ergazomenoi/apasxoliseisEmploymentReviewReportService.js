@@ -1463,7 +1463,8 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
     if (dossier) writeDossierCover(doc, report, fonts);
     else {
         writeHeader(doc, report, fonts, 'ΕΛΕΓΧΟΣ ΑΠΑΣΧΟΛΗΣΕΩΝ');
-        if (report.metadata.frozenFingerprint && report.employees.some(employee => employee.rows.some(row => !row.allResultsDocumented))) {
+        if (report.metadata.pdfCorrection) doc.font(fonts.regular).fontSize(9).text(report.metadata.pdfCorrection.label);
+        if (!report.metadata.pdfCorrection && report.metadata.frozenFingerprint && report.employees.some(employee => employee.rows.some(row => !row.allResultsDocumented))) {
             doc.font(fonts.regular).fontSize(9).text('Το αποθηκευμένο οριστικοποιημένο αποτέλεσμα περιέχει μη διαθέσιμες τιμές. Οι σημερινές διορθώσεις Ιστορικού δεν αλλάζουν αυτό το αποτέλεσμα. 1. Ελέγξτε τις ημέρες με ένδειξη «Μη διαθέσιμο». 2. Ζητήστε από τον υπεύθυνο μισθοδοσίας έλεγχο του αποθηκευμένου αποτελέσματος. Δεν έγινε επανυπολογισμός και δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: FINALIZED_HISTORY_VALUES_UNAVAILABLE.');
         }
         doc.font(fonts.bold).fontSize(10).text('Σύνοψη');
@@ -1490,6 +1491,21 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
             writeDossierWeekNarratives(doc, employee, fonts);
         });
         writePeriodSummary(doc, report, fonts);
+    }
+    if (report.metadata.pdfCorrection?.issues?.length) {
+        doc.addPage();
+        doc.font(fonts.bold).fontSize(11).text('Πεδία που παραμένουν μη διαθέσιμα');
+        const grouped = new Map();
+        for (const issue of report.metadata.pdfCorrection.issues) {
+            const key = `${issue.employee}|${issue.reason}`;
+            if (!grouped.has(key)) grouped.set(key, { ...issue, fields: new Set(), dates: new Set() });
+            grouped.get(key).fields.add(issue.field); grouped.get(key).dates.add(dateLabel(issue.date));
+        }
+        for (const issue of grouped.values()) {
+            doc.font(fonts.regular).fontSize(8).text(`Εργαζόμενος ${issue.employee}, ημέρες ${[...issue.dates].join(', ')}. ${issue.reason} Πεδία: ${[...issue.fields].join(', ')}.`);
+            doc.moveDown();
+        }
+        doc.font(fonts.regular).fontSize(9).text('1. Ελέγξτε τις εγκεκριμένες ιστορικές διορθώσεις για τις αναφερόμενες ημέρες. 2. Δημιουργήστε ξανά τη διορθωμένη προβολή PDF όταν επαληθευθούν οι όροι. Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: PDF_HISTORY_VALUES_UNAVAILABLE.');
     }
     addSimplePdfFooters(doc, fonts);
     return doc;
