@@ -69,7 +69,7 @@ function sessionModels(models, dbSession) {
         } }) : model]));
 }
 
-async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSession = null }) {
+async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSession = null, availableSnapshot = null }) {
     const rowModel = models.rowModel || ProdhlomenaOrariaModel; const employeeModel = models.employeeModel || ErgazomenoiModel;
     const historyModel = models.historyModel || IstorikoProslhpseonAllagonModel; const frozenModel = models.frozenModel || FrozenSnapshot;
     const workflowModel = models.workflowModel || WorkflowState;
@@ -79,8 +79,10 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
     const frozen = await frozenModel.findOne({ team: deferredWeek.team, company_kod: deferredWeek.company_kod, ypokatasthma: deferredWeek.ypokatasthma,
         period_start: new Date(`${deferredWeek.source_period_start}T00:00:00Z`), period_end: new Date(`${deferredWeek.source_period_end}T00:00:00Z`) })
         .lean();
-    const frozenRow = (frozen?.frozen_snapshot?.daily_results || []).find((item) =>
-        String(item.effective_profile_employee_id || '') === deferredWeek.employee_id);
+    const sourceSnapshot = availableSnapshot || frozen?.frozen_snapshot;
+    const frozenRow = (sourceSnapshot?.daily_results || []).find((item) =>
+        String(item.effective_profile_employee_id || item.employee_id || item.effective_profile_resolved?.profile_employee_id || '') === deferredWeek.employee_id ||
+        (sourceSnapshot?.employees || []).some(employee => String(employee._id || '') === deferredWeek.employee_id && String(employee.kodikos) === String(item.kodikos)));
     const workflow = storedWorkflow || (frozenRow ? { employee_id: new mongoose.Types.ObjectId(deferredWeek.employee_id),
         employee_kodikos: String(frozenRow.kodikos || ''), week_start: new Date(`${deferredWeek.week_start}T00:00:00Z`),
         week_end: new Date(`${deferredWeek.week_end}T00:00:00Z`) } : null);
@@ -88,7 +90,7 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         'Δεν βρέθηκε authoritative frozen ταυτότητα για την οριακή εβδομάδα.');
     const current = await employeeModel.findOne(finalizedEmployeeFilter({ _id: workflow.employee_id, team: deferredWeek.team, company_kod: deferredWeek.company_kod }))
         .select(ATOMIC_REPO_TRANSFER_EMPLOYEE_FIELDS).lean();
-    const frozenEmployee = (frozen?.frozen_snapshot?.employees || []).find((item) => String(item.kodikos) === String(workflow.employee_kodikos));
+    const frozenEmployee = (sourceSnapshot?.employees || []).find((item) => String(item.kodikos) === String(workflow.employee_kodikos));
     const employee = frozenEmployee ? { ...(current || {}), ...frozenEmployee, _id: workflow.employee_id,
         kodikos: workflow.employee_kodikos, ypokatasthma: deferredWeek.ypokatasthma } : current;
     if (!employee) throw flowError('DEFERRED_RESOLUTION_FROZEN_EMPLOYEE_IDENTITY_MISSING', 'Δεν υπάρχει frozen ή τρέχουσα authoritative ταυτότητα εργαζομένου.');
@@ -99,8 +101,29 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
             company_kod: deferredWeek.company_kod, kodikos: workflow.employee_kodikos }).select(ATOMIC_REPO_TRANSFER_HISTORY_FIELDS)
         .sort({ hmeromhnia_isxyos_oron_ergasias_apo: 1, hmeromhnia_allaghs_orarioy_apo: 1 }).lean()];
     const [weekRows, history] = dbSession ? [await reads[0](), await reads[1]()] : await Promise.all(reads.map(read => read()));
-    require('./erganiResultFreshnessService').assertErganiResultsCurrent(weekRows);
-    const rows = weekRows.map((row) => ({ ...row, row_id: String(row._id), employee_id: String(workflow.employee_id), employee_kodikos: workflow.employee_kodikos }));
+    // Submission readiness combines existing evidence only; HR mutation callers keep their original reads.
+    let availableRows = weekRows;
+    if (availableSnapshot) {
+        const snapshotRows = [...(frozen?.frozen_snapshot?.daily_results || []), ...(availableSnapshot.daily_results || [])]
+            .filter(row => String(row.kodikos) === String(workflow.employee_kodikos) &&
+                String(row.ypokatasthma || '').padStart(4, '0') === deferredWeek.ypokatasthma &&
+                dateKey(row.hmeromhnia) >= deferredWeek.week_start && dateKey(row.hmeromhnia) <= deferredWeek.week_end);
+        const frozenDates = new Set(snapshotRows.map(row => dateKey(row.hmeromhnia)));
+        const uniqueSnapshotRows = [...new Map(snapshotRows.map(row => [String(row._id), row])).values()];
+        availableRows = [...weekRows.filter(row => !frozenDates.has(dateKey(row.hmeromhnia))), ...uniqueSnapshotRows];
+        const dates = new Set(availableRows.map(row => dateKey(row.hmeromhnia)));
+        const missing = []; const cursor = new Date(deferredWeek.week_start);
+        while (dateKey(cursor) <= deferredWeek.week_end) {
+            if (!dates.has(dateKey(cursor))) missing.push(dateKey(cursor));
+            cursor.setUTCDate(cursor.getUTCDate() + 1);
+        }
+        if (missing.length || availableRows.length !== 7) throw Object.assign(flowError(
+            'DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED', 'Δεν υπάρχουν πλήρη και μοναδικά στοιχεία για την εβδομάδα.'),
+            { details: { missing_dates: missing, employee_kodikos: workflow.employee_kodikos } });
+        availableRows.sort((a, b) => dateKey(a.hmeromhnia).localeCompare(dateKey(b.hmeromhnia)));
+    }
+    require('./erganiResultFreshnessService').assertErganiResultsCurrent(availableRows);
+    const rows = availableRows.map((row) => ({ ...row, row_id: String(row._id), employee_id: String(workflow.employee_id), employee_kodikos: workflow.employee_kodikos }));
     const borrowedContexts = models.borrowedContexts || await preloadBorrowedEmploymentProfileContexts({ team: deferredWeek.team,
         employees: [employee], session: dbSession, models: { employeeModel, historyModel, companiesModel: models.companiesModel } });
     const borrowedContext = borrowedContexts.get(borrowedProfileEmployeeKey(employee)) || null;
@@ -143,11 +166,11 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
             naturalWeekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`) }, istorikoRows: history,
         ergazomenos: employee, resolveProfileForDate }).effectiveProfile } };
 }
-async function assessDeferredCrossPeriodRequirement({ deferredWeekId, session, models = {}, dbSession = null }) {
+async function assessDeferredCrossPeriodRequirement({ deferredWeekId, session, models = {}, dbSession = null, availableSnapshot = null }) {
     const deferredWeek = parseDeferredWeekId(deferredWeekId);
     if (deferredWeek.team !== String(session.userTeam) || deferredWeek.company_kod !== String(session.companyInUse)) throw flowError(
         'DEFERRED_RESOLUTION_EMPLOYEE_SCOPE_MISMATCH', 'Η deferred εβδομάδα δεν ανήκει στην ενεργή εταιρεία.', 403);
-    const context = await loadAuthoritativeWeekContext({ deferredWeek, models, dbSession });
+    const context = await loadAuthoritativeWeekContext({ deferredWeek, models, dbSession, availableSnapshot });
     const dates = new Set(context.rows.map((row) => dateKey(row.hmeromhnia)));
     if (context.rows.length !== 7 || dates.size !== 7) throw flowError('DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED',
         'Δεν είναι ακόμη διαθέσιμο πλήρες authoritative επταήμερο.');

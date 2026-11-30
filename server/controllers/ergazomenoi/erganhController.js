@@ -356,7 +356,7 @@ const { reconstructAuthoritativeDeferredCrossPeriod, assessDeferredCrossPeriodRe
     assessDeferredCrossPeriodRequirementsBulk,
     REQUIREMENT_STATUS } = require('../../services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService');
 const { assertDeferredCrossPeriodResolutionIndexReady } = require('../../services/ergazomenoi/deferredCrossPeriodRepoResolutionIndexGuardService');
-const { loadWtoDailyDeferredBoundaryContext } = require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService');
+const { loadWtoDailyDeferredBoundaryContext, assertWtoDailyBoundaryReady } = require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService');
 const { prepareFinalWtoDailyInput } = require('../../services/ergazomenoi/wtoDailyDeferredBoundaryIntegrationService');
 const { canSubmitFinalWtoDaily } = require('../../services/ergazomenoi/wtoDailyPeriodControlActionService');
 const ApasxoliseisWeeklyCanonicalDecisionModel = require('../../models/apasxoliseisWeeklyCanonicalDecision');
@@ -9311,6 +9311,13 @@ class erganhController {
                     }
                 }
             }
+            if (!finalSnapshot?.frozen_snapshot && state.stored_status !== 'FINALIZED') {
+                try { deferredBoundaryReadiness = await assertWtoDailyBoundaryReady({ scope, session: req.session }); }
+                catch (error) {
+                    finalProjectionError = { code: error.code, message: error.message };
+                    deferredBoundaryReadiness = error.details || { status: error.code };
+                }
+            }
             const finalEmployeeCount = new Set((finalProjection?.employees || []).map((row) => row.f_afm)).size;
             const correctivePosting = latestCorrective?.status === 'CLOSED' ?
                 await ApasxoliseisCorrectivePayrollPostingModel.find({ ...scope, case_id: latestCorrective.case_id })
@@ -9364,7 +9371,7 @@ class erganhController {
                     historical_calculate: state.can_historical_calculate,
                     lock_period: ['NORMAL', 'HISTORICAL_RECONSTRUCTED'].includes(state.effective_mode),
                     unlock_period: state.can_unlock_period,
-                    finalize_period: state.can_finalize && lifecycleIndexReadiness.ready,
+                    finalize_period: state.can_finalize && lifecycleIndexReadiness.ready && deferredBoundaryReadiness.status === 'READY',
                     submit_final_wtodailya: !submittedDocument.found && canSubmitFinalWtoDaily({ state,
                         frozenSnapshot: finalSnapshot?.frozen_snapshot,
                         lifecycleIndexesReady: lifecycleIndexReadiness.ready,
@@ -9501,6 +9508,8 @@ class erganhController {
         try {
             const scope = await activeEmploymentReviewPeriodScope(req, req.body?.ypokatasthma);
             const snapshotInput = await loadEmploymentPeriodFrozenSnapshotInput(req, scope);
+            await assertWtoDailyBoundaryReady({ scope, session: req.session,
+                frozenSnapshot: { scope, daily_results: snapshotInput.dailyResults, employees: snapshotInput.employees } });
             const result = await finalizeEmploymentPeriod({ session: req.session, scope,
                 reason: req.body?.reason, requestId: req.body?.request_id, snapshotInput,
                 loadFreshSnapshotInput: ({ session }) => loadEmploymentPeriodFrozenSnapshotInput(req, scope, session),

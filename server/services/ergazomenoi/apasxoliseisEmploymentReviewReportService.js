@@ -1463,6 +1463,9 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
     if (dossier) writeDossierCover(doc, report, fonts);
     else {
         writeHeader(doc, report, fonts, 'ΕΛΕΓΧΟΣ ΑΠΑΣΧΟΛΗΣΕΩΝ');
+        if (report.metadata.frozenFingerprint && report.employees.some(employee => employee.rows.some(row => !row.allResultsDocumented))) {
+            doc.font(fonts.regular).fontSize(9).text('Το αποθηκευμένο οριστικοποιημένο αποτέλεσμα περιέχει μη διαθέσιμες τιμές. Οι σημερινές διορθώσεις Ιστορικού δεν αλλάζουν αυτό το αποτέλεσμα. 1. Ελέγξτε τις ημέρες με ένδειξη «Μη διαθέσιμο». 2. Ζητήστε από τον υπεύθυνο μισθοδοσίας έλεγχο του αποθηκευμένου αποτελέσματος. Δεν έγινε επανυπολογισμός και δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: FINALIZED_HISTORY_VALUES_UNAVAILABLE.');
+        }
         doc.font(fonts.bold).fontSize(10).text('Σύνοψη');
         doc.font(fonts.regular).fontSize(8).text(
             `Εργαζόμενοι: ${report.summary.employeeCount}   Εκκρεμότητες: ${report.summary.pendingCount}   ` +
