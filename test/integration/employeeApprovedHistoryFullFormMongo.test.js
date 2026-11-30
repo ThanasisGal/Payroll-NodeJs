@@ -405,3 +405,50 @@ test('Πλήρης φόρμα 6→5 στην ίδια 29/11/2026: πραγματ
             throw error;
         }
     });
+
+test('Και τα δύο radio από Συντήρηση: εγκεκριμένη ίδια περίοδος και νέα περίοδος με ανενεργή επικάλυψη',
+    {skip:!binary,timeout:180000},async t=>{
+    const db=await startApprovedProposalMongo(binary);t.after(()=>db.close());
+    for(const [key,model] of Object.entries({scheduleModel:Models.ProdhlomenaOrariaModel,
+        branchModel:require('../../server/models/companies').YpokatasthmataModel})) {
+        db[key]=db.connection.model(model.modelName,model.schema.clone());await db[key].createCollection();
+    }
+    const f=await seed(db);
+    await db.privilegeModel.collection.insertMany(['ErgazomenoiApodoxes','ErgazomenoiKrathseis'].map(form=>({userId:String(f.req.session.userId),form,privileges:{update:true}})));
+    // Previously approved independent discrepancy remains unchanged by this correction.
+    await db.employeeModel.collection.updateOne({_id:f.employee._id},{$set:{eidikh_kathgoria_ergazomenoy:'0004'}});
+    const h=await controller(db,f);t.after(h.close);
+    const original=await f.input(),target=original.completeHistoryRows.find(row=>row.aa_eggrafhs==='0003');
+    const values={...five,pososto_prosayxhshs_6hs_hmeras:40,pragmatikosMisthos:1450};
+    const body=await h.payload('CORRECT_SAVED_ERROR',values,String(target._id));
+    body.change.effectiveFrom=target[C.START].toISOString().slice(0,10);
+    const before=await rawState(f),preview=await h.submit(body);
+    assert.equal(preview.body.success,true,JSON.stringify({response:preview.body,errors:h.errors}));
+    assert.deepEqual(await rawState(f),before);
+    const saved=await h.submit(h.confirm(body,preview));
+    assert.equal(saved.body.success,true,JSON.stringify({response:saved.body,errors:h.errors}));
+    const corrected=await f.input(),effective=require('../../server/services/ergazomenoi/employeeHistoryProposalReadService').proposalHistoryState(corrected);
+    assert.equal(corrected.completeHistoryRows.length,3);
+    assert.deepEqual(corrected.completeHistoryRows,original.completeHistoryRows);
+    for(const field of ['pososto_prosayxhshs_6hs_hmeras','pragmatikosMisthos']) {
+        assert.equal(corrected.currentEmployee[field],values[field]);
+        assert.equal(effective.historyRows.find(row=>String(row._id)===String(target._id))[field],values[field]);
+    }
+    const afterCorrection=await rawState(f);
+    assert.deepEqual(afterCorrection.controls,before.controls);assert.deepEqual(afterCorrection.frozen,before.frozen);
+    // Retained inactive source deliberately overlaps the new date.
+    await db.historyModel.collection.insertOne({...target,_id:new mongoose.Types.ObjectId(),aa_eggrafhs:'0000',
+        employment_history_canonical_status:'WITHDRAWN_ERRONEOUS'});
+    const newBody=await h.payload('NEW_CHANGE',{...values,pososto_prosayxhshs_6hs_hmeras:45});
+    const newBefore=await rawState(f),newPreview=await h.submit(newBody);
+    assert.equal(newPreview.body.success,true,JSON.stringify({response:newPreview.body,errors:h.errors}));
+    assert.deepEqual(await rawState(f),newBefore);
+    const inserted=await h.submit(h.confirm(newBody,newPreview));
+    assert.equal(inserted.body.success,true,JSON.stringify({response:inserted.body,errors:h.errors}));
+    const final=await f.input();final.atomicBoundaryAudits=await db.auditModel.find({mutationSource:Atomic.OPERATION}).lean();
+    const projected=require('../../server/services/ergazomenoi/employeeHistoryProposalReadService').proposalHistoryState(final);
+    assert.equal(projected.historyRows.find(row=>String(row._id)===String(target._id))[C.END].toISOString().slice(0,10),'2026-11-28');
+    assert.equal(projected.historyRows.find(row=>row.aa_eggrafhs==='0004').pososto_prosayxhshs_6hs_hmeras,45);
+    for(const old of corrected.completeHistoryRows) assert.deepEqual(final.completeHistoryRows.find(row=>String(row._id)===String(old._id)),old);
+    const finalRaw=await rawState(f);assert.deepEqual(finalRaw.frozen,before.frozen);assert.deepEqual(finalRaw.controls,before.controls);
+});
