@@ -56,12 +56,13 @@ function resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks = [], decision
             source && String(item.kodikos) === String(source.kodikos)) || {};
         const label = [employee.kodikos || source?.kodikos, employee.eponymo, employee.onoma].filter(Boolean).join(' ') || String(week.employee_id || '');
         const date = value => String(value || '').slice(0, 10).split('-').reverse().join('/');
-        return { employee: label, week_start: week.week_start, week_end: week.week_end,
+        const missingDates = week.assessment_error?.missing_dates || [];
+        return { employee: label, week_start: week.week_start, week_end: week.week_end, missing_dates: missingDates,
             message: `Εργαζόμενος ${label}, εβδομάδα ${date(week.week_start)}–${date(week.week_end)}: ` +
                 (week.assessment_error?.code === 'DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED'
-                    ? 'λείπουν στοιχεία για ολόκληρη την εβδομάδα. ' : 'εκκρεμεί έγκυρη απόφαση για τη μεταφορά ρεπό. ') +
+                    ? `λείπουν πλήρη στοιχεία${missingDates.length ? ' για τις ημερομηνίες ' + missingDates.map(date).join(', ') : ' ή υπάρχουν διπλές ημερήσιες εγγραφές'}. ` : 'εκκρεμεί έγκυρη απόφαση για τη μεταφορά ρεπό. ') +
                 `1. Μεταβείτε στον «Έλεγχο Απασχολήσεων», στην περίοδο που περιλαμβάνει την ${date(week.week_end)}. ` +
-                '2. Ελέγξτε ολόκληρη την εβδομάδα και ολοκληρώστε την απόφαση μεταφοράς ρεπό, εφόσον απαιτείται. ' +
+                (week.assessment_error ? '2. Στην οθόνη «Έλεγχος Απασχολήσεων» συμπληρώστε τα προδηλωμένα ωράρια και τις ψηφιακές κάρτες των αναφερόμενων ημερών. Δεν απαιτείται ολοκλήρωση εβδομαδιαίων σταδίων όταν δεν χρειάζεται μεταφορά ρεπό. ' : '2. Ανοίξτε την οριακή εβδομάδα και καταχωρίστε την απαιτούμενη απόφαση μεταφοράς ρεπό. ') +
                 '3. Επιστρέψτε στην αρχική περίοδο και ελέγξτε ξανά τη διαθεσιμότητα αποστολής. Δεν αποθηκεύτηκε καμία αλλαγή. ' +
                 `Κωδικός αναφοράς: ${week.assessment_error?.code || REQUIRED}.` };
     });
