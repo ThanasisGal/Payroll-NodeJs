@@ -469,6 +469,13 @@ test('Εγκεκριμένα ΜΕΤΑ: πραγματικές απομονωμέ
             assert.equal(await page.locator('#previewProposalApply').isDisabled(), true);
             assert.equal(await page.locator('[data-field-id="nomimosMisthos"]').isDisabled(), true);
             assert.equal(await page.locator('[data-field-id="nomimosMisthos"]').inputValue(), '1457');
+            // Verify recovery of this case before the automatic next-case
+            // response replaces its completion message and reviewed form.
+            let releaseNextCase;
+            const nextCaseGate = new Promise(resolve => { releaseNextCase = resolve; });
+            await page.route('**/history-proposal-editor**', async route => {
+                await nextCaseGate; await route.continue();
+            });
             await page.locator('#reconcileProposalApply').click();
             await page.waitForFunction(() => document.getElementById('previewProposalApply').dataset.completed === 'true');
             await page.waitForFunction(() => document.getElementById('proposalEditState').textContent.includes('Δεν απαιτείται επανεισαγωγή'));
@@ -476,6 +483,9 @@ test('Εγκεκριμένα ΜΕΤΑ: πραγματικές απομονωμέ
             assert.equal(await db.auditModel.countDocuments({ 'employeeScope.employee_id': f.employee._id }), 1);
             assert.equal((await db.historyModel.findById(f.history[0]._id).lean()).nomimosMisthos, 1457);
             assert.deepEqual(errors, []); assert.deepEqual(external, []);
+            const nextCaseResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/history-proposal-editor'));
+            releaseNextCase(); await nextCaseResponse;
+            await page.waitForFunction(() => document.querySelector('.proposal-page').getAttribute('aria-busy') === 'false');
             console.log(`Συνθετικές εικόνες έγκρισης: ${folder}`);
         } finally { await browser.close(); await h.close(); }
     });
