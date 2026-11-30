@@ -92,6 +92,7 @@ test('Chromium: πραγματικό Swal, CSRF, αρχειοθέτηση, πί�
             await page.goto(`${otherHttp.origin}/api/ergazomenoi/${other.employee._id}/history-proposal-editor?selection=UPDATE:${other.history[0]._id}`);
             assert.equal(await button.count(), 0);
             await db.userModel.collection.updateOne({ _id: other.actor }, { $set: { privileges: 'HR' } });
+            await db.historyModel.collection.updateOne({ _id: other.history[0]._id }, { $unset: { krathsh_01: '' } });
             const result = await require('../../server/services/ergazomenoi/employeeHistoryProposalXlsxService')
                 .buildEmployeeHistoryProposalWorkbook(await otherHttp.state(), other.catalogs);
             const insert = result.caseSelection.cases.find(item => item.operation === 'INSERT'); assert.ok(insert);

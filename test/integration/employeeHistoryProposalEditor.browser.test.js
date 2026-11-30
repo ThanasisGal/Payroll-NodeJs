@@ -269,6 +269,7 @@ test('Chromium new tab, typed editing and validated download preserve every comp
 test('στοχευμένο Chromium: UPDATE, έγκυρες επιλογές, διατήρηση συμπληρώσεων και ίδιο περιγραφικό όνομα XLSX', {timeout:60000}, async()=>{
     forbidRealSettlementMongo(mock);
     const data=F.employee0002HistoryProposalFixture();
+    delete data.completeHistoryRows.at(-1).krathsh_01; // A real pending choice for the switch/cancel flow.
     Object.assign(data.completeHistoryRows[0],{typos_apasxolhshs:'5',kathestos_apasxolhshs:'1',eidikh_kathgoria_ergazomenoy:'0004'});
     const h=await startUnifiedPreviewHarness({data,catalogs:F.catalogs}), before=A.stringify(h.state);
     const browser=await chromium.launch({headless:true}), context=await browser.newContext({acceptDownloads:true});
@@ -451,6 +452,7 @@ test('pending selection lifecycle: unique active rows, verified advance, empty s
     const data = F.employee0002HistoryProposalFixture({ reviewRequired: false });
     data.completeHistoryRows[0][C.END] = new Date('2026-03-31');
     const audits = [R.approveSyntheticEdition(data, { nomimosMisthos: 1200 })];
+    for (const row of data.completeHistoryRows.slice(1)) delete row.krathsh_01;
     const retired = { ...data.completeHistoryRows[2], _id: '620000000000000000000098', aa_eggrafhs: '0098', employment_history_canonical_status: 'REDUNDANT_REFERENCED' };
     const deleted = { ...data.completeHistoryRows[2], _id: '620000000000000000000099', aa_eggrafhs: '0099' };
     data.completeHistoryRows.push(retired, deleted);
@@ -505,7 +507,7 @@ test('pending selection lifecycle: unique active rows, verified advance, empty s
         await page.locator('#previewProposalApply').click(); await page.locator('#approveProposalApply').click();
         await page.waitForFunction(id => document.getElementById('proposalActiveCase').dataset.selection === `UPDATE:${id}`, ids[1]);
         assert.deepEqual((await choices()).map(item => item.value), [`UPDATE:${ids[1]}`]);
-        assert.match(await page.locator('#proposalCaseCounts').textContent(), /Ενεργές εκκρεμότητες: 0/);
+        assert.match(await page.locator('#proposalCaseCounts').textContent(), /Ενεργές εκκρεμότητες: 1/);
         await page.locator('[data-field-id="nomimosMisthos"]').fill('1234.56');
         await page.locator('#previewProposalApply').click(); await page.locator('#approveProposalApply').click();
         await page.getByText('Δεν υπάρχουν άλλες εγγραφές προς διόρθωση', { exact: true }).first().waitFor();

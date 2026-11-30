@@ -309,10 +309,12 @@
                 id === serial && scopeContext && page?.dataset.scopeContext === scopeContext && page.dataset.editorUrl === editorUrl.pathname)
                 return { nextCase: document.importNode(nextCase, true), nextEditor: document.importNode(nextEditor, true), url };
         }
+        const caseSelect = nextCase?.querySelector('#proposalSelection');
+        const hasChoice = [...(caseSelect?.options || [])].some(option => option.value === selection);
         const exportUrl = new URL(editorUrl); exportUrl.pathname = exportUrl.pathname.replace(/history-proposal-editor$/, 'history-proposal.xlsx');
         if (selection) exportUrl.searchParams.set('selection', selection);
         if (id !== serial || !scopeContext || page?.dataset.scopeContext !== scopeContext || page.dataset.editorUrl !== editorUrl.pathname ||
-            !nextForm || !active || active.dataset.selection !== selection || nextCase.querySelector('#proposalSelection')?.value !== selection ||
+            !nextForm || !active || active.dataset.selection !== selection || (caseSelect?.value || '') !== (hasChoice ? selection : '') ||
             !nextForm.dataset.caseId || !nextForm.dataset.snapshot || !nextForm.dataset.context || !nextForm.dataset.filename ||
             active.dataset.caseId !== nextForm.dataset.caseId || active.dataset.snapshot !== nextForm.dataset.snapshot ||
             new URL(nextForm.dataset.exportUrl, location.origin).href !== exportUrl.href)
