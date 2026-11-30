@@ -136,14 +136,16 @@
                                 </select>
                             <% } else if (['Number', 'Date', 'Time'].includes(control.type)) { %>
                                 <input id="value-<%= control.index %>" data-edit-index="<%= control.index %>" data-field-id="<%= control.fieldId %>" data-profile-fact="<%= control.profileFact === true %>" data-type="<%= control.type %>"
-                                    type="<%= control.type === 'Number' ? 'text' : control.type === 'Date' ? 'date' : 'time' %>"
+                                    type="<%= control.type === 'Number' ? 'number' : control.type === 'Date' ? 'date' : 'time' %>"
                                     value="<%= control.value ?? '' %>" aria-label="<%= row.afterLabel %>"
-                                    <% if (control.type === 'Number') { %>inputmode="<%= control.integer ? 'numeric' : 'decimal' %>" min="<%= control.min %>" max="<%= control.max %>"<% } %>
+                                    <% if (control.type === 'Number') { %>step="<%= control.integer ? '1' : 'any' %>" inputmode="<%= control.integer ? 'numeric' : 'decimal' %>" min="<%= control.min %>" max="<%= control.max %>"<% } %>
                                     <% if (control.type === 'Date') { %>min="1900-01-01" max="9999-12-31"<% } %>>
                                 <% if (control.fieldId === 'hmeromhnia_isxyos_oron_ergasias_eos') { %>
                                     <button type="button" class="btn btn-outline-secondary rounded-4" data-clear-until="<%= control.index %>" aria-pressed="false">Διαγραφή τιμής</button>
                                     <span data-clear-until-status="<%= control.index %>" role="status"></span>
                                 <% } %>
+                            <% } else if (control.fieldId !== 'EVIDENCE') { %>
+                                <input id="value-<%= control.index %>" data-edit-index="<%= control.index %>" data-field-id="<%= control.fieldId %>" data-profile-fact="<%= control.profileFact === true %>" data-type="String" type="text" maxlength="4000" value="<%= control.value ?? '' %>" aria-label="<%= row.afterLabel %>">
                             <% } else { %>
                                 <textarea id="value-<%= control.index %>" data-edit-index="<%= control.index %>" data-field-id="<%= control.fieldId %>" data-profile-fact="<%= control.profileFact === true %>" data-type="String"
                                     rows="2" maxlength="4000" aria-label="<%= row.afterLabel %>"><%= control.value ?? '' %></textarea>

@@ -79,7 +79,7 @@ function editorModel(result, catalogs = {}, sources = {}) {
                 const original = Object.fromEntries(result.editableCells.filter(other => other.comparisonId === entry.comparisonId)
                     .map(other => [other.canonicalField, other.rawProposed]));
                 const parent = parentKeyForCatalog(entry.catalog, original);
-                control.value = displayChoices !== null && (raw == null || raw === '') ? '' :
+                control.value = raw == null || raw === '' ? '' :
                     String(options.findIndex(option => A.equal(option.id, raw) &&
                         (!PARENT_FIELDS[entry.catalog] || option.parent === parent)));
             }

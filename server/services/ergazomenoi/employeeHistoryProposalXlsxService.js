@@ -5,6 +5,7 @@ const JSZip = require('jszip');
 const { randomUUID } = require('node:crypto');
 const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const C = require('./employeeHistoryAutomaticReconstructionContract');
+const FIELD_TYPES = require('./employeeHistoryProposalFieldTypes');
 const { coordinateEmployeeHistorySettlement } = require('./employeeHistorySettlementCoordinatorService');
 const { buildUnifiedEmployeeHistorySettlementPreview } = require('./employeeHistorySettlementPreviewService');
 const { inspectEmployeeHistorySave } = require('./employeeHistorySaveValidationService');
@@ -361,6 +362,8 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
             try { cell.value = require('../../utils/ergazomenoi/employmentProfileContract').calendarDate(raw); }
             catch { cell.value = 'Μη έγκυρη καταγεγραμμένη ημερομηνία'; }
             cell.numFmt = 'dd/mm/yyyy';
+        } else if (typeof raw === 'boolean') {
+            cell.value = raw ? 'Ναι' : 'Όχι';
         } else if (typeof raw === 'number' && Number.isFinite(raw)) {
             cell.value = raw;
             cell.numFmt = /Misthos|Hmeromisthio|Oromisthio|poso_|synolo_symbashs/.test(field)
@@ -370,7 +373,7 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
     const enumOptions = field => {
         if (EMPLOYMENT_FIELDS.includes(field)) return employmentOptions();
         if (field === 'typos_ebdomadas') return ['5HMERH', '6HMERH'].map(value => ({ id: value, label: publicValue(field, value) }));
-        if (C.PROFILE_FIELD_TYPES[field] === 'Boolean') return [false, true].map(value => ({ id: value, label: publicValue(field, value) }));
+        if (FIELD_TYPES[field] === 'Boolean') return [false, true].map(value => ({ id: value, label: value ? 'Ναι' : 'Όχι' }));
         return [];
     };
     const registryFor = field => CORRECTION_FIELD_REGISTRY.find(entry => entry.fields.includes(field));
@@ -448,7 +451,7 @@ async function buildEmployeeHistoryProposalWorkbook(input, catalogs = {}, { sele
                 cell: cell.address, editable: field.editable })]);
             if (field.editable) {
                 const options = optionsFor(field.field, item.candidate);
-                const type = C.PROFILE_FIELD_TYPES[field.field];
+                const type = FIELD_TYPES[field.field];
                 const validation = options.length || catalogFor(field.field) ?
                     { ...listValidation(options.length ? options.map(option => storesCode(field.field) ? option.id : option.label) : ['']),
                         allowBlank: true } :

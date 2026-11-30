@@ -158,8 +158,9 @@ test('six exact groups retain every field once and preserve source events indepe
         assert.equal(new Set(item.values.map(value => value.field)).size, item.values.length);
         for (const field of DISPLAY_FIELDS) assert.equal(item.values.filter(value => value.field === field).length, 1, field);
         const event = item.values.find(value => value.field === 'hmeromhnia_allaghs_symbashs');
-        assert.equal(event.after, null); assert.equal(event.displayAfter, item.original.hmeromhnia_allaghs_symbashs);
-        assert.equal(event.displayOnly, true); assert.equal(event.editable, false); assert.equal(item.candidate.hmeromhnia_allaghs_symbashs, null);
+        assert.equal(event.before, item.original.hmeromhnia_allaghs_symbashs);
+        assert.equal(event.after, null); assert.equal(event.displayAfter, null);
+        assert.equal(event.displayOnly, false); assert.equal(event.editable, true); assert.equal(item.candidate.hmeromhnia_allaghs_symbashs, null);
     }
     const model = editorModel(result);
     assert.deepEqual(model.rows.filter(row => row.kind === 'group').map(row => row.title), PROPOSAL_GROUPS);

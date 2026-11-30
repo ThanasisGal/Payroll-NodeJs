@@ -388,7 +388,7 @@ test('Εγκεκριμένα ΜΕΤΑ: πραγματικές απομονωμέ
             await page.goto(`${h.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=UPDATE:${f.history[0]._id}`);
             assert.deepEqual(await page.locator('[data-field-id="DECLARATION"] option').allTextContents(),['Όχι','Ναι']);
             assert.equal(await page.locator('[data-field-id="DECLARATION"] option:checked').textContent(),'Όχι');
-            await page.locator('[data-field-id="nomimosMisthos"]').fill('1456,78');
+            await page.locator('[data-field-id="nomimosMisthos"]').fill('1456.78');
             const before = await f.snapshot();
             const preview = async () => {
                 const response = page.waitForResponse(response => response.url().endsWith('/history-proposal-apply-preview'));
@@ -417,6 +417,8 @@ test('Εγκεκριμένα ΜΕΤΑ: πραγματικές απομονωμέ
             assert.equal(await page.locator('#approveProposalApply').isDisabled(),true);
             assert.equal(await page.locator('#proposalApplyPreview').isVisible(),false);
             assert.equal((await preview()).approved,false);
+            // Bypass only the native min in this synthetic test to exercise server rejection.
+            await page.locator('[data-field-id="nomimosMisthos"]').evaluate(node => node.removeAttribute('min'));
             await page.locator('[data-field-id="nomimosMisthos"]').fill('-1');
             const rejectedResponse=page.waitForResponse(response=>response.url().endsWith('/history-proposal-apply-preview'));
             await page.locator('#previewProposalApply').click();const rejected=await (await rejectedResponse).json();
@@ -433,7 +435,7 @@ test('Εγκεκριμένα ΜΕΤΑ: πραγματικές απομονωμέ
             assert.match(await page.locator('#proposalApplyStatus').textContent(),/χωρίς να προσδιορίσει αξιόπιστα συγκεκριμένο πεδίο/);
             assert.match(await page.locator('#proposalApplyStatus').textContent(),/Κωδικός αναφοράς/);
             await page.unroute('**/history-proposal-apply-preview');
-            await page.locator('[data-field-id="nomimosMisthos"]').fill('1456,78');
+            await page.locator('[data-field-id="nomimosMisthos"]').fill('1456.78');
             await page.locator('[data-field-id="pragmatikosMisthos"]').fill('1300');
             assert.equal(await page.locator('#proposalApplyIssues').isVisible(),false);
             await page.locator('[data-field-id="DECLARATION"]').selectOption({label:'Ναι'});
