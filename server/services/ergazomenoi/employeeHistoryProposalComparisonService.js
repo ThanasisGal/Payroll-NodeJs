@@ -4,6 +4,7 @@
 // Field identities, types, labels and grouping come from the existing UI/contract.
 const C = require('./employeeHistoryAutomaticReconstructionContract');
 const P = require('../../utils/ergazomenoi/employmentProfileContract');
+const FIELD_TYPES = require('./employeeHistoryProposalFieldTypes');
 const { BASE_HISTORY_FIELDS, effectiveStart, effectiveEnd } = require('../../utils/ergazomenoi/employmentProfileHistory');
 const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
 const { DISPLAY_FIELDS, DATE_FIELDS, GROUP_TITLES, groupFor } = require('./employeeHistoryReconstructionPreviewService');
@@ -106,8 +107,7 @@ function buildEmployeeHistoryProposalComparisons(input, plan, selection = select
             const laterSource = [next, ...cycle.filter(row => row !== next && start(row) > period.from)
                 .sort((a, b) => start(a).localeCompare(start(b)))].find(row => row && present(row[field])) || next;
             const old = original?.[field], approved = original ? require('./employeeHistoryRowApprovalService').reviewedRow(input, original)[field] : old, later = next?.[field];
-            let proposed = approved, state = 'UNCERTAIN', editable = C.PROFILE_FIELDS.includes(field) || field === C.CONTRACT_END ||
-                selectedCase.operation === 'UPDATE' && UPDATE_DATE_FIELDS.includes(field);
+            let proposed = approved, state = 'UNCERTAIN', editable = Object.hasOwn(FIELD_TYPES, field);
             const coverage = fieldCoverage(recordedWindow(original, field, cycle), period);
             coverage.valueRecorded = present(old);
             if (!present(old)) { coverage.covered = false; coverage.uncovered = [{ from: period.from, to: period.to }]; }
@@ -122,7 +122,7 @@ function buildEmployeeHistoryProposalComparisons(input, plan, selection = select
                 proposed = period.hire; state = 'RECORDED'; reason = 'Η καταγεγραμμένη πρόσληψη της ίδιας εργασιακής σχέσης διατηρείται.';
             } else if (period.missing && (C.FIELD_GROUPS.INFORMATIONAL.includes(field) ||
                 [C.CHANGE, C.DEPARTURE, 'afora_proslhpsh'].includes(field))) {
-                proposed = null; editable = false; state = 'SOURCE_EVENT';
+                proposed = null; state = 'SOURCE_EVENT';
                 reason = 'Το συμβάν ανήκει στην αρχική εγγραφή. Δεν αντιγράφεται ούτε δημιουργείται συμβάν στη νέα περίοδο.';
             } else if (period.missing && DATE_FIELDS.has(field)) {
                 // No future effective/event date is ever backdated by a display fallback.
@@ -167,8 +167,8 @@ function buildEmployeeHistoryProposalComparisons(input, plan, selection = select
             }
             candidate[field] = copy(proposed);
             // Displaying the original event is not a proposal to create that event.
-            const displayOnly = ['SOURCE_EVENT', 'SOURCE_IDENTITY'].includes(state) ||
-                DATE_FIELDS.has(field) && present(old) && !present(proposed);
+            const displayOnly = !editable && (['SOURCE_EVENT', 'SOURCE_IDENTITY'].includes(state) ||
+                DATE_FIELDS.has(field) && present(old) && !present(proposed));
             if (displayOnly) editable = false;
             if (field === C.DEPARTURE) {
                 editable = selectedCase.operation === 'UPDATE' &&

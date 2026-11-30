@@ -7,8 +7,7 @@ const FLAG = 'PAYROLL_EMPLOYEE_HISTORY_APPROVED_XLSX_APPLY_ENABLED';
 const VERSION = 'approved-history-proposal:v6';
 const transactionOptions = { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' };
 const proofs = new WeakSet();
-const permittedFields = Object.freeze([...C.PROFILE_FIELDS, C.CHANGE, C.START, C.END, C.CONTRACT_END, C.DEPARTURE,
-    'hmeromhnia_allaghs_orarioy_apo', 'hmeromhnia_allaghs_orarioy_eos']);
+const permittedFields = Object.freeze([...Object.keys(require('./employeeHistoryProposalFieldTypes')), C.DEPARTURE]);
 const enabled = (env = process.env) => env[FLAG] === 'true';
 function failure(reason, statusCode = 409) {
     return Object.assign(Error(reason), { reason, code: `${OPERATION}_${reason}`, statusCode });
@@ -76,7 +75,6 @@ function assertExecution(proof, { currentBefore, filter, employeeId, session, cu
             !['PHYSICAL_UPDATE', 'CORRECTION_EDITION', 'APPROVAL_ONLY'].includes(proof.rowApproval.mode)) throw failure('BOUNDARY');
     } else if (proof.operation === 'INSERT') {
         if (proof.targetHistoryId !== null || proof.rowApproval.mode !== 'INSERT' ||
-            proof.candidate.afora_proslhpsh !== false || proof.candidate.afora_allagh_oron_ergasias !== true ||
             !C.SCOPE_FIELDS.every(field => proof.candidate[field] === filter[field])) throw failure('BOUNDARY');
     } else throw failure('BOUNDARY');
 }

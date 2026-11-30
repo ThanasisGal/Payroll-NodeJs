@@ -819,3 +819,55 @@ test('Τρεις στοχευμένες διορθώσεις: υποβληθεί
     assert.deepEqual(await db.historyModel.collection.find({ _id: { $ne: target._id } }).toArray(),untouched);
     assert.equal(await page.locator('#proposalSelection option[value^="UPDATE:"]').count(),0);
 });
+
+test('ΜΕΤΑ: όλοι οι επιτρεπόμενοι τύποι, προτάσεις και Όχι σε UPDATE/INSERT μέσω Editor και XLSX', {skip:!binary,timeout:120000}, async t => {
+    const db=await startApprovedProposalMongo(binary);t.after(db.close);
+    const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+    const types=require('../../server/services/ergazomenoi/employeeHistoryProposalFieldTypes');
+    for(const insert of [false,true]) {
+        const f=await seedApprovedProposal(db,{insert,employeeCode:insert?'0192':'0191'});
+        f.dependencies.logger={info(){},warn(){},error(){}};
+        const service=create(f.dependencies),http=await startApprovedProposalHttp(f,service);t.after(http.close);
+        const initial=await f.input(),current={...initial.currentEmployee};
+        const initialBook=await X.buildEmployeeHistoryProposalWorkbook(initial,f.catalogs);
+        const selection=insert?`INSERT:${initialBook.caseSelection.cases.find(row=>row.operation==='INSERT').id}`:`UPDATE:${f.history[0]._id}`;
+        const baseline=await X.buildEmployeeHistoryProposalWorkbook(initial,f.catalogs,{selection});
+        const page=await browser.newPage();
+        await page.goto(`${http.origin}/api/ergazomenoi/${f.employee._id}/history-proposal-editor?selection=${encodeURIComponent(selection)}`);
+        assert.equal(await page.locator('.proposal-before input,.proposal-before select,.proposal-before textarea').count(),0);
+        for(const entry of baseline.editableCells.filter(entry=>entry.role==='ANSWER')) {
+            const field=page.locator(`[data-field-id="${entry.canonicalField}"]`);assert.equal(await field.count(),1,entry.canonicalField);
+            assert.equal(await field.isEnabled(),true,entry.canonicalField);
+            const type=types[entry.canonicalField]||'Date';
+            if(entry.options?.length||entry.catalog||type==='Boolean'||type==='Array'||await field.evaluate(node=>node.tagName==='SELECT'))
+                assert.equal(await field.evaluate(node=>node.tagName),'SELECT');
+            else assert.equal(await field.getAttribute('type'),type==='Number'?'number':type==='Date'?'date':/^(dialleima_(apo|eos)_ora_|diakoph_(apo|eos)_ora_)/.test(entry.canonicalField)?'time':'text');
+            if(type==='Boolean')assert.deepEqual(await field.locator('option[data-raw-value]').allTextContents(),['Όχι','Ναι']);
+        }
+        const start=page.locator(`[data-field-id="${C.START}"]`);
+        assert.equal(await start.inputValue(),baseline.caseSelection.selectedCase.period.from);
+        await start.fill(await start.inputValue());
+        const changed=insert?'2026-02-02':'2026-01-02';
+        await page.locator(`[data-field-id="${C.CHANGE}"]`).fill(changed);
+        for(const field of ['afora_proslhpsh','afora_allagh_dialleimatos','afora_allagh_oron_ergasias'])await page.locator(`[data-field-id="${field}"]`).selectOption('0');
+        await page.locator('[data-field-id="dialleima_se_lepta"]').fill('25');
+        await page.locator('[data-field-id="DECLARATION"]').selectOption('1');
+        const downloading=page.waitForEvent('download');await page.locator('#saveProposalXlsx').click();
+        const buffer=await fs.readFile(await(await downloading).path());
+        const imported=await I.previewEmployeeHistoryProposalImport({buffer,input:await f.input(),catalogs:f.catalogs,req:f.req});
+        for(const field of ['afora_proslhpsh','afora_allagh_dialleimatos','afora_allagh_oron_ergasias'])assert.equal(imported.editorValues.values.find(row=>row.fieldId===field).value,false);
+        assert.equal(imported.editorValues.values.find(row=>row.fieldId===C.CHANGE).value,changed);
+        const before=await f.snapshot();
+        await page.locator('#previewProposalApply').click();
+        await page.waitForFunction(()=>!document.getElementById('approveProposalApply').disabled);
+        assert.match(await page.locator('#proposalApplyPreview').textContent(),/Όχι/);assert.equal(await f.snapshot(),before);
+        const response=page.waitForResponse(response=>response.url().endsWith('/history-proposal-apply'));
+        await page.locator('#approveProposalApply').click();const applied=await(await response).json();assert.equal(applied.saved,true,JSON.stringify(applied));
+        const input=await f.input(),audit=await db.auditModel.findById(applied.auditId).lean(),content=audit.diagnostics.rowApproval.approvedContent;
+        for(const field of ['afora_proslhpsh','afora_allagh_dialleimatos','afora_allagh_oron_ergasias'])assert.equal(content[field],false);
+        assert.equal(content[C.CHANGE].toISOString().slice(0,10),changed);
+        assert.equal(content.dialleima_se_lepta,25);
+        const after={...input.currentEmployee};delete after.employee_profile_mutation_sequence;delete current.employee_profile_mutation_sequence;
+        assert.deepEqual(after,current);await page.close();
+    }
+});
