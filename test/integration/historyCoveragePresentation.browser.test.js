@@ -323,7 +323,7 @@ test('Chromium: editor link opens a new tab and skips the layout loader; history
     } finally { await browser.close(); }
 });
 
-test('Chromium: unknown work and overtime show accessible zeros while calculations and exports stay unavailable', async () => {
+test('Chromium: unknown work and overtime show accessible zeros while calculations and Excel stay unavailable', async () => {
     const source = fs.readFileSync(path.join(root,
         'public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js'), 'utf8');
     const names = ['num', 'hours', 'effectiveWorkHoursValue', 'stage4WorkMinutes',
@@ -418,7 +418,8 @@ test('Chromium: unknown work and overtime show accessible zeros while calculatio
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'payroll-pr381-unknown-export-'));
         const filename = path.join(dir, 'report.pdf'); fs.writeFileSync(filename, Buffer.concat(chunks));
         const text = execFileSync('pdftotext', ['-layout', filename, '-'], { encoding: 'utf8' });
-        assert.match(text, /Μη\s+διαθέσιμο/);
+        assert.doesNotMatch(text, /Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
+        assert.match(text, /0[.,]00/);
         assert.match(text, /7[.,]50/);
     }
     assert.deepEqual(report, reportBefore, 'Export formatting preserves unknown report values');

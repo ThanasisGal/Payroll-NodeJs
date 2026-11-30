@@ -123,8 +123,8 @@ test('real Excel bytes agree on daily values, employee totals and grand totals',
     assert.equal(totals.getRow(4).getCell(actualIndex).value, 23.5);
 });
 
-for (const dossier of [false, true]) test(`real ${dossier ? 'dossier' : 'simple'} PDF preserves available totals and unavailable classifications`, async () => {
-    const report = project(reviewTotalsFixture());
+for (const dossier of [false, true]) test(`real ${dossier ? 'dossier' : 'simple'} PDF preserves available totals and prints unavailable classifications as zero`, async () => {
+    const report = project(reviewTotalsFixture()), before = structuredClone(report);
     const doc = service.buildEmploymentReviewPdf(report, { dossier }), chunks = [];
     doc.on('data', chunk => chunks.push(chunk));
     const done = new Promise((resolve, reject) => { doc.on('end', resolve); doc.on('error', reject); });
@@ -134,7 +134,9 @@ for (const dossier of [false, true]) test(`real ${dossier ? 'dossier' : 'simple'
     const text = execFileSync('pdftotext', ['-layout', filename, '-'], { encoding: 'utf8' });
     assert.match(text, /15[.,]50/);
     assert.match(text, /23[.,]50/);
-    assert.match(text, /Μη\s+διαθέσιμο/);
+    assert.doesNotMatch(text, /Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
+    assert.match(text, /0[.,]00/);
+    assert.deepEqual(report, before);
 });
 
 test('XLSX bytes align decimal hours right and time intervals left without changing values or formats', async () => {

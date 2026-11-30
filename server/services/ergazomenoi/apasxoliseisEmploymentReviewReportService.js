@@ -505,10 +505,10 @@ const OVERTIME_COMPONENTS = Object.freeze({
     illegal: ['ores_paranomhs_yperorias_apologistika', 'ores_paranomhs_yperorias_nyxtas_apologistika',
         'ores_paranomhs_yperorias_argion_apologistika', 'ores_paranomhs_yperorias_argion_nyxtas_apologistika']
 });
-function overtimeBreakdown(values = {}, fields = []) {
+function overtimeBreakdown(values = {}, fields = [], formatter = displayNumber) {
     const parts = fields.map((field) => number(values[field]));
     const total = sumDocumented(parts);
-    const display = (value) => displayNumber(value).replace('.', ',');
+    const display = (value) => formatter(value).replace('.', ',');
     return `Σύνολο: ${display(total)}\nΑπλή: ${display(parts[0])}\n` +
         `Νύχτα: ${display(parts[1])}\nΑργία: ${display(parts[2])}\n` +
         `Αργία+Νύχτα: ${display(parts[3])}`;
@@ -937,11 +937,16 @@ function dailyFlags(row) {
         row.seventhDay ? '7η ημέρα' : '', row.orphan ? `${row.orphan.label} — ${row.orphan.status}` : '',
         row.classificationLabel].filter(Boolean);
 }
+// Formatting only: keep source values and Excel exports unchanged.
+const pdfExportNumber = value => value == null || String(value).trim() === '' ||
+    String(value).trim() === unavailable ? 0 : value;
+const pdfNumber = value => number(pdfExportNumber(value));
+const pdfDisplayNumber = value => pdfNumber(value).toFixed(2);
 function dailyAnalysis(row) {
     const numeric = TOTAL_NUMBER_FIELDS
-        .filter(([field]) => number(row.values[field]) !== 0)
+        .filter(([field]) => pdfNumber(row.values[field]) !== 0)
         .map(([field, label]) => ({ field: label,
-            value: displayNumber(row.values[field]) }));
+            value: pdfDisplayNumber(row.values[field]) }));
     const states = [
         row.apologistikoBook ? { field: 'Απολογιστικό βιβλίο', value: 'ΝΑΙ' } : null,
         row.repo ? { field: 'Ρεπό', value: 'ΝΑΙ' } : null,
@@ -953,7 +958,7 @@ function dailyAnalysis(row) {
         row.holiday ? { field: 'Αργία', value: 'ΝΑΙ' } : null,
         { field: 'Τελικός απολογιστικός χαρακτηρισμός',
             value: row.classificationLabel || row.classification || '—' },
-        row.sixthDay ? { field: '6η ημέρα', value: `ΝΑΙ — ${number(row.sixthDayRate)}%` } : null,
+        row.sixthDay ? { field: '6η ημέρα', value: `ΝΑΙ — ${pdfNumber(row.sixthDayRate)}%` } : null,
         row.seventhDay ? { field: '7η ημέρα', value: 'ΝΑΙ' } : null,
         row.orphan ? { field: 'Ορφανό χτύπημα',
             value: `${row.orphan.label} — ${row.orphan.status}` } : null
@@ -966,8 +971,8 @@ function compactDailyText(row) {
         'Τελικός απολογιστικός χαρακτηρισμός'
     ]);
     const entries = dailyAnalysis(row).filter(({ field }) => !representedInMainRow.has(field));
-    const actual = number(row.values.ores_pragmatikhs_ergasias_apologistika);
-    const work = number(row.values.ores_ergasias_apologistika);
+    const actual = pdfNumber(row.values.ores_pragmatikhs_ergasias_apologistika);
+    const work = pdfNumber(row.values.ores_ergasias_apologistika);
     const compactEntries = entries.filter(({ field }) =>
         (field !== 'Πραγματική εργασία' || actual !== work) &&
         (field !== 'Απολογιστικό βιβλίο' || row.repo || ['ΑΝ', 'ΜΕ'].includes(row.classification)));
@@ -1007,8 +1012,8 @@ function writeCompactDailyTable(doc, rows, fonts) {
             row.apologistikoBook && !row.repo && !['ΑΝ', 'ΜΕ'].includes(row.classification)
                 ? ' / ΒΙΒΛΙΟ ΝΑΙ' : ''}`;
         const values = [dateLabel(row.date), row.declared, row.cards, row.approved,
-            displayNumber(row.values.ores_ergasias_apologistika), displayNumber(row.values.ores_apoysias_apologistika),
-            displayNumber(row.values.ores_nyxtas_apologistika), mainStatus];
+            pdfDisplayNumber(row.values.ores_ergasias_apologistika), pdfDisplayNumber(row.values.ores_apoysias_apologistika),
+            pdfDisplayNumber(row.values.ores_nyxtas_apologistika), mainStatus];
         values.forEach((value, index) => {
             doc.lineWidth(0.3).rect(x, y, widths[index], 18).fillAndStroke(fill, '#d9cfc7');
             if (index === 0) {
@@ -1040,8 +1045,8 @@ function writeCompactDailyTable(doc, rows, fonts) {
 }
 function totalPairs(employee) {
     return [
-        ...TOTAL_NUMBER_FIELDS.map(([field, label]) => ({ label, value: displayNumber(employee.totals[field]) })),
-        ...COUNT_FIELDS.map(([key, label]) => ({ label, value: String(exportNumber(employee.counts[key])) }))
+        ...TOTAL_NUMBER_FIELDS.map(([field, label]) => ({ label, value: pdfDisplayNumber(employee.totals[field]) })),
+        ...COUNT_FIELDS.map(([key, label]) => ({ label, value: String(pdfExportNumber(employee.counts[key])) }))
     ];
 }
 function writeTotalsGrid(doc, aggregate, fonts, heading) {
@@ -1089,7 +1094,7 @@ function uniqueSummaryDates(rows = [], predicate) {
 }
 function simplePdfSummaryDetails(counts = {}, rows = [], { includeDates = true } = {}) {
     const dated = (label, key, predicate) => {
-        const count = Number(counts[key] || 0);
+        const count = pdfNumber(counts[key]);
         const dates = includeDates ? uniqueSummaryDates(rows, predicate) : [];
         return `${label}: ${count}${dates.length ? `  •  ${dates.join(', ')}` : ''}`;
     };
@@ -1097,22 +1102,22 @@ function simplePdfSummaryDetails(counts = {}, rows = [], { includeDates = true }
         dated('Άδειες', 'leaves', (row) => row.leave === true),
         dated('Ασθένειες', 'sicknesses', (row) => row.sickness === true),
         dated('Απουσίες', 'absences', (row) => row.absence === true),
-        `Κυριακές: ${Number(counts.sundays || 0)}     Αργίες: ${Number(counts.holidays || 0)}     ` +
-            `Ημέρες απολογιστικού βιβλίου: ${Number(counts.apologistikoBookDays || 0)}`
+        `Κυριακές: ${pdfNumber(counts.sundays)}     Αργίες: ${pdfNumber(counts.holidays)}     ` +
+            `Ημέρες απολογιστικού βιβλίου: ${pdfNumber(counts.apologistikoBookDays)}`
     ]);
 }
 function simplePdfSummaryRow(values = {}, identity = {}, details = []) {
     return Object.freeze({ code: text(identity.code), name: text(identity.name),
-        actual: displayNumber(values.ores_pragmatikhs_ergasias_apologistika),
-        absence: displayNumber(values.ores_apoysias_apologistika),
-        night: displayNumber(values.ores_nyxtas_apologistika),
-        holiday: displayNumber(holidayTotal(values)),
-        extra: displayNumber(values.ores_prostheths_ergasias_apologistika),
-        sixth: displayNumber(values.sixthDayHours),
-        seventh: displayNumber(values.seventhDayHours),
-        overwork: overtimeBreakdown(values, OVERTIME_COMPONENTS.overwork),
-        legal: overtimeBreakdown(values, OVERTIME_COMPONENTS.legal),
-        illegal: overtimeBreakdown(values, OVERTIME_COMPONENTS.illegal),
+        actual: pdfDisplayNumber(values.ores_pragmatikhs_ergasias_apologistika),
+        absence: pdfDisplayNumber(values.ores_apoysias_apologistika),
+        night: pdfDisplayNumber(values.ores_nyxtas_apologistika),
+        holiday: pdfDisplayNumber(holidayTotal(values)),
+        extra: pdfDisplayNumber(values.ores_prostheths_ergasias_apologistika),
+        sixth: pdfDisplayNumber(values.sixthDayHours),
+        seventh: pdfDisplayNumber(values.seventhDayHours),
+        overwork: overtimeBreakdown(values, OVERTIME_COMPONENTS.overwork, pdfDisplayNumber),
+        legal: overtimeBreakdown(values, OVERTIME_COMPONENTS.legal, pdfDisplayNumber),
+        illegal: overtimeBreakdown(values, OVERTIME_COMPONENTS.illegal, pdfDisplayNumber),
         details: Object.freeze(details) });
 }
 function buildSimplePdfSummaryRows(report) {
@@ -1326,18 +1331,18 @@ function buildDossierWeekNarrative(week = {}, weekRows = []) {
     });
     const sixthRow = weekRows.find((row) => row.date === week.sixthDay) || {};
     if (week.sixthDay) events.push(`Στις ${dateLabel(week.sixthDay)} καταγράφηκε 6η ημέρα ` +
-        `απασχόλησης με ${displayNumber(week.sixthDayHours)} ώρες εργασίας` +
+        `απασχόλησης με ${pdfDisplayNumber(week.sixthDayHours)} ώρες εργασίας` +
         `${week.sixthDayRate === null ? '' : ` και ποσοστό προσαύξησης ${week.sixthDayRate}%`}. ` +
         `${sixthRow.specialCategory ? `Η ειδική κατηγορία του εργαζομένου ήταν ${sixthRow.specialCategory}. ` : ''}` +
         `${week.sixthDayRate === 0 ? 'Εφαρμόστηκε μηδενικό ποσοστό λόγω της καταγεγραμμένης εξαίρεσης. ' : ''}` +
         'Ο χαρακτηρισμός προέκυψε από την τελική εβδομαδιαία ανάλυση των ημερών πραγματικής εργασίας.' +
-        (number(week.sixthDayIllegalOvertimeHours) > 0
-            ? ` Επιπλέον καταγράφηκαν ${displayNumber(week.sixthDayIllegalOvertimeHours)} ` +
+        (pdfNumber(week.sixthDayIllegalOvertimeHours) > 0
+            ? ` Επιπλέον καταγράφηκαν ${pdfDisplayNumber(week.sixthDayIllegalOvertimeHours)} ` +
                 'ώρες παράνομης υπερωρίας πέραν των οκτώ ωρών.' : ''));
     if (week.seventhDay) events.push(`Στις ${dateLabel(week.seventhDay)} καταγράφηκε 7η ημέρα ` +
-        `απασχόλησης με ${displayNumber(week.seventhDayHours)} ώρες εργασίας σε ημέρα ` +
+        `απασχόλησης με ${pdfDisplayNumber(week.seventhDayHours)} ώρες εργασίας σε ημέρα ` +
         `ανάπαυσης. Πρόκειται για σοβαρή παράβαση και καταγράφηκαν ` +
-        `${displayNumber(week.seventhDayIllegalOvertimeHours)} ώρες παράνομης υπερωρίας, ` +
+        `${pdfDisplayNumber(week.seventhDayIllegalOvertimeHours)} ώρες παράνομης υπερωρίας, ` +
         'επειδή η τελική εβδομαδιαία ανάλυση κατέγραψε πραγματική εργασία και στις επτά ημέρες.');
     weekRows.filter((row) => row.orphan).forEach((row) => {
         const orphan = row.orphan;
@@ -1366,10 +1371,10 @@ function buildDossierWeekNarrative(week = {}, weekRows = []) {
         ['υπερεργασίας', week.totals?.ores_yperergasias_apologistika],
         ['νόμιμης υπερωρίας', week.totals?.ores_nominhs_yperorias_apologistika],
         ['παράνομης υπερωρίας', week.totals?.ores_paranomhs_yperorias_apologistika]
-    ].filter(([, value]) => number(value) > 0);
+    ].filter(([, value]) => pdfNumber(value) > 0);
     if (hourFacts.length) events.push('Οι οριστικοποιημένες ημερήσιες τιμές της εβδομάδας ' +
         `περιλαμβάνουν ${hourFacts.map(([label, value]) =>
-            `${number(value).toFixed(2)} ώρες ${label}`).join(', ')}.`);
+            `${pdfNumber(value).toFixed(2)} ώρες ${label}`).join(', ')}.`);
     const summaryParts = [];
     if (automaticTransfers.length || (week.repoDecisions || []).length) summaryParts.push('εξετάστηκε μεταφορά ρεπό');
     if (events.some((event) => event.includes('τελική κατάσταση μεταβλήθηκε') ||
@@ -1463,13 +1468,10 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
     if (dossier) writeDossierCover(doc, report, fonts);
     else {
         writeHeader(doc, report, fonts, 'ΕΛΕΓΧΟΣ ΑΠΑΣΧΟΛΗΣΕΩΝ');
-        if (report.metadata.frozenFingerprint && report.employees.some(employee => employee.rows.some(row => !row.allResultsDocumented))) {
-            doc.font(fonts.regular).fontSize(9).text('Το αποθηκευμένο οριστικοποιημένο αποτέλεσμα περιέχει μη διαθέσιμες τιμές. Οι σημερινές διορθώσεις Ιστορικού δεν αλλάζουν αυτό το αποτέλεσμα. 1. Ελέγξτε τις ημέρες με ένδειξη «Μη διαθέσιμο». 2. Ζητήστε από τον υπεύθυνο μισθοδοσίας έλεγχο του αποθηκευμένου αποτελέσματος. Δεν έγινε επανυπολογισμός και δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: FINALIZED_HISTORY_VALUES_UNAVAILABLE.');
-        }
         doc.font(fonts.bold).fontSize(10).text('Σύνοψη');
         doc.font(fonts.regular).fontSize(8).text(
             `Εργαζόμενοι: ${report.summary.employeeCount}   Εκκρεμότητες: ${report.summary.pendingCount}   ` +
-            `6ες ημέρες: ${exportNumber(report.summary.sixthDays)}   7ες ημέρες: ${exportNumber(report.summary.seventhDays)}   ` +
+            `6ες ημέρες: ${pdfExportNumber(report.summary.sixthDays)}   7ες ημέρες: ${pdfExportNumber(report.summary.seventhDays)}   ` +
             `Παραβάσεις: ${report.summary.severeViolations}`
         );
     }
