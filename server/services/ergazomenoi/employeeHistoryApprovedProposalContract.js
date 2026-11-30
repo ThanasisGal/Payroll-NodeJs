@@ -47,7 +47,8 @@ function assertExecution(proof, { currentBefore, filter, employeeId, session, cu
         !A.equal(proof.payload.binding.scope, filter) || typeof proof.evidence !== 'string' || proof.evidence.length > 4000 || proof.declaration !== 'Ναι' ||
         !proof.rowApproval || proof.certification || proof.certificationApproval ||
         Object.keys(proof.patch).some(field => !permittedFields.includes(field) ||
-            require('./employeeHistoryRowApprovalService').blank(proof.patch[field])) ||
+            (require('./employeeHistoryRowApprovalService').blank(proof.patch[field]) &&
+                !(field === C.END && proof.patch[field] === null && proof.explicit[field] === null))) ||
         proof.before.some(row => !C.SCOPE_FIELDS.every(field => row[field] === filter[field])) ||
         new Set(proof.before.map(row => String(row._id))).size !== proof.before.length)
         throw failure('BOUNDARY');

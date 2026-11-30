@@ -56,6 +56,7 @@ function validateDates(original, candidate, patch) {
                 check: 'DATE_RANGE_REVERSED', values: { fromDate: day(candidate[from]), toDate: day(candidate[to]) } });
     }
     for (const field of Object.keys(patch).filter(field => field.startsWith('hmeromhnia_') || field.startsWith('hmnia_'))) {
+        if (field === C.END && candidate[field] === null) continue;
         if (day(candidate[C.HIRE]) && day(candidate[field]) < day(candidate[C.HIRE]) ||
             day(candidate[C.DEPARTURE]) && day(candidate[field]) > day(candidate[C.DEPARTURE])) reject({ reason: 'INVALID_TEMPORAL_DATE', field,
                 check: 'DATE_OUTSIDE_EMPLOYMENT_CYCLE', values: { date: day(candidate[field]), hire: day(candidate[C.HIRE]), departure: day(candidate[C.DEPARTURE]) } });
@@ -72,8 +73,9 @@ function prepareChanges({ input, baseline, completions, original, historyModel, 
         const field = answer.entry.canonicalField, path = historyModel.schema.path(field);
         if (!P.permittedFields.includes(field)) throw P.failure('LIFECYCLE', 422);
         if (!path) throw P.failure('VALUE', 422);
-        const value = path.cast(answer.raw);
-        if (blank(value)) throw P.failure('VALUE', 422);
+        const clearing = field === C.END && answer.raw === 'Διαγραφή τιμής';
+        const value = clearing ? null : path.cast(answer.raw);
+        if (!clearing && blank(value)) throw P.failure('VALUE', 422);
         // XLSX and Editor may represent one calendar day as a string or Date.
         // Equal days preserve the exact recorded representation.
         const same = path.instance === 'Date' ? day(reviewed[field]) === day(value) : A.equal(reviewed[field], value);

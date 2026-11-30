@@ -103,6 +103,8 @@ function editorModel(result, catalogs = {}, sources = {}) {
     return { exportAvailable: true, caseId: result.caseSelection.selectedCase.id, operation: result.caseSelection.selectedCase.operation, rows, attention, filename: result.filename, title: sheet.getCell('A2').text };
 }
 function completedValue(entry, value, cell, choices) {
+    if (entry.role === 'ANSWER' && entry.canonicalField === 'hmeromhnia_isxyos_oron_ergasias_eos' && value === 'Διαγραφή τιμής')
+        return { raw: value, display: value };
     if (require('./employeeHistoryRowApprovalService').blank(value)) {
         if (entry.role === 'DECLARATION') return { raw: 'Όχι', display: 'Όχι' };
         return { raw: entry.role === 'EVIDENCE' ? '' : null, display: null };
@@ -235,7 +237,8 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
             semanticHistoryRows(input.completeHistoryRows)).filter(row =>
                 ['team', 'company_kod', 'kodikos'].every(field => row[field] === input.scope[field]));
         const completed = new Set((result.caseSelection.completedRows || []).map(row => row.historyId));
-        const remainingRows = activeRows.filter(row => !completed.has(String(row._id)));
+        const pendingHistoryIds = new Set(result.caseSelection.cases.filter(item => item.operation === 'UPDATE').map(item => item.targetHistoryId));
+        const remainingRows = activeRows.filter(row => !completed.has(String(row._id)) && pendingHistoryIds.has(String(row._id)));
         if (req.method !== 'POST' && !selection && !result.caseSelection.selectedCase && remainingRows.length) {
             selection = `UPDATE:${remainingRows[0]._id}`;
             result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
@@ -251,6 +254,11 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
             res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
             res.attachment(result.filename);
             return res.send(buffer);
+        }
+        if (!selection && result.caseSelection.selectedCase) {
+            const selected = result.caseSelection.selectedCase;
+            selection = selected.operation === 'UPDATE' ? `UPDATE:${selected.targetHistoryId}` : `INSERT:${selected.id}`;
+            result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
         }
         const prefix = `/api/ergazomenoi/${encodeURIComponent(req.params.id)}`;
         const model = editorModel(result, catalogs, result.workbook ? await loadSources() : {});

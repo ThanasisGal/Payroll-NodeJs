@@ -64,7 +64,8 @@ function boundDecision(audit, original, employee, independent = true) {
         d.binding?.employeeId !== String(employee._id) || String(scope?.employee_id) !== String(employee._id) ||
         d.targetHistoryId !== String(original._id) || isInactiveHistoryRow(original) ||
         d.declaration !== 'Ναι' || !d.explicitChanges ||
-        Object.entries(d.explicitChanges).some(([field, value]) => !P.permittedFields.includes(field) || Row.blank(value))) return false;
+        Object.entries(d.explicitChanges).some(([field, value]) => !P.permittedFields.includes(field) || Row.blank(value) &&
+            !(field === 'hmeromhnia_isxyos_oron_ergasias_eos' && value === null))) return false;
     const identity = { team: original.team, company_kod: original.company_kod, kodikos: original.kodikos };
     if (!A.equal(d.binding.scope, identity) || !['team', 'company_kod', 'kodikos'].every(field =>
         scope[field] === identity[field] && employee[field] === identity[field] &&

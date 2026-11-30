@@ -84,9 +84,9 @@ test('Chromium: νέα φόρτωση χωρίς επιλογή, σωστή αρ
         await page.goto(url);
         assert.match(await page.locator('#proposalCaseCounts').textContent(), /Ενεργές εκκρεμότητες: 0.*Ολοκληρωμένες εγγραφές: 1/);
         assert.doesNotMatch(await page.locator('#proposalActiveCase').textContent(), /Ανοιχτή περίπτωση:/);
-        assert.equal(await page.locator('#historyProposalEditor').count(), 1);
+        assert.equal(await page.locator('#historyProposalEditor').count(), 0);
         assert.equal(await page.locator(`#proposalSelection option[value="UPDATE:${data.completeHistoryRows[0]._id}"]`).count(), 0);
-        assert.equal(await page.locator('#proposalSelection option[value^="UPDATE:"]').count(), 2);
+        assert.equal(await page.locator('#proposalSelection option[value^="UPDATE:"]').count(), 0);
         assert.equal(await page.locator('#proposalSelection option[value^="INSERT:"]').count(), 0);
         assert.equal(A.stringify(h.state), completedState);
         assert.equal(audit.diagnostics.rowApproval.status, 'APPROVED_RESOLVED');

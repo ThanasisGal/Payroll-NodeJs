@@ -43,6 +43,8 @@ function decodeAnswers(uploaded, baseline, catalogs) {
                         entry.storeCode && typeof value==='number' && Number.isInteger(value) && String(value)===option.id));
                 if (matching.length !== 1) throw F.rejected('VALUE');
                 input = String(matching[0].index);
+            } else if (value === 'Διαγραφή τιμής' && entry.role === 'ANSWER' && entry.canonicalField === C.END) {
+                input = value;
             } else if (value !== null && entry.type === 'Date') {
                 if (value instanceof Date) {
                     if (value.getUTCHours() || value.getUTCMinutes() || value.getUTCSeconds() || value.getUTCMilliseconds()) throw F.rejected('DATES');
@@ -77,7 +79,7 @@ function buildProposalCandidate(input, baseline, answers) {
     const candidate = selected.operation === 'UPDATE' ? { ...original } : { ...input.scope,
         [C.HIRE]: selected.period.hire, [C.START]: selected.period.from, [C.END]: selected.period.to };
     for (const [entry, value] of answers) if (entry.role === 'ANSWER' &&
-        !require('./employeeHistoryRowApprovalService').blank(value.raw)) candidate[entry.canonicalField] = value.raw;
+        !require('./employeeHistoryRowApprovalService').blank(value.raw)) candidate[entry.canonicalField] = entry.canonicalField === C.END && value.raw === 'Διαγραφή τιμής' ? null : value.raw;
     return candidate;
 }
 function affectedPeriod(candidate, original, operation) {
@@ -204,7 +206,7 @@ async function previewEmployeeHistoryProposalImport({ buffer, input, catalogs, r
     const declaration = [...answers].find(([entry])=>entry.role==='DECLARATION')?.[1].raw;
     const proposalRows=[];
     for (const [entry,value] of answers) {
-        if (entry.role !== 'ANSWER' || require('./employeeHistoryRowApprovalService').blank(value.raw) || selected.operation==='UPDATE' && sameValue(entry.canonicalField,checked.original[entry.canonicalField],value.raw)) continue;
+        if (entry.role !== 'ANSWER' || require('./employeeHistoryRowApprovalService').blank(value.raw) || selected.operation==='UPDATE' && sameValue(entry.canonicalField,checked.original[entry.canonicalField],value.raw === 'Διαγραφή τιμής' && entry.canonicalField === C.END ? null : value.raw)) continue;
         if (selected.operation==='INSERT' && value.raw===null) continue;
         const sheet=baseline.workbook.getWorksheet(entry.sheet), cell=sheet.getCell(entry.cell);
         const source=input.completeHistoryRows.find(row=>String(row._id)===entry.sourceHistoryId);
