@@ -216,7 +216,7 @@ test('Chromium new tab, typed editing and validated download preserve every comp
         await editor.setViewportSize({ width: 1440, height: 900 });
         await editor.getByLabel(labels.nomimosMisthos, { exact: true }).fill('1234.56');
         await editor.getByLabel(labels.hmnia_enarxhs_egkekrimenhs_rythmishs, { exact: true }).fill('2026-02-09');
-        await editor.getByLabel(labels.typos_orarioy, { exact: true }).selectOption({ label: 'Μεταβαλλόμενο' });
+        await editor.getByLabel(labels.typos_orarioy, { exact: true }).selectOption({ label: 'Ναι' });
         await editor.getByLabel(labels.hmeres_efarmoghs_egkekrimenhs_rythmishs, { exact: true }).selectOption(['1', '3']);
         const evidence = '=Συνθετικό έγγραφο Α1 — έλεγχος συμπληρώσεων χωρίς εγγραφή στην εφαρμογή.';
         await editor.getByLabel('Αιτιολογία μεταβολών (προαιρετική)', { exact: true }).fill(evidence);
@@ -237,7 +237,7 @@ test('Chromium new tab, typed editing and validated download preserve every comp
             assert.equal(value('nomimosMisthos'), 1234.56);
             assert.equal(value('hmnia_enarxhs_egkekrimenhs_rythmishs').toISOString(), '2026-02-09T00:00:00.000Z');
             assert.equal(sheet.getCell(mappings.find(entry => entry.canonicalField === 'hmnia_enarxhs_egkekrimenhs_rythmishs').cell).numFmt, 'dd/mm/yyyy');
-            assert.equal(value('typos_orarioy'), 'Μεταβαλλόμενο'); assert.equal(value('hmeres_efarmoghs_egkekrimenhs_rythmishs'), 'Δευτέρα, Τετάρτη');
+            assert.equal(value('typos_orarioy'), 'Ναι'); assert.equal(value('hmeres_efarmoghs_egkekrimenhs_rythmishs'), 'Δευτέρα, Τετάρτη');
             assert.equal(sheet.getSheetValues().some(row => row?.[3] === 'Αιτιολογία μεταβολών (προαιρετική)' && row[4] === evidence), true);
             assert.equal(sheet.getSheetValues().some(row => row?.[3] === 'Έγκριση μεταβολών' && row[4] === 'Ναι'), true);
             assert.equal(sheet.sheetProtection.sheet, true);

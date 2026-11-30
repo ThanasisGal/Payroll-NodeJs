@@ -663,6 +663,8 @@ test('Διόρθωση αποχώρησης: Editor/XLSX, εγκρίσεις κ�
                 assert.ok(await field(C.DEPARTURE).evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 13.6));
                 await page.screenshot({ path: `${folder}/${width}x${height}-${sidebar}.png` });
             }
+            // Send an invalid number past the native constraint to verify the server boundary.
+            await field('nomimosMisthos').evaluate(node => node.removeAttribute('min'));
             await field(C.END).fill('2026-04-02'); await field('nomimosMisthos').fill('-1');
             const invalidInputs = await inputs(), invalid = await preview();
             assert.equal(invalid.status(), 422); assert.equal((await invalid.json()).saved, false);
