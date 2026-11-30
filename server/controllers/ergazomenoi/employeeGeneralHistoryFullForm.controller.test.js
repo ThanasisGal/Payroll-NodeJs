@@ -117,21 +117,64 @@ test('Ημερομηνία διαλείμματος: παράγεται στη �
         route:'Υφιστάμενο buildCompleteProfileSnapshot με ημερομηνία νέας περιόδου',
         test:'Ημερομηνία διαλείμματος',result:'CONTROLLED'});
 });
+// The old redirect tests used no company, role, period or raw-reference
+// storage because they never reached edition preparation. Supply those isolated
+// collections now; all planners, signed confirmations and verifiers remain real.
+function correctionEditionHarness(h) {
+    const mongoose = require('mongoose'), clone = require('../../services/ergazomenoi/employeeHistoryAutomaticSettlementPreparationContract').clone;
+    const actor = '630000000000000000000001', current = h.db.state().employees[0];
+    const q = value => ({select(){return this;},session(){return this;},lean:async()=>clone(value)});
+    const empty = {find:()=>({sort(){return this;},limit(){return this;},toArray:async()=>[]})};
+    const connection = h.deps.connection, start = connection.startSession.bind(connection);
+    connection.collection = () => empty;
+    connection.startSession = async () => {const session=await start();session.inTransaction=()=>true;return session;};
+    const audit = h.deps.auditModel, create = audit.create.bind(audit);
+    audit.create = (rows,options) => create(rows.map(row=>({...row,_id:row._id || new mongoose.Types.ObjectId()})),options);
+    audit.findById = id => ({session(session){this.s=session;return this;},
+        async lean(){return clone(this.s.draft.audits.find(row=>String(row._id)===String(id)));}});
+    audit.collection = {async updateOne(filter,update,{session}) {
+        const index=session.draft.audits.findIndex(row=>String(row._id)===String(filter._id) &&
+            row.diagnostics.rowApproval?.status===filter['diagnostics.rowApproval.status']);
+        if(index<0)return {matchedCount:0};
+        const [row]=session.draft.audits.splice(index,1);
+        for(const [path,value] of Object.entries(update.$set)) {
+            const parts=path.split('.'),field=parts.pop();let part=row;
+            for(const key of parts)part=part[key];part[field]=value;
+        }
+        await create([row],{session});return {matchedCount:1};
+    }};
+    const factory=h.deps.approvedHistoryServiceFactory;
+    h.deps.approvedHistoryServiceFactory=options=>factory({...options,
+        historyModel:{...options.historyModel,schema:Models.IstorikoProslhpseonAllagonModel.schema},
+        companyModel:{findOne:()=>q({_id:current.company_kod,team:current.team,users:[actor]})},
+        userModel:{findById:()=>q({_id:actor,team:current.team,situation:'A',privileges:'A'})},
+        privilegeModel:{findOne:()=>q({_id:'630000000000000000000002',privileges:{update:true}})},
+        periodControlModel:{collection:empty},frozenModel:{collection:empty}});
+}
 for (const changes of [T.thirty,{pragmatikosMisthos:1550},{dialleima_se_lepta:15}])
     test('Παλιά εγκεκριμένη έκδοση παραμένει προστατευμένη: '+JSON.stringify(changes),async()=>{
         const h=await T.createHarness(),original=h.db.state(),target=original.history.at(-1);
+        correctionEditionHarness(h);
         const body=T.payload(h,changes);
         body.change={...body.change,kind:'CORRECT_SAVED_ERROR',effectiveFrom:'2026-06-03',targetHistoryId:String(target._id)};
         body.formData.hmeromhnia_metabolhs='2026-06-03';
         const result=await h.submit(body);
-        assert.equal(result.body.success,false);
-        assert.equal(result.body.status,'HISTORY_CORRECTION_EDITION_REQUIRED');
-        assert.equal(result.body.saved,false);
-        assert.equal(result.body.correctionEditionUrl,
-            `/api/ergazomenoi/${original.employees[0]._id}/history-proposal-editor?selection=UPDATE:${target._id}`);
-        assert.equal(result.body.historyConfirmation,undefined);
-        assert.match(result.body.reason,/APPROVED_TARGET_CANNOT_BE_REWRITTEN|IMMUTABLE.*CORRECTION/);
-        assert.deepEqual(h.db.state(),original);
+        assert.equal(result.body.success,true,message(h,result));
+        assert.equal(result.body.status,'READY_FOR_COMBINED_SAVE');
+        assert.equal(result.body.decision,'COMBINED_SAVE');
+        assert.equal(result.body.correctionEditionUrl,undefined);
+        assert.deepEqual(h.db.state(),original,'η προεπισκόπηση δεν γράφει');
+        const saved=await T.confirm(h,body,result);
+        assert.equal(saved.body.success,true,message(h,saved));
+        const final=h.db.state();
+        assert.deepEqual(final.history,original.history,'το προστατευμένο πρωτότυπο παραμένει αμετάβλητο');
+        fieldsEqual(final.employees[0],changes);
+        const input={...h.input,currentEmployee:final.employees[0],completeHistoryRows:final.history,
+            approvedHistoryDecisions:final.audits.filter(row=>row.diagnostics.rowApproval?.status==='APPROVED_RESOLVED')};
+        const effective=require('../../services/ergazomenoi/employeeHistoryProposalReadService').proposalHistoryState(input);
+        fieldsEqual(effective.historyRows.find(row=>String(row._id)===String(target._id)),changes);
+        assert.equal(final.history.length,original.history.length);
+        h.preserved(original);
         assert.deepEqual(h.effects,[]);
     });
 test('Η παραπομπή στο ΠΡΙΝ/ΜΕΤΑ δεν επιτρέπει πλαστή επιβεβαίωση ή στόχευση άλλης περιόδου',async()=>{
