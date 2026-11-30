@@ -471,6 +471,7 @@ test('Εγκεκριμένα ΜΕΤΑ: πραγματικές απομονωμέ
             assert.equal(await page.locator('[data-field-id="nomimosMisthos"]').inputValue(), '1457');
             await page.locator('#reconcileProposalApply').click();
             await page.waitForFunction(() => document.getElementById('previewProposalApply').dataset.completed === 'true');
+            await page.waitForFunction(() => document.getElementById('proposalEditState').textContent.includes('Δεν απαιτείται επανεισαγωγή'));
             assert.match(await page.locator('#proposalEditState').textContent(), /Δεν απαιτείται επανεισαγωγή/);
             assert.equal(await db.auditModel.countDocuments({ 'employeeScope.employee_id': f.employee._id }), 1);
             assert.equal((await db.historyModel.findById(f.history[0]._id).lean()).nomimosMisthos, 1457);
