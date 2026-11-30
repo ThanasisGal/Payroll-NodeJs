@@ -5426,7 +5426,7 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
         }
     };
     try {
-        return await inProfileTransaction(connection, capabilityProbe, async session => {
+        const result = await inProfileTransaction(connection, capabilityProbe, async session => {
             historyPreservationCode = undefined;
             if (reconstruction) await acquireEmployeeMutationFence({ filter: scope, employeeId, employeeModel, session, notFoundCode: 'EMPLOYEE_PROFILE_STALE' });
             let snapshot = await read(session, true);
@@ -6154,6 +6154,12 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
                     ...composed.physicalPlan.rowsToUpdate].map(row => row.historyId)).size + composed.physicalPlan.rowsToInsert.length,
                 automaticReconstructionApplied: Boolean(planned.automatic), lifecycleOperation: composed.lifecycleOperation };
         });
+        if (result.completeApprovedCorrection) {
+            try { await result.completeApprovedCorrection(); }
+            catch (error) { error.saved = true; throw error; }
+            delete result.completeApprovedCorrection;
+        }
+        return result;
     } catch (error) {
         if (error?.hasErrorLabel?.('UnknownTransactionCommitResult')) throw A.failure('COMMIT_UNCERTAIN', 503);
         throw error;

@@ -65,6 +65,9 @@ function atomicPlanFingerprint(input, protection, options) {
 }
 function proveNoNewHistoryProblem({ input, projectedBefore, projectedAfter, currentAfter, targetId, newRow,
     allowMissing = false }) {
+    const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
+    projectedBefore = semanticHistoryRows(projectedBefore);
+    projectedAfter = semanticHistoryRows(projectedAfter);
     // The legacy baseline may have independently APPROVED gaps/blank facts. A
     // new action must not re-open them, but may not call the whole result CLEAN
     // merely by suppressing validation failures.
@@ -103,6 +106,17 @@ function proveNoNewHistoryProblem({ input, projectedBefore, projectedAfter, curr
         currentEmployee:currentAfter, historyRows:projectedAfter,
         approvedHistoryInput:input, includeIssueDetails:true });
     const allowed = proofIssues(before);
+    const approvedIds = new Set(proposalHistoryState(input).decisions.map(audit=>audit.diagnostics.targetHistoryId));
+    for (const issue of after.issues || []) {
+        const prior = projectedBefore.find(row=>id(row)===issue.historyId);
+        const next = projectedAfter.find(row=>id(row)===issue.historyId);
+        // An unrelated correction must not reopen an already approved mismatch.
+        // Both recorded facts must remain exactly unchanged; changed facts still fail.
+        if (issue.reason === 'CURRENT_PROFILE_MISMATCH' && approvedIds.has(issue.historyId) &&
+            prior && next && equal(prior[issue.field],next[issue.field]) &&
+            equal(input.currentEmployee[issue.field],currentAfter[issue.field]))
+            allowed.add([issue.reason,issue.historyId,issue.field].join('|'));
+    }
     for (const issue of proofIssues(after)) if (!allowed.has(issue)) {
         const error = blocked('NEW_HISTORY_ISSUE_' + issue.split('|')[0]);
         error.historyIssues = after.issues;
@@ -140,14 +154,15 @@ function decide(input, request, periodProtection, options = {}) {
         !Array.isArray(input.protectedReferenceSummary[targetId])) throw blocked('REFERENCES_NOT_VERIFIED');
     // Both real-period controls and frozen references must be positively known.
     const assertPeriodProtection = () => assertAtomicPeriodProtection(periodProtection);
-    if (!options.allowMissing) assertPeriodProtection();
-    if (request.kind !== 'NEW_CHANGE' && input.protectedReferenceSummary[targetId].length)
+    const edition = options.correctionEdition === true && request.kind === 'CORRECT_SAVED_ERROR';
+    if (!options.allowMissing && !edition) assertPeriodProtection();
+    if (!edition && request.kind !== 'NEW_CHANGE' && input.protectedReferenceSummary[targetId].length)
         throw blocked('IMMUTABLE_TARGET_REQUIRES_CORRECTION_EDITION');
     // A NEW_CHANGE never updates the previous physical row OR its approval.
     // A same-period correction must still reject rewriting an approved target.
     const targetApproval=verified.decisions.find(audit =>
         String(audit.diagnostics.targetHistoryId) === targetId);
-    if (request.kind !== 'NEW_CHANGE' && targetApproval)
+    if (!edition && request.kind !== 'NEW_CHANGE' && targetApproval)
         throw blocked('APPROVED_TARGET_CANNOT_BE_REWRITTEN');
     const approvedEdition = targetApproval ? {
         approvalAuditId:String(targetApproval._id),
@@ -187,8 +202,8 @@ function decide(input, request, periodProtection, options = {}) {
         nextRow = { ...proposal.historyInsertDraft,
             createdAt: updated, updatedAt: updated };
     } else {
-        if (proposal.mode !== 'AUDITED_EXISTING_ROW_CORRECTION' ||
-            !verified.atomicSuccessors?.includes(targetId))
+        if (!edition && (proposal.mode !== 'AUDITED_EXISTING_ROW_CORRECTION' ||
+            !verified.atomicSuccessors?.includes(targetId)))
             throw blocked('IMMUTABLE_CORRECTION_EDITION_REQUIRED');
         // A typo may correct only the newest row created by this atomic flow.
         // A pre-existing physical legacy row is never modified by this writer.
@@ -213,7 +228,10 @@ function decide(input, request, periodProtection, options = {}) {
             'afora_allagh_dialleimatos','hmeromhnia_isxyos_dialleimatos_apo'].map(field=>[field,snapshot[field]])));
     }
     if (targetPatch) {
-        targetPatch = { ...(options.profilePatch || {}), ...targetPatch };
+        const submitted = edition ? Object.fromEntries(Object.entries(options.profilePatch || {})
+            .filter(([field,value]) => !(Row.blank(value) && Row.blank(input.currentEmployee[field])) &&
+                !HistoricalProfile.createHistoricalComparison(input.currentEmployee).same(field,value))) : options.profilePatch || {};
+        targetPatch = { ...submitted, ...targetPatch };
         const profile = require('../../utils/ergazomenoi/employmentProfileContract');
         // Recompute derived versions when the same atomic period is corrected
         // (e.g. disabling an arrangement must clear its type version too).
@@ -221,7 +239,7 @@ function decide(input, request, periodProtection, options = {}) {
             Object.assign(targetPatch,profile.normalizeEmploymentProfileSubmission({}, {...target,...targetPatch}));
     }
     const currentAfter = { ...input.currentEmployee, ...employeePatch };
-    const physicalAfter = input.completeHistoryRows.map(row => id(row) === targetId && targetPatch
+    const physicalAfter = input.completeHistoryRows.map(row => id(row) === targetId && targetPatch && !edition
         ? { ...row, ...targetPatch } : row);
     const projectedAfter = verified.historyRows.map(row => id(row) === targetId
         ? { ...row, ...(virtualClose || targetPatch) } : row);
@@ -231,9 +249,9 @@ function decide(input, request, periodProtection, options = {}) {
         projectedBefore:verified.historyRows, projectedAfter,
         currentAfter, targetId, newRow:nextRow && projectedAfter.at(-1), allowMissing: options.allowMissing === true });
     const missingFields = historicalStatus?.missingFields || [];
-    if (!missingFields.length && !options.inspectOnly) assertPeriodProtection();
+    if (!missingFields.length && !options.inspectOnly && !edition) assertPeriodProtection();
     return { version: VERSION, kind: request.kind, targetId, employeePatch, targetPatch, virtualClose,
-        nextRow, sourceFingerprint: atomicPlanFingerprint(input, periodProtection, options),
+        nextRow, edition, sourceFingerprint: atomicPlanFingerprint(input, periodProtection, options),
         protectionProof:periodProtection, targetBefore: original,
         targetBusinessBefore:target, approvedEdition,
         oldPhysicalIds: input.completeHistoryRows.map(id),
@@ -322,7 +340,7 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
     }
     async function prepare(input, request, session, options = {}) {
         let inspected, inspectionProof;
-        if (options.allowMissing) {
+        if (options.allowMissing && !options.correctionEdition) {
             inspected = decide(input, request, null, { ...options, inspectOnly:true });
             if (inspected.missingFields.length) return inspected;
             inspectionProof = hash({ input, request, options });
@@ -356,7 +374,33 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             return { ...inspected, sourceFingerprint: atomicPlanFingerprint(input, protection, options),
                 protectionProof: protection };
         }
-        return decide(input, request, protection, options);
+        const plan = decide(input, request, protection, options);
+        if (plan.edition) {
+            const P = require('./employeeHistoryApprovedProposalContract');
+            const fields = Object.keys(plan.targetPatch).filter(field => C.PROFILE_FIELDS.includes(field) &&
+                !equal(plan.targetBusinessBefore[field], plan.targetPatch[field]));
+            const auth = require('./employeeHistoryManualAuthorizationService');
+            const companyModel = d.companyModel || require('../../models/companies').CompaniesModel;
+            const company = await companyModel.findOne({_id:input.scope.company_kod,team:input.scope.team}).session(session).lean();
+            const access = await auth.authorizeManualEmployeeHistory({ ...input, current:input.currentEmployee,
+                company, session, userModel:d.userModel, privilegeModel:d.privilegeModel });
+            await auth.authorizeManualEmployeeHistoryFields({access,actorUserId:input.actorUserId,fields,
+                privilegeModel:d.privilegeModel,session});
+            const entries = fields.map(field => ({role:'ANSWER',canonicalField:field}));
+            if (fields.some(field => !P.permittedFields.includes(field) || Row.blank(plan.targetPatch[field])))
+                throw blocked('NEW_TERMS_INCOMPLETE');
+            plan.correction = await Row.prepare({input,original,
+                baseline:{snapshotFingerprint:plan.sourceFingerprint,editableCells:entries,
+                    caseSelection:{selectedCase:{operation:'UPDATE',id:'maintenance:'+id(original),targetHistoryId:id(original)}}},
+                completions:entries.map(entry=>({entry,raw:plan.targetPatch[entry.canonicalField]})),
+                dependencies:d,session,evidence:'Διόρθωση από τη Συντήρηση Εργαζομένων',declaration:'Ναι'});
+            // Maintenance always retains the physical original, even in OPEN periods.
+            plan.correction.rowApproval.mode = 'CORRECTION_EDITION';
+            plan.correction.rowApproval.hasCorrectionEdition = true;
+            plan.targetPatch = null;
+            plan.protectionProof = plan.correction.protection;
+        }
+        return plan;
     }
     function signature(payload) {
         const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -428,6 +472,8 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                 throw blocked('CONCURRENT_CHANGE');
             await claimUnchangedHistoryReferences({ historyRows: input.completeHistoryRows,
                 scope:input.scope, historyModel:d.historyModel, session });
+            if (plan.edition) await require('./employeeHistorySettlementReferenceEvidence').claimReferenceEvidence(
+                d.connection,plan.correction.referenceEvidence,session,plan.sourceFingerprint);
             // Claim the company period sequence before accepting absent
             // period controls: Mongo snapshot reads are not predicate locks.
             await d.claimCompanyPeriod({connection:d.connection,scope:input.scope,session});
@@ -473,6 +519,25 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                 businessPrior:plan.targetBusinessBefore,
                 approvedEdition:plan.approvedEdition,
                 successor:committedSuccessor, effectiveFrom:change.effectiveFrom });
+            let editionAudit = null;
+            if (plan.edition) {
+                const P = require('./employeeHistoryApprovedProposalContract'), c = plan.correction;
+                editionAudit = {employeeScope:{...input.scope,employee_id:current._id},repairedAt:new Date(d.now()),
+                    mutationSource:P.OPERATION,currentBefore:old,historyBefore:input.completeHistoryRows,
+                    historyAfter:historyForAudit,survivingHistoryIds:historyForAudit.map(id),deletedLegacyHistoryIds:[],
+                    diagnostics:{version:P.VERSION,outcome:'COMMITTED',operation:'UPDATE',
+                        actorUserId:input.actorUserId,binding:{actorUserId:input.actorUserId,employeeId:input.employeeId,scope:input.scope},
+                        targetHistoryId:plan.targetId,explicitChanges:c.explicit,reviewedOriginal:c.reviewedOriginal,
+                        actualBefore:before,actualAfter:before,evidence:c.evidence,declaration:c.declaration,
+                        referenceEvidence:c.referenceEvidence,periodProtection:c.protection,
+                        rowApproval:{...c.rowApproval,status:'COMMITTED_AWAITING_VERIFICATION',
+                            persistedRowHash:hash(before),approvedContent:c.candidate,approvedContentHash:hash(c.candidate),
+                            acceptedFindings:Row.acceptedFindings(input,plan.targetId)}}};
+                const saved = await d.auditModel.create([editionAudit],{session});
+                if(saved.length !== 1) throw blocked('AUDIT_WRITE_FAILED');
+                editionAudit = saved[0].toObject ? saved[0].toObject() : saved[0];
+                Row.verify(input,editionAudit);
+            }
             const operation = { employeeScope:{...input.scope,employee_id:current._id}, repairedAt:new Date(d.now()),
                 mutationSource:OPERATION, currentBefore:old,
                 historyBefore:input.completeHistoryRows,
@@ -507,13 +572,33 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                 throw blocked('PRIOR_APPROVAL_LOST');
             const status = proveNoNewHistoryProblem({input,
                 projectedBefore:proposalHistoryState(input).historyRows,
-                projectedAfter:effective.historyRows,
+                projectedAfter:plan.edition ? effective.historyRows.map(row=>id(row)===plan.targetId
+                    ? plan.correction.candidate : row) : effective.historyRows,
                 currentAfter:final.currentEmployee, targetId:plan.targetId,
                 newRow:plan.nextRow && effective.historyRows.find(row=>id(row)===newId)});
             return {success:true,employeeUpdated:true,historyUpdated:true,
-                historyStatus:status,historyChangedRows:(plan.targetPatch?1:0)+(plan.nextRow?1:0),
+                historyStatus:status,historyChangedRows:(plan.targetPatch || plan.edition?1:0)+(plan.nextRow?1:0),
                 operation:plan.kind, insertedHistoryId:newId,auditId:String(audits[0]._id),
-                ...(employeeSave ? {employee:final.currentEmployee} : {})};
+                ...(employeeSave ? {employee:final.currentEmployee} : {}),
+                ...(plan.edition ? {completeApprovedCorrection:async () => W.inProfileTransaction(d.connection,d.capabilityProbe,async independentSession => {
+                    const persisted = await state(req,independentSession);
+                    const audit = await d.auditModel.findById(editionAudit._id).session(independentSession).lean();
+                    Row.verify(persisted,audit);
+                    for(const [field,value] of Object.entries(plan.employeePatch))
+                        if(!equal(persisted.currentEmployee[field],value)) throw blocked('FINAL_EMPLOYEE_FIELD');
+                    await claimUnchangedHistoryReferences({historyRows:persisted.completeHistoryRows,
+                        scope:input.scope,historyModel:d.historyModel,session:independentSession});
+                    await d.claimCompanyPeriod({connection:d.connection,scope:input.scope,session:independentSession});
+                    await d.claimPeriodProtection({protection:plan.protectionProof,connection:d.connection,session:independentSession});
+                    const verifiedAt = new Date(d.now());
+                    const recorded = await d.auditModel.collection.updateOne({_id:audit._id,
+                        'diagnostics.rowApproval.status':'COMMITTED_AWAITING_VERIFICATION'},{$set:{
+                        'diagnostics.rowApproval.status':Row.STATUS,
+                        'diagnostics.rowApproval.verification':{version:Row.VERSION,verifiedAt,
+                            actorUserId:input.actorUserId,persistedRowHash:audit.diagnostics.rowApproval.persistedRowHash,
+                            approvedContentHash:audit.diagnostics.rowApproval.approvedContentHash}}},{session:independentSession});
+                    if(recorded.matchedCount !== 1) throw blocked('AUDIT_WRITE_FAILED');
+                },null,{readConcern:{level:'snapshot'},writeConcern:{w:'majority'},readPreference:'primary'})} : {})};
     }
     // The normal Employee Save owns its transaction and signed confirmation.
     // Reuse the same authenticated snapshot, period/reference claims, physical
@@ -522,7 +607,11 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         if (!ready()) throw blocked('DISABLED',403);
         const input = await state(req,session);
         const baseline = options.baselineEmployee ? { ...input, currentEmployee:options.baselineEmployee } : input;
-        const plan = await prepare(baseline,change,session,{ ...options,allowMissing:true });
+        const plan = await prepare(baseline,change,session,{ ...options,allowMissing:true,
+            correctionEdition:change.kind === 'CORRECT_SAVED_ERROR' &&
+                (!proposalHistoryState(input).atomicSuccessors?.includes(change.targetHistoryId) ||
+                input.protectedReferenceSummary[change.targetHistoryId]?.length > 0 ||
+                proposalHistoryState(input).decisions.some(audit=>audit.diagnostics.targetHistoryId===change.targetHistoryId)) });
         const model = require('../../models/ergazomenoi').ErgazomenoiModel;
         const document = model.hydrate(input.currentEmployee);
         document.set(plan.employeePatch);

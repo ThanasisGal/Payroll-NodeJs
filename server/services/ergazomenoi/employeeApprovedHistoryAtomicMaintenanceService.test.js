@@ -37,6 +37,7 @@ const C={HIRE:'hmeromhnia_proslhpshs',START:'hmeromhnia_isxyos_oron_ergasias_apo
     const B=bctx.module.exports;
     let physicalUpdateIds=[];
 const stub={
+ '../../utils/ergazomenoi/employmentHistoryCanonicalStatus':require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus'),
  '../../utils/ergazomenoi/historicalProfileComparison':require('../../utils/ergazomenoi/historicalProfileComparison'),
  '../../utils/ergazomenoi/employmentProfileHistory':require('../../utils/ergazomenoi/employmentProfileHistory'),
  '../../utils/ergazomenoi/employmentProfileContract':require('../../utils/ergazomenoi/employmentProfileContract'),
