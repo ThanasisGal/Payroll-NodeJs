@@ -194,10 +194,19 @@ async function loadContractStatusHistory({
         .lean());
 }
 
+// Contract history uses calendar dates in UTC, like approved edition bounds.
+function normalizeContractStatusDate(value) {
+    if (!value) return null;
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.getTime())) return null;
+    parsed.setUTCHours(0, 0, 0, 0);
+    return parsed;
+}
+
 function buildContractStatusIntervals({
     historyRows = [], employee = {}, periodApo, periodEos, warnings = []
 }) {
-    return operationalHistorySlices(historyRows, normalizeDateOnly(periodApo), normalizeDateOnly(periodEos))
+    return operationalHistorySlices(historyRows, normalizeContractStatusDate(periodApo), normalizeContractStatusDate(periodEos))
         .flatMap(slice => buildContractStatusIntervalsForSlice({ historyRows: slice.history, employee,
             periodApo: slice.from, periodEos: slice.to, warnings }));
 }
@@ -209,13 +218,13 @@ function buildContractStatusIntervalsForSlice({
     periodEos,
     warnings = []
 }) {
-    const apo = normalizeDateOnly(periodApo);
-    const eos = normalizeDateOnly(periodEos);
+    const apo = normalizeContractStatusDate(periodApo);
+    const eos = normalizeContractStatusDate(periodEos);
     if (!apo || !eos || apo > eos) return [];
 
     const rows = semanticHistoryRows(historyRows)
         .map((row) => ({
-            date: normalizeDateOnly(row?.hmeromhnia_allaghs_symbashs),
+            date: normalizeContractStatusDate(row?.hmeromhnia_allaghs_symbashs),
             kathestosCode: normalizeKathestosCode(row?.kathestos_apasxolhshs)
         }))
         .filter((row) => row.date && row.kathestosCode)
@@ -235,7 +244,7 @@ function buildContractStatusIntervalsForSlice({
     const intervals = [];
 
     if (effectiveRows.length > 0 && effectiveRows[0].date > apo) {
-        const leadingEos = addDays(effectiveRows[0].date, -1);
+        const leadingEos = addDaysUTC(effectiveRows[0].date, -1);
         const leadingInterval = buildEmployeeContractStatusInterval({
             employee,
             periodApo: apo,
@@ -257,7 +266,7 @@ function buildContractStatusIntervalsForSlice({
     effectiveRows.forEach((row, index) => {
         const nextRow = effectiveRows[index + 1];
         const intervalApo = maxDate(apo, row.date);
-        const intervalEos = nextRow ? minDate(eos, addDays(nextRow.date, -1)) : eos;
+        const intervalEos = nextRow ? minDate(eos, addDaysUTC(nextRow.date, -1)) : eos;
 
         if (!intervalApo || !intervalEos || intervalApo > intervalEos) return;
 
@@ -278,12 +287,12 @@ function buildContractStatusIntervalsForSlice({
 }
 
 function getContractStatusForDate(dateValue, intervals = []) {
-    const date = normalizeDateOnly(dateValue);
+    const date = normalizeContractStatusDate(dateValue);
     if (!date) return null;
 
     return intervals.find((interval) => {
-        const apo = normalizeDateOnly(interval.apo);
-        const eos = normalizeDateOnly(interval.eos);
+        const apo = normalizeContractStatusDate(interval.apo);
+        const eos = normalizeContractStatusDate(interval.eos);
 
         return apo && eos && date >= apo && date <= eos;
     }) || null;
@@ -1429,8 +1438,8 @@ async function detectPayrollPhases({
             }))
             .filter((interval) => interval.apo <= interval.eos)
             .map((interval) => ({
-                apo: formatDateOnly(interval.apo),
-                eos: formatDateOnly(interval.eos),
+                apo: dateKeyUtc(interval.apo),
+                eos: dateKeyUtc(interval.eos),
                 kathestos: interval.kathestos,
                 kathestosCode: interval.kathestosCode,
                 source: interval.source

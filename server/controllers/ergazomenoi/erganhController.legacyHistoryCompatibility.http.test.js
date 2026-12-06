@@ -16,6 +16,32 @@ const routeSource=fs.readFileSync(require.resolve('../../routes/usersRoute'),'ut
 const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i+a.length);assert.ok(i>=0&&j>i,a);return source.slice(i,j);};
 const bind=(code,deps)=>Function(...Object.keys(deps),code)(...Object.values(deps));
 function handler(name,next,deps){const start=source.indexOf('static '+name+' =');const end=source.indexOf('\n    static ',start+10);assert.ok(start>=0&&end>start,name);const s=source.slice(start,end);const bindings={...deps};if(name==='calcApasxolhseisPeriodoy'){const service=require('../../services/ergazomenoi/employmentPeriodCalculationService');const text=fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'),'utf8');const list=text.slice(text.indexOf('const {')+7,text.indexOf('} = dependencies')).split(',').map(x=>x.trim()).filter(Boolean);for(const key of list)if(!(key in bindings))bindings[key]=undefined;bindings.require=()=>service;bindings.erganhController={employmentPeriodCalculationDependencies:()=>deps};}const expression=s.slice(s.indexOf('=')+1);return bind('return ('+expression.slice(0,expression.lastIndexOf('};')+1)+');',bindings);}
+// Compose the actual transitive controller helpers; preserve explicit synthetic I/O.
+function completeControllerDependencies(deps, handlerNames) {
+ const acorn=require('acorn'),ast=acorn.parse(source,{ecmaVersion:'latest'}),functions=new Map(),imports=new Map(),selected=new Map();
+ const native=Module.createRequire(require.resolve('./erganhController'));
+ for(const node of ast.body){
+  if(node.type==='FunctionDeclaration')functions.set(node.id.name,node);
+  if(node.type==='VariableDeclaration')for(const declaration of node.declarations){
+   const call=declaration.init;
+   if(call?.type==='CallExpression'&&call.callee.name==='require'&&typeof call.arguments[0]?.value==='string'){
+    if(declaration.id.type==='ObjectPattern')for(const property of declaration.id.properties)imports.set(property.value.name,[call.arguments[0].value,property.key.name]);
+    else if(declaration.id.type==='Identifier')imports.set(declaration.id.name,[call.arguments[0].value,null]);
+   }
+  }
+ }
+ const visit=node=>{if(!node||typeof node!=='object')return;
+  if(node.type==='Identifier'&&!(node.name in deps)&&!selected.has(node.name)){
+   if(functions.has(node.name)){const fn=functions.get(node.name);selected.set(node.name,fn);visit(fn);}
+   else if(imports.has(node.name)){const [moduleName,key]=imports.get(node.name),value=native(moduleName);deps[node.name]=key?value[key]:value;}
+  }
+  for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else if(value&&typeof value==='object')visit(value);}
+ };
+ const controller=ast.body.find(node=>node.type==='ClassDeclaration'&&node.id.name==='erganhController');
+ for(const name of handlerNames)visit(controller.body.body.find(node=>node.key?.name===name)?.value);
+ if(selected.size)Object.assign(deps,bind([...selected.values()].map(node=>source.slice(node.start,node.end)).join('\n')+';return {'+[...selected.keys()].join(',')+'};',deps));
+ return deps;
+}
 // Use the existing controller test hooks and prohibit all real database access.
 let hooks,profileHooks,httpRequests=0;
 before(()=>{
@@ -74,7 +100,7 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  const empty={find:()=>query([]),findOne:()=>query(null)};
  const decisionRecords=[];const decisionModel={find:filter=>query(decisionRecords.filter(r=>matches(r,filter))),findOne:filter=>query(decisionRecords.find(r=>matches(r,filter))||null),async create(input){const array=Array.isArray(input),rows=(array?input:[input]).map(r=>({_id:'650000000000000000000001',...structuredClone(r)}));decisionRecords.push(...rows);return array?rows:rows[0];}};
  const model={find:filter=>query(f.rows.filter(r=>matches(r,filter))),countDocuments:async filter=>f.rows.filter(r=>matches(r,filter)).length,
- async bulkWrite(ops){for(const op of ops){const row=f.rows.find(r=>String(r._id)===String(op.updateOne.filter._id));assert.ok(row&&!row.is_locked);assert.equal(dates.dateKeyUtc(row.hmeromhnia).slice(0,7),'2026-05');writes.push(structuredClone(op));Object.assign(row,op.updateOne.update.$set);}return {modifiedCount:ops.length};}};
+ async bulkWrite(ops){for(const op of ops){const row=f.rows.find(r=>String(r._id)===String(op.updateOne.filter._id));assert.ok(row&&!row.is_locked);assert.equal(dates.dateKeyUtc(row.hmeromhnia).slice(0,7),'2026-05');writes.push(structuredClone(op));Object.assign(row,op.updateOne.update.$set);}return {matchedCount:ops.length,modifiedCount:ops.length};}};
  const deps={...dates,...read,
  ...require('../../services/ergazomenoi/employeeHistoryOperationalReadService'),
  ...require('../../services/ergazomenoi/erganiDataPipelineService'),
@@ -120,6 +146,10 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  isDateWithinEmploymentPeriod:require('../../services/ergazomenoi/apasxoliseisEmploymentPeriodScopeService').isDateWithinEmploymentPeriod,
  getWeeklyRepoTransferApplyRuntimeState:()=>({enabled:false}),
  runWeeklyRepoPostCheck:async()=>({recordsUpdated:0,recordsChecked:0,deviations:[]})};
+ deps.erganhController=require('./erganhController');
+ deps.assertErganiScopeCurrent=(model,filter,session,options)=>require('../../services/ergazomenoi/erganiResultFreshnessService').assertErganiScopeCurrent(model,filter,session,{...options,companyModel:deps.CompaniesModel});
+ deps.annotateWeeklyRestUndoEvidence=bind(section('async function annotateWeeklyRestUndoEvidence(','async function loadWeeklyHrContext(')+';return annotateWeeklyRestUndoEvidence;',{...deps,ApasxoliseisWeeklyHrWorkflowAuditModel:deps.ApasxoliseisWeeklyHrWorkflowAuditModel||empty,require});
+ deps.stage3UndoAvailability=bind(section('function stage3UndoAvailability(','function stage3AuditDecisionDatesByEmployeeWeek(')+';return stage3UndoAvailability;',{...deps,require});
  deps.getNumber=bind(section('function getNumber(','function buildWorkTermsFromEmployee(')+';return getNumber;',deps);
  deps.getWorkTimeRules=bind(section('function getWorkTimeRules(','function isRegularWorkingDayForOverwork(')+';return getWorkTimeRules;',deps);
  deps.isRegularWorkingDayForOverwork=bind(section('function isRegularWorkingDayForOverwork(','function normalizeEmploymentTypeForAdditionalWork(')+';return isRegularWorkingDayForOverwork;',deps);
@@ -209,6 +239,7 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  deps.readPresentationPeriodControl=bind(section('async function readPresentationPeriodControl(','// Only live, unfiltered boundary contexts')+';return readPresentationPeriodControl;',deps);
  deps.readPresentationBoundaryContext=bind(section('async function readPresentationBoundaryContext(','async function assertActiveEmploymentReviewPeriodReadable(')+';return readPresentationBoundaryContext;',deps);
  deps.loadStoredFinalizedReview=bind(section('async function loadStoredFinalizedReview(','async function loadStoredDraftReview(')+';return loadStoredFinalizedReview;',deps);
+ completeControllerDependencies(deps,['createWeeklyCanonicalDecision','getProdhlomenaOrariaForReview']);
  const hr=handler('createWeeklyCanonicalDecision','createWeeklyRepoTransferDecision',deps);
  const calc=handler('calcApasxolhseisPeriodoy','getWeeklyHrWorkflowStage1',deps),review=handler('getProdhlomenaOrariaForReview','getProdhlomenaOrariaOrphanQualityCheck',deps);
  const app=express();app.use(express.json());app.use((req,res,next)=>{req.session={userId:'507f191e810c19729de860ea',userRole:'HR',userStatus:'A',userName:'Synthetic HR',companyKodikos:'SYNTHETIC',userTeam:f.scope.team,companyInUse:f.scope.company_kod,yearInUse:'2026',appDate:'2026-05-31'};req.programmataAccessScope={effectiveTeam:f.scope.team,companyId:f.scope.company_kod,ypokatasthma:'0000',dateRange:{startDate:new Date('2026-05-01'),endDate:new Date('2026-05-31')}};next();});

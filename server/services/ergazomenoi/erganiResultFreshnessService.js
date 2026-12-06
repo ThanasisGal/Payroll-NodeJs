@@ -23,7 +23,7 @@ function assertErganiResultsCurrent(rows = []) {
 
 // Read the source scope before derived-value filters can hide pending rows and
 // expose a plausible but incomplete total. Never reads employment history.
-async function assertErganiScopeCurrent(model, filter, session = null, { employmentScope = null } = {}) {
+async function assertErganiScopeCurrent(model, filter, session = null, { employmentScope = null, companyModel = require('../../models/companies').CompaniesModel } = {}) {
     const scope = Object.fromEntries(['team', 'company_kod', 'ypokatasthma', 'kodikos', 'hmeromhnia', '_id']
         .filter(field => filter[field] !== undefined).map(field => [field, filter[field]]));
     for (const value of Object.values(scope)) {
@@ -37,7 +37,7 @@ async function assertErganiScopeCurrent(model, filter, session = null, { employm
     ]) }).select('ergani_pipeline');
     if (session) query.session(session);
     assertErganiResultsCurrent(await query.lean());
-    const company = await require('../../models/companies').CompaniesModel.findOne({
+    const company = await companyModel.findOne({
         _id: scope.company_kod, team: scope.team
     }).select('apoysies_meionoyn_apodoxes').lean();
     if (!company) return;

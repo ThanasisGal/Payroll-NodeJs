@@ -2791,7 +2791,7 @@ async function replaceWeeklyRepoDeviations({ deviationsCleanupFilter, deviationR
     periodControlScope = null, calculationId = null, transactionEvidence = null }) {
     const replaceDeviations = async (session) => {
         await fenceEmployeeHistoryReferences({ collectionName: 'Prodhlomena_Oraria_Deviations',
-            documents: deviationRecords, session });
+            documents: deviationRecords, session, preserveMetadata: true });
         // Empty replacements rely on Settlement's claims on the OLD documents.
         // Keep deletion and insertion in this same transaction, even when empty.
         await ProdhlomenaOrariaDeviationsModel.deleteMany(deviationsCleanupFilter, session ? { session } : undefined);

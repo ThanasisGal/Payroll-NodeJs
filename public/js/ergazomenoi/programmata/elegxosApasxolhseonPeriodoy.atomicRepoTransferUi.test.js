@@ -2981,9 +2981,9 @@ function testPreAndPostCalculationWorkflowGating() {
         'if (payload.finalized !== true && !hasAuthoritativeResult)'
     ));
     assert.ok(loadResultsSource.includes('renderPreCalculationDataIssues(rows);'));
-    assert.ok(loadResultsSource.includes(
-        'if (payload.finalized !== true && hasAuthoritativeResult)'
-    ));
+    assert.match(loadResultsSource,
+        /if \(payload\.finalized !== true && !hasAuthoritativeResult\) \{[\s\S]*?return true;\s*\}\s*if \(payload\.finalized !== true\)/);
+
     assert.match(loadResultsSource,
         /const shouldLoadWritableHelpers\s*=\s*payload\.finalized !== true && hasAuthoritativeResult;/);
     assert.match(loadResultsSource,
@@ -3551,7 +3551,7 @@ function testEmploymentReviewScrollContainerContract() {
     const headers = Array.from(tableHeadMarkup.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g))
         .map((match) => getVisibleText(match[1]));
     assert.deepStrictEqual(headers, ['Ημ/νία', 'Παράρτημα', 'Κωδικός', 'Προδηλωμένο',
-        'Κάρτες', 'Απολογιστικό', 'Ώρες', 'Απουσίες', 'Νύχτα', 'Αργία',
+        'Κάρτες', 'Απολογιστικό', 'Πληρωτέες ώρες', 'Απουσίες προς μείωση αποδοχών', 'Νύχτα', 'Αργία',
         'Πρόσθ.', 'Υπερεργ.', 'Υπερωρ.']);
     assert.ok(!/createElement\(['"]th['"]\)[\s\S]{0,400}Απουσίες/.test(source));
 }

@@ -232,13 +232,13 @@ test('Chromium: actual status menu and final rejection open exact read-only JSON
                 return { success: true, message: 'Συνθετική αποθήκευση μόνο' }; }
             sends++; throw new Error('Forbidden send');
         });
-        const render = source.slice(source.indexOf('function syncEmploymentPeriodActionsVisibility'), source.indexOf('async function runHistoricalReconstruction'));
+        const render = source.slice(source.indexOf('function syncEmploymentPeriodActionsVisibility'), source.indexOf('async function runHistoricalReconstruction')) + '\n' + source.slice(source.indexOf('function renderEmploymentReviewPendingNotice()'), source.indexOf('function compactStage1DateRange'));
         const ids = [...new Set([...render.matchAll(/getElementById\('([^']+)'\)/g)].map(match => match[1]))];
         await page.setContent('<html><head></head><body>' + ids.map(id => `<div id="${id}" class="d-none"></div>`).join('') + '</body></html>');
         await page.addStyleTag({ content: fs.readFileSync(require.resolve('sweetalert2/dist/sweetalert2.css'), 'utf8') + read('public/css/main.css') });
         await page.addScriptTag({ path: require.resolve('sweetalert2/dist/sweetalert2.all.js') });
         await page.addScriptTag({ content: wrapper });
-        await page.addScriptTag({ content: 'var currentEmploymentPeriodControl; const employmentPeriodModeLabels={},employmentSubmissionTimelinessLabels={}; function formatPolicyPreviewDate(){return "";} function userCanReviewEdit(){return true;}' + render });
+        await page.addScriptTag({ content: 'var currentEmploymentPeriodControl; var currentEmploymentReviewBoundaryContextDialogHtml=""; const employmentPeriodModeLabels={},employmentSubmissionTimelinessLabels={}; function formatPolicyPreviewDate(){return "";} function userCanReviewEdit(){return true;}' + render });
         await page.evaluate(() => { const button = document.getElementById('createWtoDailyRevisionBtn'); button.setAttribute('data-employment-period-action', '');
             document.getElementById('employmentPeriodControlActions').append(button); renderEmploymentPeriodControl({ status: 'FINALIZED', effective_mode: 'FINALIZED', allowed_actions: {} }); });
         assert.equal(await page.locator('#createWtoDailyRevisionBtn').evaluate(el => el.classList.contains('d-none')), false);

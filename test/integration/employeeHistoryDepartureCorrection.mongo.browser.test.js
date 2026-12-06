@@ -768,9 +768,9 @@ test('Τρεις στοχευμένες διορθώσεις: υποβληθεί
     const browser = await chromium.launch({ headless: true }); t.after(() => browser.close());
     const page = await browser.newPage();
     const source = await fs.readFile('public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js', 'utf8');
-    const render = source.slice(source.indexOf('function renderEmploymentPeriodControl(state)'), source.indexOf('\nasync function runHistoricalReconstruction'));
+    const render = source.slice(source.indexOf('function renderEmploymentPeriodControl(state)'), source.indexOf('\nasync function runHistoricalReconstruction')) + '\n' + source.slice(source.indexOf('function renderEmploymentReviewPendingNotice()'), source.indexOf('function compactStage1DateRange')) + '\n' + source.slice(source.indexOf('function escapeHtml('), source.indexOf('\nfunction ', source.indexOf('function escapeHtml(') + 1));
     await page.setContent('<style>.d-none{display:none}</style>' + ['employmentPeriodControlPanel','employmentPeriodControlStatus','employmentPeriodControlDeadline','employmentHistoricalReconstructionStatus','employmentPeriodFinalizedAt','employmentPeriodSubmission','employmentPeriodProtocol','employmentPeriodControlMessage'].map(id => `<div id="${id}"></div>`).join(''));
-    await page.addScriptTag({ content: `let currentEmploymentPeriodControl; const employmentPeriodModeLabels={}, employmentSubmissionTimelinessLabels={}; const formatPolicyPreviewDate=v=>v||'',userCanReviewEdit=()=>true,syncEmploymentPeriodActionsVisibility=()=>{}; ${render}` });
+    await page.addScriptTag({ content: `let currentEmploymentPeriodControl; const currentEmploymentReviewBoundaryContextDialogHtml=""; const employmentPeriodModeLabels={}, employmentSubmissionTimelinessLabels={}; const formatPolicyPreviewDate=v=>v||'',userCanReviewEdit=()=>true,syncEmploymentPeriodActionsVisibility=()=>{}; ${render}` });
     for (const [width,height] of [[1920,1080],[1680,1050],[1600,900],[1440,900],[1280,1024],[1280,800],[1280,720],[640,480]]) for (const sidebar of [false,true]) {
         await page.setViewportSize({width,height});
         await page.evaluate(sidebar => {

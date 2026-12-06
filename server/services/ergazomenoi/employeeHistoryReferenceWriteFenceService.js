@@ -15,7 +15,7 @@ function employeeHistoryReferenceTargets(collectionName, documents = []) {
 }
 
 async function fenceEmployeeHistoryReferences({ collectionName, documents, session,
-    historyModel = IstorikoProslhpseonAllagonModel } = {}) {
+    historyModel = IstorikoProslhpseonAllagonModel, preserveMetadata = false } = {}) {
     const targets = employeeHistoryReferenceTargets(collectionName, documents);
     if (!targets.length) return { fenced: 0 };
     if (!session) {
@@ -25,6 +25,15 @@ async function fenceEmployeeHistoryReferences({ collectionName, documents, sessi
         throw error;
     }
     for (const target of targets) {
+        if (preserveMetadata) {
+            const scope = { team: target.team, company_kod: target.company_kod, kodikos: target.kodikos };
+            const row = await historyModel.findOne({ ...scope, _id: target.historyId })
+                .select('+history_reference_fence').session(session).lean();
+            if (!row) throw Object.assign(new Error('EMPLOYEE_HISTORY_REFERENCE_TARGET_MISSING'),
+                { code: 'EMPLOYEE_HISTORY_REFERENCE_TARGET_MISSING', statusCode: 409 });
+            await claimUnchangedHistoryReferences({ historyRows: [row], scope, historyModel, session });
+            continue;
+        }
         const result = await historyModel.updateOne({ team: target.team,
             company_kod: target.company_kod, kodikos: target.kodikos,
             _id: target.historyId }, {
