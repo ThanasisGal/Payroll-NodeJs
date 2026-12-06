@@ -53,9 +53,19 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         () => require('./employeeEmploymentCycleContextLoaderService')
         .preloadEmployeeEmploymentCycleContexts({ team: scope.team, company_kod: scope.company_kod,
             employees: frozenSnapshot.employees || [], historyModel: models.historyModel })));
-    const employeeFor = workflow => employees.find(employee => String(employee._id) === String(workflow.employee_id)) ||
-        employees.find(employee => String(employee.kodikos) === String(workflow.employee_kodikos) &&
-            String(employee.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0'));
+    const employeeFor = (() => {
+        const byId = new Map(), byCode = new Map();
+        const branch = String(scope.ypokatasthma).padStart(4, '0');
+        for (const employee of employees) {
+            const id = String(employee._id), code = String(employee.kodikos);
+            // Array.find selected the first matching record, including duplicates.
+            if (!byId.has(id)) byId.set(id, employee);
+            if (!byCode.has(code) && String(employee.ypokatasthma || '').padStart(4, '0') === branch)
+                byCode.set(code, employee);
+        }
+        return workflow => byId.get(String(workflow.employee_id)) ||
+            byCode.get(String(workflow.employee_kodikos));
+    })();
     const ownedDatesFor = workflow => {
         const employee = employeeFor(workflow);
         return datesBetween(dateKeyUtc(workflow.week_start), dateKeyUtc(workflow.week_end))
@@ -71,12 +81,17 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         ypokatasthma: scope.ypokatasthma, week_start: new Date(`${boundary.weekStart}T00:00:00Z`),
         week_end: new Date(`${boundary.weekEnd}T00:00:00Z`) }).select('employee_id employee_kodikos week_start week_end').lean()));
     const workflowKeys = new Set(workflows.map((item) => `${item.employee_id}|${dateKeyUtc(item.week_start)}`));
+    const snapshotEmployeeByCode = new Map();
+    for (const employee of frozenSnapshot.employees || []) {
+        const code = String(employee.kodikos);
+        if (!snapshotEmployeeByCode.has(code)) snapshotEmployeeByCode.set(code, employee);
+    }
     for (const boundary of candidates) {
         const ownedRows = (frozenSnapshot?.daily_results || []).filter((row) =>
             String(row.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0') &&
             dateKeyUtc(row.hmeromhnia) >= boundary.weekStart && dateKeyUtc(row.hmeromhnia) <= boundary.weekEnd);
         for (const row of ownedRows) {
-            const employeeId = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || (frozenSnapshot.employees || []).find(employee => String(employee.kodikos) === String(row.kodikos))?._id || '').trim();
+            const employeeId = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || snapshotEmployeeByCode.get(String(row.kodikos))?._id || '').trim();
             const key = `${employeeId}|${boundary.weekStart}`;
             if (!employeeId || workflowKeys.has(key)) continue;
             workflows.push({ employee_id: employeeId, employee_kodikos: String(row.kodikos || ''),
