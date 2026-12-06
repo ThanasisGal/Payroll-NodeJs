@@ -13950,6 +13950,11 @@ function recordEmploymentSearchTiming(started, generation, domMs, current) {
             .map(entry => ({ endpoint: new URL(entry.name, location.href).pathname,
                 startMs: entry.startTime - started, endMs: entry.responseEnd - started,
                 durationMs: entry.duration, jsonBytes: entry.decodedBodySize,
+                beforeRequestMs: Math.max(0, entry.requestStart - entry.startTime),
+                dnsMs: Math.max(0, entry.domainLookupEnd - entry.domainLookupStart),
+                connectionMs: Math.max(0, entry.connectEnd - entry.connectStart),
+                timeToFirstByteMs: Math.max(0, entry.responseStart - entry.requestStart),
+                responseTransferMs: Math.max(0, entry.responseEnd - entry.responseStart),
                 server: (entry.serverTiming || []).map(span => ({ name: span.name,
                     durationMs: span.duration, description: span.description,
                     ...(/^(period|request)_ram_/.test(span.name) ? { count: Number(span.description) } : {}) })) }));
@@ -13959,6 +13964,7 @@ function recordEmploymentSearchTiming(started, generation, domMs, current) {
             group.requests++; group.durationMs += read.durationMs; group.jsonBytes += read.jsonBytes;
         }
         const report = { generation, current, elapsedMs: finished - started, domMs,
+            afterLastResponseMs: Math.max(0, finished - started - Math.max(0, ...reads.map(read => read.endMs))),
             httpRequests: reads.length, jsonBytes: reads.reduce((n, r) => n + r.jsonBytes, 0),
             jsHeapBytes: performance.memory?.usedJSHeapSize ?? null,
             mongoQueries: null, serverSpanCountsAreQueryCounts: false,

@@ -1,6 +1,34 @@
 'use strict';
 const { serialize, deserialize } = require('node:v8');
 const os = require('node:os');
+// BSON snapshot packets contain arrays and raw buffers. Their distinct buffer
+// payload alone is a lower bound on V8's uncompressed encoding. Reject packets
+// that cannot fit before allocating another period-sized copy. Other value
+// shapes still use the original exact serialized-size check.
+function exceedsBufferBudget(value, budget) {
+    if (!Buffer.isBuffer(value)) {
+        if (!Array.isArray(value) || value.length !== 2) return false;
+        const kind = Object.getOwnPropertyDescriptor(value, '0')?.value;
+        if (![0, 1, 2, 3].includes(kind)) return false;
+    }
+    const pending = [value], seen = new WeakSet();
+    let bytes = 0;
+    while (pending.length) {
+        const item = pending.pop();
+        if (!item || typeof item !== 'object' || seen.has(item)) continue;
+        seen.add(item);
+        if (Buffer.isBuffer(item)) {
+            bytes += item.byteLength;
+            if (bytes > budget) return true;
+        } else if (Array.isArray(item)) {
+            for (let index = 0; index < item.length; index++) {
+                const descriptor = Object.getOwnPropertyDescriptor(item, index);
+                if (descriptor && 'value' in descriptor) pending.push(descriptor.value);
+            }
+        }
+    }
+    return false;
+}
 // Storage adapter contract: get/set/delete/clear/getOrLoad/stats. No singleton
 // business cache is enabled: callers must explicitly opt in for safe data.
 class BoundedMemoryCache {
@@ -28,8 +56,12 @@ class BoundedMemoryCache {
     set(key, value) {
         this.delete(key); if (!this.active()) return false;
         this.sweep(); let packed;
-        try { packed = serialize(value); } catch { return false; }
-        const bytes = packed.length + Buffer.byteLength(String(key)) + 128;
+        const overhead = Buffer.byteLength(String(key)) + 128;
+        try {
+            if (exceedsBufferBudget(value, this.maxBytes - overhead)) return false;
+            packed = serialize(value);
+        } catch { return false; }
+        const bytes = packed.length + overhead;
         if (bytes > this.maxBytes) return false;
         while (this.entries.size >= this.maxEntries || this.bytes + bytes > this.maxBytes) {
             this.delete(this.entries.keys().next().value); this.evictions++;

@@ -84,9 +84,12 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         ? [await readWorkflow(), await readFrozen()]
         : await Promise.all([readWorkflow(), readFrozen()]);
     const sourceSnapshot = availableSnapshot || frozen?.frozen_snapshot;
+    const snapshotEmployeeCodes = new Set((sourceSnapshot?.employees || [])
+        .filter(employee => String(employee._id || '') === deferredWeek.employee_id)
+        .map(employee => String(employee.kodikos)));
     const frozenRow = (sourceSnapshot?.daily_results || []).find((item) =>
         String(item.effective_profile_employee_id || item.employee_id || item.effective_profile_resolved?.profile_employee_id || '') === deferredWeek.employee_id ||
-        (sourceSnapshot?.employees || []).some(employee => String(employee._id || '') === deferredWeek.employee_id && String(employee.kodikos) === String(item.kodikos)));
+        snapshotEmployeeCodes.has(String(item.kodikos)));
     let workflow = storedWorkflow || (frozenRow ? { employee_id: new mongoose.Types.ObjectId(deferredWeek.employee_id),
         employee_kodikos: String(frozenRow.kodikos || ''), week_start: new Date(`${deferredWeek.week_start}T00:00:00Z`),
         week_end: new Date(`${deferredWeek.week_end}T00:00:00Z`) } : null);
@@ -159,6 +162,12 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         periodStart: new Date(`${deferredWeek.week_start}T00:00:00Z`), periodEnd: new Date(`${deferredWeek.week_end}T23:59:59.999Z`),
         normalHistoryByEmployeeKey: new Map([[borrowedProfileEmployeeKey(employee), history]]),
         borrowedProfileContexts: borrowedContexts, models });
+    // The existing provider already resolved every date using these exact
+    // employee/history/borrowing inputs. Reuse its profiles for the later row
+    // and weekly projections; injected providers retain their original path.
+    const preparedProfileForDate = models.holidayProvider ? resolveProfileForDate
+        : reviewDate => holidayProvider.resolveForEmployeeDate({ employee, reviewDate,
+            normalHistory: history }).effectiveProfile;
     const holidayByDateKey = new Map();
     for (const row of rows) { const resolution = holidayProvider.resolveForEmployeeDate({ employee,
         reviewDate: row.hmeromhnia, normalHistory: history });
@@ -166,12 +175,12 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         const holiday = resolution.holidayContext.argiesByDateKey.get(dateKey(row.hmeromhnia));
         if (holiday) holidayByDateKey.set(dateKey(row.hmeromhnia), holiday); }
     for (const row of rows) {
-        const profile = resolveProfileForDate(row.hmeromhnia);
+        const profile = preparedProfileForDate(row.hmeromhnia);
         if (profile.profile_history_id) row.effective_profile_istoriko_id = String(profile.profile_history_id);
     }
     const calendarRows = [];
     if (!models.holidayProvider) {
-        const companyIds = [...new Set(rows.map(row => String(resolveProfileForDate(row.hmeromhnia).profile_company_id)).filter(Boolean))];
+        const companyIds = [...new Set(rows.map(row => String(preparedProfileForDate(row.hmeromhnia).profile_company_id)).filter(Boolean))];
         const companyModel = models.companiesModel || require('../../models/companies').CompaniesModel;
         const holidayModel = models.argiesModel || require('../../models/stathera_arxeia').ArgiesModel;
         const companies = await companyModel.find({ team: deferredWeek.team,
@@ -187,7 +196,7 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         employmentProfile: { ...weeklyProfile.effectiveProfile, ...getWeeklyRepoProfileInfo({ week: {
             weekStart: new Date(`${deferredWeek.week_start}T00:00:00Z`), weekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`),
             naturalWeekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`) }, istorikoRows: history,
-        ergazomenos: employee, resolveProfileForDate }).effectiveProfile } };
+        ergazomenos: employee, resolveProfileForDate: preparedProfileForDate }).effectiveProfile } };
 }
 async function assessDeferredCrossPeriodRequirement({ deferredWeekId, session, models = {}, dbSession = null, availableSnapshot = null }) {
     const deferredWeek = parseDeferredWeekId(deferredWeekId);

@@ -1566,6 +1566,7 @@ router.get(
     require('../controllers/ergazomenoi/employmentReviewEmployeesController').createHandler()
 );
 
+router.use('/api/prodhlomena-oraria/review', require('../utils/employmentReviewReadTiming').middleware);
 router.get('/api/prodhlomena-oraria/review', checkAuth, requireEmploymentReviewAccess, erganhController.getProdhlomenaOrariaForReview);
 
 router.get(
