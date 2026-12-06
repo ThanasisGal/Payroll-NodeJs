@@ -5804,9 +5804,12 @@ const { projectSavedBoundaryRepoDecisions } = require('../../services/ergazomeno
 
 function stage3UndoAvailability(rows, audits, dailyAuditsById, {correctionEnabled=false} = {}) {
     const latest = new Map(), result = {};
+    const rowIds = new Set((rows || []).map(row => String(row._id)));
     for (const audit of audits || []) {
         if (audit.action !== 'STAGE3_DAILY_RESOLVED') continue;
-        const id=String(audit.prodhlomena_oraria_id || ''), previous=latest.get(id);
+        const id=String(audit.prodhlomena_oraria_id || '');
+        if (!rowIds.has(id)) continue;
+        const previous=latest.get(id);
         if (!previous || new Date(audit.performed_at)>new Date(previous.performed_at)) latest.set(id,audit);
     }
     for (const row of rows || []) {
