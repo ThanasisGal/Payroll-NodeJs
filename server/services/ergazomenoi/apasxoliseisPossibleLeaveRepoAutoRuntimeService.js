@@ -38,7 +38,7 @@ function commandForGroup(group, identity) {
 }
 async function runPossibleLeaveRepoAutoRuntime({
     rows = [], groups = [], approvals = [], appliedExecutions = [],
-    createDecision, applyDecision, periodScope = null
+    createDecision, applyDecision, applyBatch = null, periodScope = null
 }) {
     if (typeof createDecision !== 'function' || typeof applyDecision !== 'function') {
         throw new TypeError('Existing decision and atomic apply callbacks are required.');
@@ -46,6 +46,15 @@ async function runPossibleLeaveRepoAutoRuntime({
     const persistedIdentities = new Set(appliedExecutions.map((execution) =>
         text(execution.authorization_metadata?.atomic_pair_identity)).filter(Boolean));
     const results = [];
+    let pending = [];
+    const flush = async () => {
+        if (!pending.length) return;
+        const applied = await applyBatch(pending);
+        if (!Array.isArray(applied) || applied.length !== pending.length) throw new Error('REPO_BATCH_UNCONFIRMED');
+        results.push(...applied.map((value, i) => ({ status: 'AUTO_APPLIED', ...value,
+            automatic_resolution: pending[i].authorization_metadata })));
+        pending = [];
+    };
     for (const weekRows of groupRowsByEmployeeWeek(rows)) {
         const first = weekRows[0];
         const boundary = deriveDeferredWeekScope({ periodScope, scope: { ...first,
@@ -83,6 +92,16 @@ async function runPossibleLeaveRepoAutoRuntime({
             results.push({ status: 'NEEDS_HR', reasons: ['ATOMIC_PROPOSAL_NOT_CANONICAL'] });
             continue;
         }
+        if (typeof applyBatch === 'function') {
+            // Bound transaction size; employees sharing dependencies never share a batch.
+            const employeeCode = text(resolution.source.kodikos);
+            if (pending.length === 4 || pending.some(item => item.employeeCode === employeeCode)) await flush();
+            pending.push({ command: commandForGroup(group, resolution.atomic_pair_identity),
+                request_id: `auto-apply-${resolution.atomic_pair_identity.slice(0, 64)}`,
+                authorization_metadata: resolution.audit, employeeCode, group });
+            persistedIdentities.add(resolution.atomic_pair_identity);
+            continue;
+        }
         const decision = await createDecision({
             command: commandForGroup(group, resolution.atomic_pair_identity),
             authorization_metadata: resolution.audit,
@@ -98,6 +117,7 @@ async function runPossibleLeaveRepoAutoRuntime({
         results.push({ status: 'AUTO_APPLIED', decision, execution: applied,
             automatic_resolution: resolution.audit });
     }
+    if (typeof applyBatch === 'function') await flush();
     return { approval_queries: 0, execution_queries: 0, results };
 }
 

@@ -8,6 +8,7 @@ const numbers = require('./employmentReviewNumbers');
 const source = fs.readFileSync(path.join(__dirname, 'elegxosApasxolhseonPeriodoy.js'), 'utf8');
 const sandbox = { EmploymentReviewNumbers: numbers, num: value => Number(value || 0) };
 vm.createContext(sandbox);
+vm.runInContext(source.match(/function escapeHtml\([\s\S]*?\n}/)[0], sandbox);
 vm.runInContext(source.slice(source.indexOf('function hours('), source.indexOf('function hasMeaningfulValue(')) +
     source.slice(source.indexOf('function effectiveWorkHoursValue('), source.indexOf('function ensureReviewTableStructure(')), sandbox);
 
@@ -44,7 +45,9 @@ test('PR381: legacy classifications and locked evidence retain the shared availa
     const row = Object.freeze({ history_terms_unavailable: true, ores_ergasias_apologistika: 8,
         ores_prostheths_ergasias_apologistika: 2 });
     assert.equal(numbers.dailyNumber(row, 'ores_ergasias_apologistika'), 8);
-    assert.equal(numbers.dailyNumber(row, 'ores_prostheths_ergasias_apologistika'), null);
+    assert.equal(numbers.dailyNumber(row, 'ores_prostheths_ergasias_apologistika'), 2);
+    assert.equal(numbers.validity(row, 'ores_prostheths_ergasias_apologistika'), 'PROVISIONAL');
+    assert.equal(numbers.dailyNumber({ ...row, compensation_breakdown_apologistika: { unavailable_fields: ['ores_prostheths_ergasias_apologistika'] } }, 'ores_prostheths_ergasias_apologistika'), null);
     assert.equal(numbers.dailyNumber({ ...row, is_locked: true }, 'ores_prostheths_ergasias_apologistika'), 2);
     assert.equal(numbers.dailyNumber({ ...row, is_locked: true, ores_prostheths_ergasias_apologistika: null },
         'ores_prostheths_ergasias_apologistika'), null);

@@ -22,6 +22,18 @@ const guidanceSource = ['employmentReviewGuidanceButton', 'employmentReviewInlin
         return implementation;
     }).join('\n');
 
+// Use the complete real presentation dependencies in an isolated DOM-free context.
+const presentationContext = { console,
+    document: { querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+        addEventListener: () => {}, createElement: () => ({ addEventListener: () => {},
+            appendChild: () => {}, classList: { add: () => {}, toggle: () => {} },
+            dataset: {}, setAttribute: () => {}, style: {} }),
+        head: { appendChild: () => {} }, body: { appendChild: () => {} } },
+    window: { addEventListener: () => {} }, URLSearchParams,
+    fetch: async () => { throw new Error('Unexpected fetch'); },
+    setTimeout: () => {}, clearTimeout: () => {} };
+vm.runInNewContext(source + ';this.presentation = resolveReviewApologistikoPresentation;this.stage2Presentation = resolveStage2DailyPresentation;', presentationContext);
+
 const drafts = new Map([
     ['d04', { classification: 'ABSENCE', kathgoria_adeias_apologistika: '' }],
     ['d05', { classification: 'SICKNESS', kathgoria_adeias_apologistika: 'ΑΔΑΝΕΥΑΠ' }],
@@ -32,6 +44,8 @@ const drafts = new Map([
 ]);
 const selectedDays = new Set(['d04', 'd05']);
 const sandbox = {
+    resolveReviewApologistikoPresentation: presentationContext.presentation,
+    resolveStage2DailyPresentation: presentationContext.stage2Presentation,
     weeklyHrStage1DayDrafts: drafts,
     weeklyHrStage1DaySelected: selectedDays,
     weeklyHrLeaveCategories: [
@@ -146,7 +160,7 @@ const contextPayload = { ...payload,
     period_slice: { actionable_dates: dates.slice(0, 6), context_only_dates: [dates[6]] } };
 const contextCell = sandbox.helpers.renderStage1MatrixDayCell(
     contextPayload, dates[6], dates.slice(1));
-assert.match(contextCell, /Αύγουστος/);
+assert.match(contextCell, /weekly-hr-stage1-day-date">09\/08<\/span>/);
 assert.match(contextCell, /επόμενη περίοδο/);
 assert.match(contextCell, /<strong>ΑΔΕΙΑ<\/strong>/);
 assert.doesNotMatch(contextCell, /weekly-hr-stage1-day-classification/);
@@ -158,7 +172,7 @@ assert.match(contextCell, /<span>Οδηγίες<\/span>/);
 assert.match(contextCell, /<template data-review-guidance-details>[\s\S]*0001 · ΟΙΚΟΝΟΜΟΥ ΑΙΚ\.[\s\S]*09\/08\/2026[\s\S]*επόμενη περίοδο[\s\S]*<\/template>/);
 assert.doesNotMatch(contextCell, /data-bs-title=|\stitle=/);
 const previousContext = sandbox.helpers.stage1ContextPeriodPresentation(payload, '2026-07-31');
-assert.equal(previousContext.label, 'Ιούλιος');
+assert.equal(previousContext.direction, 'previous');
 assert.match(previousContext.title, /προηγούμενη περίοδο/);
 const currentContext = sandbox.helpers.stage1ContextPeriodPresentation(payload, '2026-08-03');
 assert.equal(currentContext.direction, 'current');
@@ -203,12 +217,14 @@ assert.match(source, /window\.addEventListener\?\.\('resize', refreshEmploymentR
 assert.match(css.match(/\.weekly-hr-stage1-table\s*\{[^}]*\}/)?.[0] || '',
     /min-width:\s*102rem/);
 assert.doesNotMatch(css, /weekly-hr-stage1-table[^\n]*nth-child[\s\S]*?left:/);
-assert.doesNotMatch(source, /bootstrap\.Tooltip/);
-assert.doesNotMatch(source, /getOrCreateInstance\([^)]*Tooltip/);
-assert.doesNotMatch(source, /getInstance\(element\)\?\.dispose\(\)/);
+const stage1TooltipSource = source.slice(source.indexOf('function stage1TooltipTarget('),
+    source.indexOf('function cleanupWeeklyHrStage1BulkDropdownPortal('));
+assert.doesNotMatch(stage1TooltipSource, /bootstrap\.Tooltip/);
+assert.doesNotMatch(stage1TooltipSource, /getOrCreateInstance\([^)]*Tooltip/);
+assert.doesNotMatch(stage1TooltipSource, /getInstance\(element\)\?\.dispose\(\)/);
 assert.match(source, /data-stage1-tooltip=/);
-assert.doesNotMatch(source, /data-bs-toggle="tooltip"/);
-assert.doesNotMatch(source, /data-bs-custom-class="weekly-hr-stage1-tooltip"/);
+assert.doesNotMatch(stage1TooltipSource, /data-bs-toggle="tooltip"/);
+assert.doesNotMatch(stage1TooltipSource, /data-bs-custom-class="weekly-hr-stage1-tooltip"/);
 assert.strictEqual((view.match(/id="weeklyHrStage1HelpTooltip"/g) || []).length, 1);
 
 const tooltipCss = css.match(/\.weekly-hr-stage1-help-tooltip\s*\{[\s\S]*?\n\}/)?.[0] || '';

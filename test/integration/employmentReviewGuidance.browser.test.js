@@ -74,6 +74,11 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     }
     const guide = stage => page.locator(`[data-guidance-stage="STAGE${stage}"]`);
     async function active(stage) {
+        // Stage 1 is intentionally collapsed after search in the approved UI.
+        await page.waitForFunction(() => !document.querySelector('.collapsing'));
+        const toggle = page.locator(`[data-workflow-stage="STAGE${stage}"] .accordion-button`);
+        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+        await page.waitForFunction(() => !document.querySelector('.collapsing'));
         await guide(stage).waitFor({ state: 'visible' });
         for (const other of [1, 2, 3, 4].filter(value => value !== stage)) assert.equal(await guide(other).isVisible(), false);
     }
@@ -84,6 +89,13 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     const explanation = page.locator('#employmentReviewGuidancePopover');
     async function openLocatedInstructions() {
         assert.equal(await explanation.isVisible(), false, 'navigation only locates');
+        await page.waitForFunction(() => !document.querySelector('.collapsing'));
+        const stageOneToggle = page.locator('[data-workflow-stage="STAGE1"] .accordion-button');
+        const highlightedInStageOne = await page.locator('#employmentReviewStage1Collapse .review-guidance-highlight').count();
+        if (highlightedInStageOne && await stageOneToggle.getAttribute('aria-expanded') === 'false') {
+            await stageOneToggle.click();
+            await page.waitForFunction(() => !document.querySelector('.collapsing'));
+        }
         await page.locator('.review-guidance-highlight [data-review-guidance-open]').first().click();
     }
     await openLocatedInstructions();
@@ -93,15 +105,16 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     assert.match(text, /01\/09\/2026/);
     assert.doesNotMatch(text, /INVALID_DECLARED_WORK_HOURS|ZERO_LENGTH_CARD/);
     await page.keyboard.press('Escape');
-    for (const stage of [2, 3, 4]) {
-        const prerequisite = page.locator(`[data-guidance-prerequisite="STAGE${stage}"]`);
-        assert.equal(await prerequisite.isVisible(), true);
-        assert.match(await prerequisite.innerText(), /πρώτα|προϋποθέτει/);
+    for (const stage of [2, 3]) {
+        assert.equal(await page.locator(`[data-guidance-prerequisite="STAGE${stage}"]`).isVisible(), false);
     }
+    const prerequisite = page.locator('[data-guidance-prerequisite="STAGE4"]');
+    assert.equal(await prerequisite.isVisible(), true);
+    assert.match(await prerequisite.innerText(), /πρώτα|προϋποθέτει/);
     const beforeNavigation = await data.snapshot();
     await guide(1).locator('[data-guidance-move="first"]').click();
     await page.locator('[data-guidance-date="2026-09-01"].review-guidance-highlight').waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.dataset.guidanceDate), '2026-09-01');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-guidance-date]')?.dataset.guidanceDate), '2026-09-01');
     await guide(1).locator('[data-guidance-move="next"]').click();
     await page.locator('[data-guidance-date="2026-09-03"].review-guidance-highlight').waitFor();
     await openLocatedInstructions();
@@ -128,7 +141,7 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     });
     await guide(1).locator('[data-guidance-move="first"]').click();
     await page.locator('[data-guidance-date="2026-09-15"].review-guidance-highlight').waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.dataset.guidanceDate), '2026-09-15');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-guidance-date]')?.dataset.guidanceDate), '2026-09-15');
     await openLocatedInstructions();
     text = await explanation.innerText();
     assert.match(text, /Ημέρα εντοπισμού: 15\/09\/2026/);
@@ -164,19 +177,24 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     });
     assert.equal(rejection.status(), 200, await rejection.text());
     await refresh();
-    await active(3);
-    await guide(3).locator('[data-guidance-move="first"]').click();
-    await openLocatedInstructions();
+    assert.equal(await page.evaluate(() => currentEmploymentReviewLifecyclePresentation.stages.STAGE3.enabled), true);
+    const stage3Toggle = page.locator('[data-workflow-stage="STAGE3"] .accordion-button');
+    if (await stage3Toggle.getAttribute('aria-expanded') === 'false') await stage3Toggle.click();
+    await page.locator('.stage3-open-week').first().click();
+    await page.locator('.stage3-week-modal').waitFor();
+    const beforeStage3Navigation = await data.snapshot();
+    const stage3Instructions = page.locator('.stage3-week-modal .stage3-decision-reason [data-review-guidance-open]').first();
+    await stage3Instructions.click();
+    await explanation.waitFor({ state: 'visible' });
     assert.match(await explanation.innerText(), /15\/09\/2026/);
     await page.keyboard.press('Escape');
-    const beforeStage3Navigation = await data.snapshot();
-    await guide(3).locator('[data-guidance-move="first"]').click();
     assert.equal(await data.snapshot(), beforeStage3Navigation);
     for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 1000 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
         await capture('guidance-stage3-' + width);
     }
+    await page.locator('.swal2-close').click();
     const stage3 = (await data.context(input)).lifecycle.stages.stage3;
     const item = stage3.pending_items[0];
     const resolution = await page.request.post(origin + '/api/prodhlomena-oraria/review/weekly-hr-workflow/stage3/resolve-day', {

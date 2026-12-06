@@ -1,3 +1,4 @@
+require('dotenv').config();
 const mongoose = require('mongoose');
 const UserPrivilegeFormCatalogModel = require('../models/userPrivilegeFormCatalog');
 const {

@@ -29,12 +29,13 @@ function positiveClassification(row = {}) {
 }
 
 function buildStage3InputFingerprint({
-    scope = {}, row = {}, dailyProfile = {}, isResidual = false,
+    scope = {}, row = {}, dailyProfile = {}, isResidual = false, correction_requested = false,
     stage2 = {}, upstream = {}
 } = {}) {
     const facts = resolveDailyActualWorkFacts(row);
     const material = {
         contract: 'weekly-hr-stage3-input:v1',
+        ...(correction_requested === true ? {correction:true} : {}),
         identity: {
             team: text(scope.team), company_kod: text(scope.company_kod),
             ypokatasthma: text(scope.ypokatasthma),

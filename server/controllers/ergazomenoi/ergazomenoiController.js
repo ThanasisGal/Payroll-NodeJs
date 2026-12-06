@@ -4193,6 +4193,7 @@ class ergazomenoiController {
                 });
             maintenanceResult = result;
             if (result.preflight === true) return res.json(result);
+            req.employeeSaveTiming?.postTransaction();
             if (result.pendingResolved === true) return res.json({ success: true,
                 employeeUpdated: true, historyUpdated: true, historyDeferred: false,
                 historyStatus: 'CLEAN', pendingResolved: true, externalActionsAllowed: false,

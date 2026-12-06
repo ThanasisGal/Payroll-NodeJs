@@ -13,7 +13,8 @@ function section(from, to) {
     assert.ok(a >= 0 && b > a, from);
     return source.slice(a, b);
 }
-const bind = (body, deps) => Function(...Object.keys(deps), body)(...Object.values(deps));
+const { completeControllerDependencies } = require('../fixtures/erganhControllerSyntheticDependencies');
+const bind = (body, dependencies) => {const deps = completeControllerDependencies(body, dependencies);return Function(...Object.keys(deps), body)(...Object.values(deps));};
 function query(value) {
     return { select() { return this; }, sort() { return this; }, skip() { return this; }, limit() { return this; },
         async lean() { return structuredClone(value); } };
@@ -58,6 +59,7 @@ async function storedHistorySearchResponse() {
     const deps = { ...dates, ...read,
         ...require('../../server/services/ergazomenoi/erganiResultFreshnessService'),
         console, mongoose: { trusted: value => value }, temporalProfile: temporal,
+        erganhController: { stage3CorrectionBackendValidated: require('../../server/controllers/ergazomenoi/erganhController').stage3CorrectionBackendValidated },
         isDateWithinEmploymentPeriod: require('../../server/services/ergazomenoi/apasxoliseisEmploymentPeriodScopeService').isDateWithinEmploymentPeriod,
         finalizedEmployeeFilter: value => value,
         activeEmploymentReviewPeriodDates: async () => scope, activeEmploymentReviewPeriodScope: async () => scope,
@@ -68,6 +70,7 @@ async function storedHistorySearchResponse() {
         IstorikoProslhpseonAllagonModel: { find: () => query(fixture.completeHistoryRows) },
         ProdhlomenaOrariaDeviationsModel: empty, ProdhlomenaOrariaAuditModel: empty,
         ApasxoliseisWeeklyCanonicalDecisionModel: empty, ApasxoliseisWeeklyRepoTransferExecutionModel: empty,
+        ApasxoliseisWeeklyRepoTransferDecisionModel: empty,
         ApasxoliseisWeeklyHrWorkflowStateModel: empty,
         preloadBorrowedEmploymentProfileContexts: async () => new Map(), borrowedProfileEmployeeKey: borrowed.employeeKey,
         resolveEffectiveEmploymentProfileForReviewDate: borrowed.resolveEffectiveEmploymentProfileForReviewDate,
@@ -84,6 +87,13 @@ async function storedHistorySearchResponse() {
         getDailyRepoProfileInfo: require('../../server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferAuthoritativeContextService').getDailyRepoProfileInfo });
     deps.loadStoredDraftReview = bind(section('async function loadStoredDraftReview(',
         'function storedStage1Payload(') + '; return loadStoredDraftReview;', deps);
+    deps.assertErganiScopeCurrent = (model, filter, options) => require('../../server/services/ergazomenoi/erganiResultFreshnessService').assertErganiScopeCurrent(model, filter, options, { companyModel: deps.CompaniesModel });
+    deps.loadWtoDailyDeferredBoundaryContext = options => require('../../server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService').loadWtoDailyDeferredBoundaryContext({ ...options, models: { workflowModel: empty, decisionModel: empty, rowModel: deps.ProdhlomenaOrariaModel, employeeModel: deps.ErgazomenoiModel, historyModel: deps.IstorikoProslhpseonAllagonModel } });
+    const indexGuard = require('../../server/services/ergazomenoi/apasxoliseisWeeklyHrWorkflowIndexGuardService');
+    const indexes = collection => indexGuard.REQUIRED_INDEXES.filter(index => index.collection === collection)
+        .map(index => ({ name: index.name, key: index.key, unique: true }));
+    deps.getWeeklyHrWorkflowIndexState = () => indexGuard.getWeeklyHrWorkflowIndexState({
+        stateIndexLoader: async () => indexes('state'), auditIndexLoader: async () => indexes('audit') });
     configureSearch(deps);
     const body = section('static getProdhlomenaOrariaForReview =', 'static getProdhlomenaOrariaOrphanQualityCheck');
     const handler = bind('return (' + body.slice(body.indexOf('=') + 1).trim().replace(/;$/, '') + ');', deps);
@@ -93,13 +103,10 @@ async function storedHistorySearchResponse() {
     { status(value) { status = value; return this; }, json(value) { payload = value; } });
     assert.equal(status, 200, JSON.stringify(payload));
     assert.notEqual(payload.source, 'STORED_DRAFT');
-    payload.stage1Payloads = payload.canonicalLifecycleProjections.map(entry => ({ ...entry,
-        success: true, rows: payload.rows,
-        ...require('../../server/services/ergazomenoi/apasxoliseisWeeklyHrWorkflowProjectionService')
-            .buildWeeklyHrWorkflowProjection({ weekRows: payload.rows, indexState: { ready: true },
-                effectiveProfilesByDate: Object.fromEntries(payload.rows.map(row => [
-                    dates.dateKeyUtc(row.hmeromhnia), deps.weeklyHrStage2LifecycleProfileFromRow(row)])) }),
-        read_warnings: payload.read_warnings }));
+    const prepareStage1 = bind('return preparedSearchStage1Payload;', deps);
+    payload.stage1Payloads = payload.canonicalLifecycleProjections.map(entry => prepareStage1({
+        entry, weekRows: payload.rows, state: {}, companySettings: {}, indexState: { ready: true },
+        readWarnings: payload.read_warnings || [] }));
     assert.equal(payload.stage1Payloads.length, 1);
     assert.equal(payload.stage1Payloads[0].lifecycle_projection.stages.stage1.business_status, 'OPEN');
     assert.equal(JSON.stringify({ fixture, employee, rows }), before);

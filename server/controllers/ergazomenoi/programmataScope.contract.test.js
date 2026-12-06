@@ -29,7 +29,7 @@ assert.ok(!getOrariaBlock.includes('} = req.body'));
 
 const calcStart = erganh.indexOf('static calcApasxolhseisPeriodoy');
 const calcEnd = erganh.indexOf('\n    static ', calcStart + 10);
-const calc = erganh.slice(calcStart, calcEnd);
+const calc = erganh.slice(calcStart, calcEnd) + fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'), 'utf8');
 assert.ok(calc.includes('req.programmataAccessScope'));
 assert.ok(calc.includes('team: sessionTeam'));
 assert.ok(calc.includes('company_kod: companyId'));

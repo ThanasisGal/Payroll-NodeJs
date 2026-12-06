@@ -1,0 +1,688 @@
+    static calcApasxolhseisPeriodoy = async (req, res) => {
+        let calculationOwnership = null;
+        let periodControlScope = null;
+        let historicalRequestId = '';
+        try {
+            const {
+                effectiveTeam: sessionTeam,
+                companyId,
+                dateRange,
+                ypokatasthma: scopedYpokatasthma
+            } = req.programmataAccessScope;
+
+            const {
+                apo_hmeromhnia,
+                eos_hmeromhnia,
+                ypokatasthmata_stathera,
+                proorh_proseleysh,
+                proorhApoxorhsh_stathera
+            } = req.body;
+
+            if (!apo_hmeromhnia || !eos_hmeromhnia) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Παρακαλώ συμπληρώστε Από και Έως ημερομηνία.'
+                });
+            }
+
+            const apoDate = dateRange.startDate;
+            const eosDate = new Date(dateRange.endDate);
+            eosDate.setUTCHours(23, 59, 59, 999);
+            const calculationStartDate = startOfWeekMondayUtc(apoDate);
+
+            const selectedYpokatasthma = scopedYpokatasthma;
+            periodControlScope = await activeEmploymentReviewPeriodScope(
+                req,
+                selectedYpokatasthma
+            );
+            if (
+                asDateOnlyUtc(periodControlScope.period_start).getTime() !== asDateOnlyUtc(apoDate).getTime() ||
+                asDateOnlyUtc(periodControlScope.period_end).getTime() !== asDateOnlyUtc(eosDate).getTime()
+            ) {
+                const error = new Error('Ο υπολογισμός πρέπει να αφορά ακριβώς την ενεργή περίοδο.');
+                error.code = 'PERIOD_CONTROL_SCOPE_MISMATCH';
+                error.statusCode = 409;
+                throw error;
+            }
+            historicalRequestId = String(req.body?.historical_reconstruction_request_id || '').trim();
+            if (historicalRequestId) assertCriticalEmploymentDecisionRole(req.session);
+            calculationOwnership = await acquirePeriodCalculationOwnership({ scope: periodControlScope,
+                historicalRequestId });
+
+            const proorhProseleyshMinutes = parseInt(proorh_proseleysh || 0, 10) || 0;
+            const proorhApoxorhshMinutes = parseInt(proorhApoxorhsh_stathera || 0, 10) || 0;
+
+            const employeeQuery = {
+                team: sessionTeam,
+                company_kod: companyId,
+                $and: mongoose.trusted([
+                    {
+                        $or: mongoose.trusted([
+                            { hmeromhnia_proslhpshs: null },
+                            { hmeromhnia_proslhpshs: mongoose.trusted({ $lte: eosDate }) }
+                        ])
+                    },
+                    {
+                        $or: mongoose.trusted([
+                            { hmeromhnia_apoxorhshs: null },
+                            { hmeromhnia_apoxorhshs: mongoose.trusted({ $gte: apoDate }) }
+                        ])
+                    }
+                ])
+            };
+
+            if (selectedYpokatasthma) {
+                employeeQuery.ypokatasthma = selectedYpokatasthma;
+            }
+
+            const ergazomenoi = await ErgazomenoiModel.find(finalizedEmployeeFilter(employeeQuery))
+                .select(temporalProfile.profileSelect(
+                    'company_kod kodikos eponymo onoma ypokatasthma ' +
+                        'hmeromhnia_proslhpshs hmeromhnia_apoxorhshs ' +
+                        'aa_eggrafhs hmeres_ergasias_ebdomadas ' +
+                        'ores_ergasias_ebdomadas mo_oron_hmerhsias_ergasias ' +
+                        'typos_apasxolhshs typos_ebdomadas ' +
+                        'dialleima_entos_ektos_orarioy dialleima_se_lepta ' +
+                        'plhrhs_apasxolhsh pliris_apasxolisi plhrhs ' +
+                        'merikh_apasxolhsh meriki_apasxolisi ' +
+                        'evelikth_proselefsh afora_daneismo_ergazomenoy ' +
+                        'typos_ergodoth_daneismoy hmnia_enarxhs_daneismoy ' +
+                        'hmnia_lhxhs_daneismoy afm_daneizomenoy_ergodoth ' +
+                        'kodikos_ergazomenoy_alloy_ergodoth'
+                ))
+                .sort({ kodikos: 1 })
+                .lean();
+
+            console.log(`[calcApasxolhseisPeriodoy] Εργαζόμενοι: ${ergazomenoi.length}`);
+
+            if (ergazomenoi.length === 0) {
+                if (calculationOwnership.historical) {
+                    await completeHistoricalReconstruction({ scope: periodControlScope,
+                        calculationId: calculationOwnership.calculationId,
+                        requestId: calculationOwnership.historicalRequestId });
+                }
+                await releasePeriodCalculationOwnership({
+                    scope: periodControlScope,
+                    calculationId: calculationOwnership.calculationId,
+                    successful: true
+                });
+                calculationOwnership = null;
+                return res.json({
+                    success: true,
+                    message: 'Δεν βρέθηκαν εργαζόμενοι για τα κριτήρια επιλογής.',
+                    employeesCount: 0,
+                    recordsChecked: 0,
+                    recordsUpdated: 0
+                });
+            }
+
+            const employeesByKodikos = new Map();
+
+            for (const erg of ergazomenoi) {
+                employeesByKodikos.set(erg.kodikos, erg);
+            }
+
+            const kodikoi = ergazomenoi.map((e) => e.kodikos).filter(Boolean);
+
+            // ============================================================
+            // Ιστορικό όρων εργασίας για την περίοδο υπολογισμού.
+            // Χρειαζόμαστε εγγραφές που τέμνονται με την περίοδο από την
+            // αρχή της εβδομάδας υπολογισμού έως την ημερομηνία λήξης.
+            // Έτσι ο υπολογισμός μπορεί να αλλάζει κανόνες ανά ημέρα.
+            // ============================================================
+            const istorikoRowsByKodikos = new Map();
+
+            if (IstorikoProslhpseonAllagonModel && kodikoi.length > 0) {
+                const istorikoQuery = {
+                    team: sessionTeam,
+                    company_kod: companyId,
+                    kodikos: mongoose.trusted({ $in: kodikoi }),
+                    afora_allagh_oron_ergasias: true,
+
+                    // ------------------------------------------------------------
+                    // Θέλουμε ιστορικές εγγραφές όρων εργασίας που τέμνονται με
+                    // την περίοδο υπολογισμού.
+                    //
+                    // Προτεραιότητα έχουν τα νέα πεδία:
+                    //   hmeromhnia_isxyos_oron_ergasias_apo/eos
+                    //
+                    // Για παλιά δεδομένα, όπου αυτά δεν υπάρχουν, κρατάμε fallback
+                    // στα παλιά hmeromhnia_allaghs_orarioy_apo/eos.
+                    //
+                    // ΣΗΜΑΝΤΙΚΟ:
+                    // Δεν χρησιμοποιούμε { $exists: false } σε Date fields εδώ,
+                    // γιατί με sanitizeFilter/Mongoose μπορεί να γίνει cast σαν Date
+                    // και να σκάσει CastError. Το { field: null } σε MongoDB
+                    // καλύπτει και null και missing πεδία.
+                    // ------------------------------------------------------------
+                    $or: mongoose.trusted([
+                        {
+                            hmeromhnia_isxyos_oron_ergasias_apo: mongoose.trusted({
+                                $lte: eosDate
+                            }),
+                            $or: mongoose.trusted([
+                                {
+                                    hmeromhnia_isxyos_oron_ergasias_eos: mongoose.trusted({
+                                        $gte: calculationStartDate
+                                    })
+                                },
+                                { hmeromhnia_isxyos_oron_ergasias_eos: null }
+                            ])
+                        },
+                        {
+                            // Fallback για παλιές εγγραφές χωρίς τα νέα πεδία ισχύος όρων.
+                            hmeromhnia_isxyos_oron_ergasias_apo: null,
+                            hmeromhnia_allaghs_orarioy_apo: mongoose.trusted({
+                                $lte: eosDate
+                            }),
+                            $or: mongoose.trusted([
+                                {
+                                    hmeromhnia_allaghs_orarioy_eos: mongoose.trusted({
+                                        $gte: calculationStartDate
+                                    })
+                                },
+                                { hmeromhnia_allaghs_orarioy_eos: null }
+                            ])
+                        }
+                    ])
+                };
+
+                const istorikoRows = await readOperationalHistory(IstorikoProslhpseonAllagonModel.find(istorikoQuery)
+                    .select(temporalProfile.profileSelect(
+                        'kodikos aa_eggrafhs hmeromhnia_allaghs_orarioy_apo hmeromhnia_allaghs_orarioy_eos ' +
+                            'hmeromhnia_isxyos_oron_ergasias_apo hmeromhnia_isxyos_oron_ergasias_eos ' +
+                            'hmeres_ergasias_ebdomadas ores_ergasias_ebdomadas ' +
+                            'mo_oron_hmerhsias_ergasias kathestos_apasxolhshs ' +
+                            'typos_apasxolhshs typos_ebdomadas ' +
+                            'afora_allagh_oron_ergasias createdAt'
+                    ))
+                    .sort({
+                        kodikos: 1,
+                        hmeromhnia_isxyos_oron_ergasias_apo: 1,
+                        hmeromhnia_allaghs_orarioy_apo: 1,
+                        createdAt: 1
+                    })
+                    .lean());
+
+                for (const row of istorikoRows) {
+                    const key = row.kodikos;
+                    if (!istorikoRowsByKodikos.has(key)) {
+                        istorikoRowsByKodikos.set(key, []);
+                    }
+                    istorikoRowsByKodikos.get(key).push(row);
+                }
+
+                console.log(
+                    `[calcApasxolhseisPeriodoy] Ιστορικές εγγραφές όρων εργασίας: ${istorikoRows.length}`
+                );
+            } else {
+                console.warn(
+                    '[calcApasxolhseisPeriodoy] Δεν βρέθηκε διαθέσιμο IstorikoProslhpseonAllagonModel. Θα χρησιμοποιηθούν τα τρέχοντα στοιχεία εργαζομένων.'
+                );
+            }
+
+            const borrowedProfileContexts = await preloadBorrowedEmploymentProfileContexts({
+                team: sessionTeam, employees: ergazomenoi
+            });
+            const calculationHistoryByEmployeeKey = new Map(ergazomenoi.map((employee) => [
+                borrowedProfileEmployeeKey(employee),
+                istorikoRowsByKodikos.get(String(employee.kodikos || '').trim()) || []
+            ]));
+            const effectiveHolidayContextProvider =
+                await preloadEffectiveHolidayContextProvider({
+                    team: sessionTeam,
+                    employees: ergazomenoi,
+                    etos: req.session.yearInUse,
+                    periodStart: calculationStartDate,
+                    periodEnd: eosDate,
+                    normalHistoryByEmployeeKey: calculationHistoryByEmployeeKey,
+                    borrowedProfileContexts
+                });
+
+            const kodikoiChunks = chunkArray(kodikoi, 300);
+            const prodhlomena = [];
+
+            for (const kodikoiChunk of kodikoiChunks) {
+                const prodhlomenaQuery = {
+                    team: sessionTeam,
+                    company_kod: companyId,
+                    kodikos: mongoose.trusted({ $in: kodikoiChunk }),
+                    hmeromhnia: mongoose.trusted({
+                        $gte: calculationStartDate,
+                        $lte: eosDate
+                    })
+                };
+
+                if (selectedYpokatasthma) {
+                    prodhlomenaQuery.ypokatasthma = selectedYpokatasthma;
+                }
+                const chunkRecords = await ProdhlomenaOrariaModel.find(prodhlomenaQuery)
+                    .select(
+                        '_id kodikos ypokatasthma hmeromhnia repo argia is_locked ergani_pipeline ' +
+                            'kathgoria_ergasias adeia_apologistika kathgoria_adeias_apologistika orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution ' +
+                            'ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika ' +
+                            'egkekrimenh_anaplhrosh_apologistika egkekrimenh_oroadeia_apologistika egkekrimena_diastimata_oroadeias_apologistika ' +
+                            'apo_ora_egkekrimenhs_oroadeias_apologistika eos_ora_egkekrimenhs_oroadeias_apologistika explicit_hourly_leave_hours ' +
+                            'kathgoria_ergasias_apologistika repo_apologistika ' +
+                            'adeia kathgoria_adeias ores_apoysias hr_declared_leave astheneia astheneia_apologistika apousia_apologistika argia_apologistika ' +
+                            'ores_ergasias cards_ores_ergasias ' +
+                            'apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 ' +
+                            'dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ' +
+                            'cards_apo_ora_01 cards_eos_ora_01 ' +
+                            'cards_apo_ora_02 cards_eos_ora_02 ' +
+                            'cards_apo_ora_03 cards_eos_ora_03'
+                    )
+                    .sort({ kodikos: 1, hmeromhnia: 1 })
+                    .lean();
+
+                prodhlomena.push(
+                    ...chunkRecords.filter((row) => {
+                        const employee = employeesByKodikos.get(String(row.kodikos || ''));
+                        return employee
+                            ? isDateWithinEmploymentPeriod(row.hmeromhnia, employee)
+                            : false;
+                    })
+                );
+            }
+
+            assertCardsReceivedForCalculation(prodhlomena.filter(row =>
+                isDateInsideRange(row.hmeromhnia, apoDate, eosDate) && row.is_locked !== true));
+            prodhlomena.sort((a, b) => {
+                const kodikosCompare = String(a.kodikos || '').localeCompare(
+                    String(b.kodikos || '')
+                );
+                if (kodikosCompare !== 0) return kodikosCompare;
+
+                return new Date(a.hmeromhnia).getTime() - new Date(b.hmeromhnia).getTime();
+            });
+
+            const appliedProtectionRowIdsByBranch = new Map();
+            for (const row of prodhlomena) {
+                const branch = String(row.ypokatasthma || '').trim();
+                if (!branch) continue;
+                if (!appliedProtectionRowIdsByBranch.has(branch)) {
+                    appliedProtectionRowIdsByBranch.set(branch, []);
+                }
+                appliedProtectionRowIdsByBranch.get(branch).push(row._id);
+            }
+            const appliedProtectionContext = await loadAppliedRepoTransferProtectionContext({
+                scopes: [...appliedProtectionRowIdsByBranch].map(([ypokatasthma, loadedRowIds]) => ({
+                    team: sessionTeam,
+                    company_kod: companyId,
+                    ypokatasthma,
+                    loadedRowIds
+                })),
+                includeExecutions: true
+            });
+            const appliedProtectionReasonsByWeek = new Map();
+
+            const noCardsDisplayContext = await buildNoCardsDisplayContext({
+                team: sessionTeam,
+                companyId,
+                companyKodikos: req.session.companyKodikos,
+                etos: req.session.yearInUse,
+                periodStart: calculationStartDate,
+                periodEnd: eosDate
+            });
+
+            console.log(
+                `[calcApasxolhseisPeriodoy] Προδηλωμένα προς έλεγχο: ${prodhlomena.length}`
+            );
+
+            const approvedTimeShiftByRowId = new Map();
+            const approvedHourlyLeaveByRowId = new Map();
+            const leaveCategories = await Models_A.KathgoriesAdeiasModel.find(
+                buildHrSelectableLeaveCategoryQuery()).select('kodikos perigrafh').lean();
+
+            const weeklyStateMap = new Map();
+            const historyUnavailableWeeks = new Set();
+            const unavailableHistoryResults = [];
+
+            for (const rec of prodhlomena) {
+                const ergazomenos = employeesByKodikos.get(rec.kodikos);
+                if (!ergazomenos) continue;
+                const calculationRec = normalizeZeroLengthCardPairs(rec);
+
+                const istorikoRows = istorikoRowsByKodikos.get(calculationRec.kodikos) || [];
+                const holidayResolution = effectiveHolidayContextProvider.resolveForEmployeeDate({
+                    employee: ergazomenos,
+                    reviewDate: calculationRec.hmeromhnia,
+                    normalHistory: istorikoRows
+                });
+                if (holidayResolution.blocked === true) {
+                    throw Object.assign(new Error(
+                        'Απαιτείται έλεγχος HR για το profile δανεισμού.'), {
+                        code: holidayResolution.resolution_reason,
+                        statusCode: 409
+                    });
+                }
+                const effectiveErgazomenos = {
+                    ...ergazomenos,
+                    ...holidayResolution.effectiveProfile
+                };
+                const effectiveArgiesDateSet = new Set(
+                    holidayResolution.holidayContext.argiesByDateKey.keys());
+
+                const weekKey = `${calculationRec.kodikos}|${getWeekKeyMonday(calculationRec.hmeromhnia)}`;
+                if (effectiveErgazomenos.unavailable_financial_fields?.length &&
+                    rec.is_locked !== true && isDateInsideRange(rec.hmeromhnia, apoDate, eosDate)) {
+                    unavailableHistoryResults.push({ employee_kodikos: rec.kodikos,
+                        date: dateKeyUtc(rec.hmeromhnia), blocking: false,
+                        code: 'EMPLOYEE_HISTORY_FINANCIAL_TERMS_UNAVAILABLE',
+                        unavailable_fields: effectiveErgazomenos.unavailable_financial_fields });
+                }
+                if (effectiveErgazomenos.history_terms_unavailable === true) {
+                    historyUnavailableWeeks.add(weekKey);
+                    if (rec.is_locked !== true && isDateInsideRange(rec.hmeromhnia, apoDate, eosDate))
+                        unavailableHistoryResults.push({ employee_kodikos: rec.kodikos,
+                            date: dateKeyUtc(rec.hmeromhnia), blocking: false,
+                            code: 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED',
+                            diagnostics: effectiveErgazomenos.history_warning?.diagnostics || [] });
+                    if (effectiveErgazomenos.legacy_fallback_status !== 'LEGACY_FALLBACK_ASSUMED') continue;
+                }
+
+                if (!weeklyStateMap.has(weekKey)) {
+                    const rules = getWorkTimeRules(effectiveErgazomenos);
+
+                    const periodStartDate = new Date(apoDate);
+                    const weekStartDate = startOfWeekMondayUtc(calculationRec.hmeromhnia);
+
+                    const isFirstPartialWeek =
+                        weekStartDate < periodStartDate &&
+                        dateKeyUtc(startOfWeekMondayUtc(periodStartDate)) !==
+                            dateKeyUtc(periodStartDate);
+
+                    weeklyStateMap.set(weekKey, {
+                        weeklyRegularCardsMinutes: 0,
+                        processedRegularMinutes: 0,
+                        weeklyOverworkCapMinutes: rules.weeklyOverworkCapMinutes,
+                        weeklyLegalLimitMinutes: rules.weeklyLegalLimitMinutes,
+                        usedOverworkMinutes: 0,
+
+                        // true μόνο για την 1η εβδομάδα όταν η περίοδος δεν ξεκινά Δευτέρα
+                        isFirstPartialWeek
+                    });
+                }
+
+                const resolvedArrangement = effectiveHolidayContextProvider.resolveArrangementForEmployeeDate({
+                    employee: ergazomenos, reviewDate: rec.hmeromhnia, normalHistory: istorikoRows,
+                    scheduledWorkingDay: scheduledWorkingDay(rec)
+                });
+                const approvedHourlyLeave = deriveApprovedHourlyLeave({ row: rec,
+                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement, leaveCategories,
+                    hrAuthoritative: Boolean(appliedProtectionContext?.entriesByRowId?.[String(rec._id)]) });
+                const approvedTimeShift = deriveApprovedTimeShift({ row: rec,
+                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement,
+                    hrAuthoritative: Boolean(appliedProtectionContext?.entriesByRowId?.[String(rec._id)]) });
+                approvedTimeShiftByRowId.set(String(rec._id), approvedTimeShift);
+                approvedHourlyLeaveByRowId.set(String(rec._id), approvedHourlyLeave);
+
+                const preliminary = buildEmploymentDailyPreliminaryUpdate({ row: approvedLeaveCalculationRow(rec, approvedHourlyLeave, approvedTimeShift),
+                    approvedHourlyLeave, approvedTimeShift,
+                    effectiveEmployee: effectiveErgazomenos,
+                    argiesDateSet: effectiveArgiesDateSet, proorhProseleyshMinutes,
+                    proorhApoxorhshMinutes, operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
+                const weeklyRec = preliminary.workingRow;
+
+                if (isRegularWorkingDayForOverwork(weeklyRec, effectiveErgazomenos)) {
+                    weeklyStateMap.get(weekKey).weeklyRegularCardsMinutes +=
+                        getPayrollDailyWorkMinutes(weeklyRec, effectiveErgazomenos);
+                }
+            }
+
+            const bulkOps = [];
+            const sameRunDailyCalculatedRowIds = new Set();
+
+            for (const rec of prodhlomena) {
+                const ergazomenos = employeesByKodikos.get(rec.kodikos);
+                if (!ergazomenos) continue;
+                const calculationRec = normalizeZeroLengthCardPairs(rec);
+
+                const istorikoRows = istorikoRowsByKodikos.get(calculationRec.kodikos) || [];
+                const holidayResolution = effectiveHolidayContextProvider.resolveForEmployeeDate({
+                    employee: ergazomenos,
+                    reviewDate: calculationRec.hmeromhnia,
+                    normalHistory: istorikoRows
+                });
+                if (holidayResolution.blocked === true) {
+                    throw Object.assign(new Error(
+                        'Απαιτείται έλεγχος HR για το profile δανεισμού.'), {
+                        code: holidayResolution.resolution_reason,
+                        statusCode: 409
+                    });
+                }
+                const effectiveErgazomenos = {
+                    ...ergazomenos,
+                    ...holidayResolution.effectiveProfile
+                };
+
+                const weekKey = `${rec.kodikos}|${getWeekKeyMonday(rec.hmeromhnia)}`;
+                effectiveErgazomenos.weekly_history_terms_unavailable = historyUnavailableWeeks.has(weekKey);
+                const weeklyState = weeklyStateMap.get(weekKey);
+                const dailyPlan = buildStage1EffectiveHolidayDailyCalculationUpdate({
+                    row: approvedLeaveCalculationRow(rec, approvedHourlyLeaveByRowId.get(String(rec._id)), approvedTimeShiftByRowId.get(String(rec._id))),
+                    approvedHourlyLeave: approvedHourlyLeaveByRowId.get(String(rec._id)),
+                    approvedTimeShift: approvedTimeShiftByRowId.get(String(rec._id)),
+                    effectiveEmployee: effectiveErgazomenos,
+                    holidayContext: holidayResolution.holidayContext, weeklyState,
+                    appliedProtectionContext, proorhProseleyshMinutes, proorhApoxorhshMinutes,
+                    operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
+
+                if (!isDateInsideRange(rec.hmeromhnia, apoDate, eosDate)) continue;
+                if (rec.is_locked === true) continue;
+
+                if (dailyPlan.protectionDiagnostics.length > 0) {
+                    const diagnosticWeekKey = `${rec.kodikos}|${getWeekKeyMonday(rec.hmeromhnia)}`;
+                    if (!appliedProtectionReasonsByWeek.has(diagnosticWeekKey)) {
+                        appliedProtectionReasonsByWeek.set(diagnosticWeekKey, new Set());
+                    }
+                    for (const reason of dailyPlan.protectionDiagnostics) {
+                        appliedProtectionReasonsByWeek.get(diagnosticWeekKey).add(reason);
+                    }
+                }
+                if (Object.keys(dailyPlan.sanitizedUpdate).length === 0) continue;
+
+                sameRunDailyCalculatedRowIds.add(String(rec._id));
+
+                bulkOps.push({
+                    updateOne: {
+                        filter: {
+                            _id: rec._id,
+                            team: sessionTeam,
+                            company_kod: companyId,
+                            kodikos: rec.kodikos,
+                            hmeromhnia: rec.hmeromhnia
+                        },
+                        update: { $set: { ...dailyPlan.sanitizedUpdate,
+                            ...(rec.ergani_pipeline ? { ergani_pipeline: {
+                                ...rec.ergani_pipeline, calculation_pending: true } } : {}) } },
+                        upsert: false
+                    }
+                });
+            }
+
+            const CHUNK_SIZE = 1000;
+            let totalModified = 0;
+
+            for (let i = 0; i < bulkOps.length; i += CHUNK_SIZE) {
+                const chunk = bulkOps.slice(i, i + CHUNK_SIZE);
+                const result = await runWithPeriodCalculationWriteFence({
+                    scope: periodControlScope,
+                    calculationId: calculationOwnership.calculationId,
+                    work: ({ session }) => ProdhlomenaOrariaModel.bulkWrite(chunk, {
+                        ordered: false,
+                        session
+                    })
+                });
+                totalModified += result.modifiedCount || 0;
+            }
+
+            const weeklyRepoPostCheck = await runWeeklyRepoPostCheck({
+                sessionTeam,
+                companyId,
+                apoDate,
+                eosDate,
+                selectedYpokatasthma,
+                noCardsDisplayContext,
+                appliedProtectionContext,
+                appliedProtectionReasonsByWeek,
+                periodControlScope,
+                calculationId: calculationOwnership.calculationId,
+                sameRunDailyCalculatedRowIds,
+                effectiveHolidayContextProvider
+            });
+
+            let automaticRepoTransfer = {
+                enabled: false,
+                approvalQueries: 0,
+                executionQueries: 0,
+                applied: 0,
+                results: []
+            };
+            const automaticRuntime = getWeeklyRepoTransferApplyRuntimeState();
+            if (automaticRuntime.enabled) {
+                validateApplySession(req.session);
+                await assertWeeklyRepoTransferApplyIndexesReady();
+                const activeReusableApprovals = await listActiveReusablePolicyDecisionRecords({
+                    session: req.session,
+                    ypokatasthma: selectedYpokatasthma
+                });
+                const autoRangeStart = startOfWeekMondayUtc(apoDate);
+                const autoRangeEnd = endOfWeekSundayUtc(eosDate);
+                const autoFilter = {
+                    team: sessionTeam,
+                    company_kod: companyId,
+                    ypokatasthma: selectedYpokatasthma,
+                    hmeromhnia: mongoose.trusted({ $gte: autoRangeStart, $lte: autoRangeEnd })
+                };
+                const autoRows = await ProdhlomenaOrariaModel.find(autoFilter)
+                        .select(ATOMIC_REPO_TRANSFER_ROW_FIELDS)
+                        .sort({ kodikos: 1, hmeromhnia: 1, _id: 1 })
+                        .lean();
+                const appliedAutoExecutions = appliedProtectionContext.executions || [];
+                const atomicProjection = await buildAtomicRepoTransferPolicyPreviewProjection({
+                    sessionTeam,
+                    companyId,
+                    fullPeriodFilter: {
+                        team: sessionTeam,
+                        company_kod: companyId,
+                        ypokatasthma: selectedYpokatasthma
+                    },
+                    requestedPeriodStart: apoDate,
+                    requestedPeriodEnd: eosDate,
+                    authoritativeAsOfDate: req.session.appDate,
+                    holidayByDateKey: noCardsDisplayContext.argiesByDateKey,
+                    holidayContextResolved: noCardsDisplayContext.argiesByDateKey instanceof Map,
+                    reusableApprovals: activeReusableApprovals,
+                    includeContextGroups: true,
+                    sameRunDailyCalculatedRowIds
+                });
+                const runtimeResult = await runPossibleLeaveRepoAutoRuntime({
+                    periodScope: periodControlScope,
+                    rows: autoRows,
+                    groups: atomicProjection.groups,
+                    approvals: activeReusableApprovals,
+                    appliedExecutions: appliedAutoExecutions,
+                    ...automaticRepoTransferCallbacks({ session: req.session,
+                        periodScope: periodControlScope, calculationId: calculationOwnership.calculationId })
+                });
+                automaticRepoTransfer = {
+                    enabled: true,
+                    approvalQueries: 1,
+                    executionQueries: 0,
+                    applied: runtimeResult.results.filter((item) => item.status === 'AUTO_APPLIED').length,
+                    results: runtimeResult.results
+                };
+            }
+
+            console.log(
+                `[calcApasxolhseisPeriodoy] ✅ Checked: ${prodhlomena.length}, Updated: ${totalModified}, RepoPostCheckUpdated: ${weeklyRepoPostCheck.recordsUpdated}, RepoDeviations: ${weeklyRepoPostCheck.deviations.length}`
+            );
+
+            await completeCalculationPipeline({
+                rows: prodhlomena.filter(row => sameRunDailyCalculatedRowIds.has(String(row._id))),
+                model: ProdhlomenaOrariaModel,
+                runTransaction: work => runWithPeriodCalculationWriteFence({ scope: periodControlScope,
+                    calculationId: calculationOwnership.calculationId, work: ({ session }) => work(session) })
+            });
+            if (calculationOwnership.historical) {
+                await completeHistoricalReconstruction({ scope: periodControlScope,
+                    calculationId: calculationOwnership.calculationId,
+                    requestId: calculationOwnership.historicalRequestId });
+            }
+            await releasePeriodCalculationOwnership({
+                scope: periodControlScope,
+                calculationId: calculationOwnership.calculationId,
+                successful: true
+            });
+            calculationOwnership = null;
+            return res.json({
+                success: true,
+                calculation_executed: true,
+                pendingStages: ['REVIEW'],
+                pipelineComplete: false,
+                all_results_documented: unavailableHistoryResults.length === 0,
+                unavailable_results: unavailableHistoryResults,
+                message: unavailableHistoryResults.length
+                    ? 'Ο υπολογισμός εκτελέστηκε. Ορισμένα επιμέρους αποτελέσματα δεν είναι διαθέσιμα λόγω εκκρεμότητας παλαιού Ιστορικού. Αποθηκεύτηκαν μόνο τα τεκμηριωμένα στοιχεία και η ένδειξη μη διαθεσιμότητας. 1. Ελέγξτε τις αναφερόμενες ημέρες στο Ιστορικό. 2. Ζητήστε τεκμηριωμένη επιβεβαίωση των όρων από τον αρμόδιο υπεύθυνο. Κωδικός αναφοράς: ΙΣΤ-ΚΑΛΥΨΗ-01.'
+                    : 'Ο υπολογισμός ολοκληρώθηκε. Εκκρεμεί ο Έλεγχος των αποτελεσμάτων.',
+                employeesCount: ergazomenoi.length,
+                recordsChecked: prodhlomena.length,
+                recordsUpdated: totalModified,
+                weeklyRepoPostCheck: {
+                    recordsChecked: weeklyRepoPostCheck.recordsChecked,
+                    recordsUpdated: weeklyRepoPostCheck.recordsUpdated,
+                    deviationsCount: weeklyRepoPostCheck.deviations.length,
+                    automaticRepoTransfer,
+                    deviationsSaved: weeklyRepoPostCheck.deviationsSaved || 0,
+                    compensationBreakdowns: weeklyRepoPostCheck.compensationBreakdowns,
+                    deviations: weeklyRepoPostCheck.deviations
+                }
+            });
+        } catch (error) {
+            console.error('[calcApasxolhseisPeriodoy] ❌', error);
+
+            let responseError = error;
+            if (historicalRequestId && periodControlScope) {
+                try {
+                    const recovery = await failHistoricalReconstruction({
+                        scope: periodControlScope,
+                        requestId: historicalRequestId,
+                        calculationId: calculationOwnership?.historical
+                            ? calculationOwnership.calculationId
+                            : '',
+                        errorCode: error?.code || 'HISTORICAL_RECONSTRUCTION_CALCULATION_FAILED'
+                    });
+                    if (recovery.recovered) calculationOwnership = null;
+                } catch (recoveryError) {
+                    console.error('[calcApasxolhseisPeriodoy] historical recovery failed ❌', {
+                        calculationError: error?.code || error?.message,
+                        recoveryError: recoveryError?.code || recoveryError?.message
+                    });
+                    responseError = recoveryError;
+                }
+            }
+            if (calculationOwnership) {
+                try {
+                    await releasePeriodCalculationOwnership({
+                        scope: periodControlScope,
+                        calculationId: calculationOwnership.calculationId
+                    });
+                    calculationOwnership = null;
+                } catch (releaseError) {
+                    console.error('[calcApasxolhseisPeriodoy] ownership release failed ❌', releaseError);
+                    responseError = releaseError;
+                }
+            }
+            const status = responseError?.statusCode || 500;
+            return res.status(status).json({
+                success: false,
+                code: responseError?.code || undefined,
+                ...(responseError?.code === 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED'
+                    ? { diagnostics: responseError.diagnostics || [] } : {}),
+                message: status < 500
+                    ? responseError.message
+                    : 'Σφάλμα κατά τον υπολογισμό απασχολήσεων περιόδου.'
+            });
+        }
+    };

@@ -292,9 +292,12 @@ function isProvisionalAutoCalculatedLeave({
         facts.leave.adeia_apologistika ||
         apologistikaState.category === 'ΑΔΕΙΑ' ||
         facts.leave.kathgoria_adeias_apologistika === 'ΑΔΑΛ';
-    const compatibleCalculatedCategory = ['', 'ΑΔΕΙΑ'].includes(
-        apologistikaState.category
-    );
+    const pendingPossibleLeave = toTrimmedString(row.kathgoria_adeias_apologistika) === 'POSSIBLE_LEAVE' &&
+        !facts.leave.hasDeclaredLeave && !toBoolean(row.adeia_apologistika) &&
+        !toBoolean(row.hr_declared_leave) && !toBoolean(row.egkekrimenh_oroadeia_apologistika) &&
+        !toBoolean(row.ektakth_oroadeia_apologistika);
+    const compatibleCalculatedCategory = ['', 'ΑΔΕΙΑ'].includes(apologistikaState.category) ||
+        pendingPossibleLeave && apologistikaState.category === 'ΕΡΓ';
     const compatibleLeaveCategory = ['', 'ΑΔΑΛ', 'POSSIBLE_LEAVE'].includes(
         facts.leave.kathgoria_adeias_apologistika
     );
@@ -302,14 +305,14 @@ function isProvisionalAutoCalculatedLeave({
         toBoolean(row.astheneia) || facts.apologistika.existingFlags.astheneia_apologistika;
 
     return (
-        [LEAVE_PROVENANCE.POSSIBLE_LEAVE, LEAVE_PROVENANCE.AUTO_CALCULATED_LEAVE]
-            .includes(leaveProvenance) &&
+        ([LEAVE_PROVENANCE.POSSIBLE_LEAVE, LEAVE_PROVENANCE.AUTO_CALCULATED_LEAVE]
+            .includes(leaveProvenance) || pendingPossibleLeave) &&
         facts.declared.isDeclaredWork &&
         cardHours === 0 &&
         blockingSickness === false &&
         holidayState.blocksRepoTransfer === false &&
         manualOverride === false &&
-        autoLeaveMarker &&
+        (autoLeaveMarker || pendingPossibleLeave) &&
         compatibleCalculatedCategory &&
         compatibleLeaveCategory &&
         apologistikaState.invalidNumericValue === false &&

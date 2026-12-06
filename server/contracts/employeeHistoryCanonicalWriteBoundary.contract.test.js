@@ -52,13 +52,13 @@ test('PR406 approved atomic writer is the sole narrowly scoped additional physic
     assert.match(apply, /const signed = verify\(confirmation\)/);
     assert.match(apply, /W\.inProfileTransaction\(d\.connection,d\.capabilityProbe,async session =>/);
     assert.match(apply, /signed\.binding !== binding\(req,input,change,plan\)/);
-    assert.match(apply, /await W\.acquireEmployeeMutationFence/);
+    assert.match(apply, /await SaveTiming\.measure\('mongo\.employee_fence', \(\) => W\.acquireEmployeeMutationFence/);
     assert.match(apply, /await claimUnchangedHistoryReferences\(/);
     assert.match(apply, /await d\.claimCompanyPeriod\(/);
     assert.match(apply, /await d\.claimPeriodProtection\(/);
-    assert.match(apply, /if \(!\(await d\.auditReady\(\)\)\)/);
-    assert.match(apply, /await d\.auditModel\.create\(\[operation\], \{ session \}\)/);
-    assert.match(apply, /const final = await state\(req,session\)/);
+    assert.match(apply, /if \(!\(await SaveTiming\.measure\('mongo\.audit_ready', \(\) => d\.auditReady\(\)\)\)\)/);
+    assert.match(apply, /await SaveTiming\.measure\('mongo\.audit_insert', \(\) => d\.auditModel\.create\(\[operation\], \{ session \}\)/);
+    assert.match(apply, /const final = await SaveTiming\.measure\('final_reread', \(\) => state\(req,session\)\)/);
     assert.match(apply, /UNPLANNED_OLD_HISTORY_MUTATION/);
     assert.match(apply, /FINAL_HISTORY_COUNT/);
     assert.match(apply, /PRIOR_APPROVAL_LOST/);
@@ -67,9 +67,9 @@ test('PR406 approved atomic writer is the sole narrowly scoped additional physic
     const exactWrites = [...src.matchAll(new RegExp(writePattern.source, 'g'))].map(m => m[0]);
     assert.deepEqual(exactWrites, ['historyModel.updateOne(', 'historyModel.create(']);
     const guardedUpdate = apply.indexOf('if (plan.targetPatch) {');
-    const update = apply.indexOf('await d.historyModel.updateOne(');
+    const update = apply.indexOf('() => d.historyModel.updateOne(');
     const guardedInsert = apply.indexOf('if (plan.nextRow) {');
-    const insert = apply.indexOf('await d.historyModel.create(');
+    const insert = apply.indexOf('() => d.historyModel.create(');
     assert.ok(guardedUpdate >= 0 && guardedUpdate < update &&
         update < guardedInsert && guardedInsert < insert,
         'only an explicitly planned same-period update or a new-row insert');

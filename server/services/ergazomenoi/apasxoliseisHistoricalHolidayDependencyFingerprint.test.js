@@ -155,3 +155,50 @@ test('source change inside the window fingerprints the effective company per dat
     assert.notStrictEqual((await fingerprint({ ...base, borrowingOperation: true }, dates)).fingerprint,
         original);
 });
+
+// Compare the nontransactional parallel path with the sequential transaction path.
+// All models below are in-memory fixtures; no connection or writes are performed.
+test('parallel reads preserve every fingerprint and sequential transaction behavior', async () => {
+    const { calculateHistoricalFingerprints } = require('./apasxoliseisHistoricalPeriodReconstructionService');
+    for (const borrowed of [true, false]) {
+        const { models } = fixtures({ borrowed });
+        const rows = [{ _id: 'r1', kodikos: '0031', hmeromhnia: new Date('2026-02-23'),
+            cards_ores_ergasias: 8, kathgoria_ergasias: 'ΕΡΓ' }];
+        const prodhlomenaModel = { find(filter) { return query(rows.filter(row =>
+            row.hmeromhnia >= filter.hmeromhnia.$gte && row.hmeromhnia <= filter.hmeromhnia.$lte)); } };
+        const args = { scope, models, prodhlomenaModel };
+        const spans = [];
+        const parallel = await calculateHistoricalFingerprints({ ...args,
+            measureRead: async (name, work) => { spans.push(name); return work(); } });
+        const sequential = await calculateHistoricalFingerprints({ ...args, session: {} });
+        assert.deepStrictEqual(parallel, sequential);
+        assert.ok(spans.includes('fp_daily_reads'));
+        assert.ok(spans.includes('fp_hash_cpu'));
+        assert.ok(spans.includes('fp_employees'));
+        assert.ok(spans.includes('fp_history'));
+    }
+});
+
+test('request calendar reuse removes duplicate company/holiday reads without changing fingerprints', async () => {
+    const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+    const cache = new BoundedMemoryCache({ enabled: true });
+    const { models } = fixtures({ borrowed: false });
+    let companies = 0, holidays = 0;
+    const companyFind = models.companiesModel.findOne, holidayFind = models.argiesModel.find;
+    models.companiesModel.findOne = (...args) => { companies++; return companyFind(...args); };
+    models.argiesModel.find = (...args) => { holidays++; return holidayFind(...args); };
+    const args = { scope, start: FEB_START, end: FEB_END, models,
+        rows: [{ kodikos: '0031', hmeromhnia: new Date('2026-02-23') }] };
+    const fresh = await calculateHolidayDependencies(args);
+    assert.strictEqual(companies, 2); assert.strictEqual(holidays, 2);
+    companies = 0; holidays = 0;
+    const reused = await calculateHolidayDependencies({ ...args, requestReadCache: cache });
+    assert.deepStrictEqual(reused, fresh);
+    assert.strictEqual(companies, 1); assert.strictEqual(holidays, 1);
+    companies = 0; holidays = 0;
+    assert.deepStrictEqual(await calculateHolidayDependencies({ ...args, session: {}, requestReadCache: cache }), fresh);
+    assert.strictEqual(companies, 2); assert.strictEqual(holidays, 2);
+    const next = new BoundedMemoryCache({ enabled: true });
+    await calculateHolidayDependencies({ ...args, requestReadCache: next });
+    assert.strictEqual(companies, 3); assert.strictEqual(holidays, 3);
+});

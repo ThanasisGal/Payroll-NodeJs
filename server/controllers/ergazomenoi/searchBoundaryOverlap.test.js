@@ -1,0 +1,10 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(__dirname+'/erganhController.js','utf8'),start=source.indexOf('    static getEmploymentReviewPeriodControl =');
+const body=source.slice(source.indexOf('            const scope =',start),source.indexOf('            const finalRows =',start));
+const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
+(async()=>{for(const embedded of [true,false]){const state=deferred(),boundary=deferred(),events=[];
+const q={sort(){return this;},select(){return this;},lean:async()=>null};
+const context={req:{path:embedded?'/api/prodhlomena-oraria/review':'/api/prodhlomena-oraria/review/period-control/current',query:{include_period_control:'true'},session:{}},activeEmploymentReviewPeriodScope:async()=>({team:'T'}),timeReviewRead:(r,n,work)=>work(),readPresentationBoundaryContext:()=>{events.push('boundary');return boundary.promise;},readPresentationPeriodControl:()=>{events.push('period');return state.promise;},getPeriodControlIndexState:async()=>({}),ApasxoliseisPeriodCorrectiveCaseModel:{findOne:()=>q},resolveFinalWtoDailySubmittedDocument:async()=>({}),getPeriodLifecycleIndexState:async()=>({}),getWtoDailySubmissionIndexState:async()=>({}),ApasxoliseisPeriodFrozenSnapshotModel:{findOne:()=>q}};
+const run=vm.runInNewContext('(async()=>{'+body+';return {state,earlyCurrentBoundaryContext};})',context);const pending=run();await new Promise(r=>setImmediate(r));assert.deepEqual(events,embedded?['boundary','period']:['period']);state.resolve({stored_status:'OPEN'});const result=await pending;assert.equal(result.state.stored_status,'OPEN');if(embedded){assert.equal(result.earlyCurrentBoundaryContext,boundary.promise);boundary.resolve({deferredWeeks:[]});await result.earlyCurrentBoundaryContext;}else assert.equal(result.earlyCurrentBoundaryContext,null);}
+console.log('PASS Search starts boundary independently of fingerprints; standalone endpoint retains its existing scheduling');})().catch(e=>{console.error(e.stack);process.exitCode=1;});

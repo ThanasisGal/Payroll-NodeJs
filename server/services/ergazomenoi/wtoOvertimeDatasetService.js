@@ -11,6 +11,8 @@ const {
     formatDate
 } = require('./wtoOvertimeSubmissionService');
 
+const { calculatePeriodDeadline, isPastDeadline } = require('./apasxoliseisPeriodControlService');
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -59,13 +61,13 @@ function publicRow(row) {
     return { source_record_id: row.source_record_id, employee_code: row.employee_code,
         afm: row.afm, eponymo: row.eponymo, onoma: row.onoma, date: row.date,
         legal_overwork_minutes: row.legal_overwork_minutes,
-        legal_overtime_minutes: row.legal_overtime_minutes,
+        legal_overtime_minutes: row.legal_overtime_minutes, result_validity: row.result_validity,
         submitted_overtime_minutes: row.submitted_overtime_minutes,
         excess_minutes: row.excess_minutes, f_type: row.f_type,
         f_from: row.f_from, f_to: row.f_to, warnings: row.warnings };
 }
 
-async function loadWtoOvertimeDataset({ scope, input, models = {} } = {}) {
+async function loadWtoOvertimeDataset({ scope, input, models = {}, requireCurrentResults = true } = {}) {
     const authorized = assertScope(scope);
     const search = normalizeSearchInput(input);
     const Employee = models.ErgazomenoiModel || ErgazomenoiModel;
@@ -80,7 +82,7 @@ async function loadWtoOvertimeDataset({ scope, input, models = {} } = {}) {
         company_kod: authorized.company, ypokatasthma: search.branch,
         hmeromhnia: mongoose.trusted({ $gte: search.fromDate, $lte: search.toDate })
     }).sort({ hmeromhnia: 1, kodikos: 1 }).lean();
-    require('./erganiResultFreshnessService').assertErganiResultsCurrent(sourceRows);
+    if (requireCurrentResults) require('./erganiResultFreshnessService').assertErganiResultsCurrent(sourceRows);
     const codes = [...new Set(sourceRows.map((row) => String(row.kodikos || '').trim()).filter(Boolean))];
     const employees = codes.length ? await Employee.find(finalizedEmployeeFilter({ team: authorized.team,
         company_kod: authorized.company, ypokatasthma: search.branch,
@@ -98,7 +100,10 @@ async function loadWtoOvertimeDataset({ scope, input, models = {} } = {}) {
         if (!parity.exact) payload = null;
     }
     const dates = canonical.rows.map((row) => row.date).sort();
+    const deadline = calculatePeriodDeadline(dates[0] || search.to);
+    const pastDeadline = isPastDeadline(deadline);
     const response = {
+        submission_deadline: deadline.toISOString().slice(0, 10), submission_past_deadline: pastDeadline,
         success: true, search_from: search.from, search_to: search.to,
         actual_from: dates.length ? formatDate(dates[0]) : '',
         actual_to: dates.length ? formatDate(dates[dates.length - 1]) : '',
@@ -113,7 +118,7 @@ async function loadWtoOvertimeDataset({ scope, input, models = {} } = {}) {
         warning_count: canonical.warnings.length, blocker_count: canonical.blockers.length,
         rows: canonical.rows.map(publicRow), warnings: canonical.warnings,
         blockers: canonical.blockers, payload, parity,
-        submission_eligible: Boolean(payload && parity.exact && canonical.blockers.length === 0)
+        submission_eligible: Boolean(!pastDeadline && payload && parity.exact && canonical.blockers.length === 0)
     };
     return Object.freeze({ response, canonicalRows: canonical.rows, branch,
         search, authorized, payload, parity });

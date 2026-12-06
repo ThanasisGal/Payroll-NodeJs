@@ -3,6 +3,7 @@ const { readOperationalHistory } = require('./employeeHistoryOperationalReadServ
 const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalizedEmployeeFilter');
 
 const crypto = require('crypto');
+const operationTiming = require('../../utils/operationTiming');
 const mongoose = require('mongoose');
 const PeriodControlModel = require('../../models/apasxoliseisPeriodControl');
 const LifecycleAuditModel = require('../../models/apasxoliseisPeriodLifecycleAudit');
@@ -21,7 +22,9 @@ const { buildNoCardsDisplayContext } =
     require('./apasxoliseisWeeklyRepoTransferAuthoritativeContextService');
 
 const FINGERPRINT_VERSION = 'HISTORICAL_PERIOD_FACTS_V1';
-const EMPLOYMENT_CALCULATION_SEMANTICS_VERSION = 'employment-calculation-semantics:v3';
+// Hiring snapshots now establish historical terms, including break/flexibility.
+// This identifies calculation semantics, independently of execution counters.
+const EMPLOYMENT_CALCULATION_SEMANTICS_VERSION = 'employment-calculation-semantics:v5';
 const SOURCE_FIELDS = Object.freeze([
     'team', 'company_kod', 'ypokatasthma', 'kodikos', 'hmeromhnia',
     'kathgoria_ergasias', 'apo_ora_01', 'eos_ora_01', 'apo_ora_02', 'eos_ora_02',
@@ -121,7 +124,8 @@ async function loadRows({ scope, start, end, fields, prodhlomenaModel = Prodhlom
         hmeromhnia: mongoose.trusted({ $gte: start, $lte: end }) })
         .select(fields.join(' ')).sort({ kodikos: 1, hmeromhnia: 1, _id: 1 });
     if (session) query = query.session(session);
-    return typeof query.lean === 'function' ? query.lean() : query;
+    return operationTiming.measure('historical_daily_query', () =>
+        typeof query.lean === 'function' ? query.lean() : query);
 }
 function hash(value) {
     return crypto.createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
@@ -150,7 +154,8 @@ function sessionBoundDependencyModels(models, session) {
     ]));
     return Object.fromEntries(Object.entries(models).map(([key, model]) => [key, bind(model, key)]));
 }
-async function calculateHolidayDependencies({ scope, start, end, rows, models = {}, session = null }) {
+async function calculateHolidayDependencies({ scope, start, end, rows, models = {}, session = null,
+    measureRead = (name, work) => work(), requestReadCache = null, reuseSnapshotReads = true, transactionReadContext = null }) {
     const { employeeModel, historyModel, companiesModel, argiesModel } =
         sessionBoundDependencyModels({
             employeeModel: models.employeeModel || ErgazomenoiModel,
@@ -161,26 +166,62 @@ async function calculateHolidayDependencies({ scope, start, end, rows, models = 
         }, session);
     const codes = [...new Set(rows.map((row) => String(row.kodikos || '').trim()).filter(Boolean))];
     if (!codes.length) return { fingerprint: hash([]), legacy_compatible: true };
-    const employees = await employeeModel.find(finalizedEmployeeFilter({ team: scope.team, company_kod: scope.company_kod,
-        ypokatasthma: scope.ypokatasthma, kodikos: mongoose.trusted({ $in: codes }) })).lean();
-    const histories = historyModel ? await readOperationalHistory(historyModel.find({ team: scope.team,
+    const readEmployees = () => measureRead('fp_employees', () => employeeModel.find(finalizedEmployeeFilter({ team: scope.team, company_kod: scope.company_kod,
+        ypokatasthma: scope.ypokatasthma, kodikos: mongoose.trusted({ $in: codes }) })).lean());
+    const readHistories = () => measureRead('fp_history', () => historyModel ? readOperationalHistory(historyModel.find({ team: scope.team,
         company_kod: scope.company_kod,
-        kodikos: mongoose.trusted({ $in: codes }) }).lean()) : [];
+        kodikos: mongoose.trusted({ $in: codes }) }).lean()) : []);
+    const [employees, histories] = session
+        ? [await readEmployees(), await readHistories()]
+        : await Promise.all([readEmployees(), readHistories()]);
+    // A recorder supplies this context for one before/work/after transaction only.
+    // Normal dependency documents are always read again. Changed facts or row
+    // identities invalidate reuse; reference-fence metadata has no holiday meaning.
+    const reusable = reuseSnapshotReads && session?.inTransaction?.() &&
+        transactionReadContext?.session === session ? transactionReadContext : null;
+    const dependencyKey = reusable ? hash({ scope, start, end,
+        rows: rows.map(row => selectFields(row, ['_id', 'kodikos', 'hmeromhnia'])), employees,
+        histories: histories.map(row => Object.fromEntries(Object.entries(row)
+            .filter(([field]) => field !== 'history_reference_fence'))) }) : null;
+    if (reusable?.holiday?.key === dependencyKey) return reusable.holiday.value;
     const historyByCode = new Map();
     histories.forEach((row) => { const code = String(row.kodikos || '').trim();
         if (!historyByCode.has(code)) historyByCode.set(code, []);
         historyByCode.get(code).push(row); });
     const historiesByEmployeeKey = new Map(employees.map((employee) => [employeeKey(employee),
         historyByCode.get(String(employee.kodikos || '').trim()) || []]));
-    const borrowedProfileContexts = await preloadBorrowedEmploymentProfileContexts({
-        team: scope.team, employees, models: { companiesModel, employeeModel, historyModel } });
-    const provider = await preloadEffectiveHolidayContextProvider({ team: scope.team, employees,
+    const borrowedProfileContexts = await measureRead('fp_borrowed_profiles', () => preloadBorrowedEmploymentProfileContexts({
+        team: scope.team, employees, models: { companiesModel, employeeModel, historyModel } }));
+    // The provider and legacy comparison may need the same company calendar.
+    // Share only the complete identical input, within the caller's request budget.
+    // These loaders are read-only and share one snapshot/invocation. Never
+    // retain a calendar across fingerprint calls or business writes.
+    const snapshotCalendars = new Map();
+    const loadHolidayContext = input => {
+        const load = () => buildNoCardsDisplayContext({ ...input, companiesModel, argiesModel,
+            requestReadCache: session ? null : requestReadCache });
+        if (reuseSnapshotReads && session?.inTransaction?.()) {
+            const calendarKey = JSON.stringify([input.team, String(input.companyId), String(input.etos),
+                new Date(input.periodStart).toISOString(), new Date(input.periodEnd).toISOString()]);
+            if (!snapshotCalendars.has(calendarKey)) snapshotCalendars.set(calendarKey, load());
+            return snapshotCalendars.get(calendarKey);
+        }
+        if (session || !requestReadCache) return load();
+        const key = JSON.stringify(['fingerprint_holidays', scope.team, scope.company_kod,
+            scope.ypokatasthma, String(input.companyId), String(input.etos),
+            new Date(input.periodStart).toISOString(), new Date(input.periodEnd).toISOString()]);
+        return requestReadCache.getOrLoad(key, load);
+    };
+    const readProvider = () => measureRead('fp_holiday_provider', () => preloadEffectiveHolidayContextProvider({ team: scope.team, employees,
         etos: String(start.getUTCFullYear()), periodStart: start, periodEnd: end,
         normalHistoryByEmployeeKey: historiesByEmployeeKey, borrowedProfileContexts,
-        models: { companiesModel, argiesModel } });
-    const legacyContext = await buildNoCardsDisplayContext({ team: scope.team,
+        models: { companiesModel, argiesModel }, loadHolidayContext }));
+    const readLegacy = () => measureRead('fp_legacy_holidays', () => loadHolidayContext({ team: scope.team,
         companyId: scope.company_kod, etos: String(start.getUTCFullYear()), periodStart: start,
-        periodEnd: end, companiesModel, argiesModel });
+        periodEnd: end, companiesModel, argiesModel }));
+    const [provider, legacyContext] = session
+        ? [await readProvider(), await readLegacy()]
+        : await Promise.all([readProvider(), readLegacy()]);
     const employeeByCode = new Map(employees.map((employee) =>
         [String(employee.kodikos || '').trim(), employee]));
     const dependencies = [];
@@ -219,7 +260,9 @@ async function calculateHolidayDependencies({ scope, start, end, rows, models = 
             company_operates: effectiveDecision,
             operation_source: effectiveHoliday?.companyOperationSource || null });
     }
-    return { fingerprint: hash(dependencies), legacy_compatible: legacyCompatible };
+    const value = { fingerprint: hash(dependencies), legacy_compatible: legacyCompatible };
+    if (reusable) reusable.holiday = { key: dependencyKey, value };
+    return value;
 }
 function isHistoricalDependencyCurrent(record, fingerprints) {
     if (!Object.prototype.hasOwnProperty.call(fingerprints || {},
@@ -236,40 +279,99 @@ function isHistoricalDependencyCurrent(record, fingerprints) {
     return record?.historical_dependency_fingerprint === fingerprints.legacy_dependency_fingerprint &&
         fingerprints.legacy_holiday_semantics_compatible === true;
 }
-async function calculateHistoricalFingerprints({ scope, prodhlomenaModel = ProdhlomenaOrariaModel,
-    session = null, models = {}, holidayDependencyResolver = calculateHolidayDependencies }) {
+// Legacy writes remain available outside reconstructed periods. Include the
+// preceding-week window: an ordinary action month can affect a later reconstruction.
+async function assertLegacyRestWriteAllowed({ scope, dates, session, periodControlModel = PeriodControlModel }) {
+    const controls = await periodControlModel.find({ team: scope.team, company_kod: scope.company_kod,
+        ypokatasthma: scope.ypokatasthma, historical_reconstruction_status: 'COMPLETED' }).session(session).lean();
+    for (const control of controls) {
+        const window = dependencyWindow(control.period_start);
+        if (dates.some(value => {
+            const day = dateOnly(value);
+            return (day >= dateOnly(control.period_start) && day <= dateOnly(control.period_end)) ||
+                (window.start && day >= window.start && day <= window.end);
+        })) throw reconstructionError('REST_WORKFLOW_REQUIRED', 409,
+            'Η πράξη ΡΕΠΟ επηρεάζει ανακατασκευασμένη περίοδο και χρειάζεται ελεγχόμενη επανεκτίμηση. 1. Εκτελέστε νέα Αναζήτηση. 2. Χρησιμοποιήστε την προεπισκόπηση και επιβεβαίωση ΡΕΠΟ. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: REST_WORKFLOW_REQUIRED.');
+    }
+}
+async function calculateHistoricalFingerprints(args) {
+    return operationTiming.measure('fingerprints', () => calculateHistoricalFingerprintsCore(args));
+}
+async function calculateHistoricalFingerprintsCore({ scope, prodhlomenaModel = ProdhlomenaOrariaModel,
+    session = null, models = {}, holidayDependencyResolver = calculateHolidayDependencies,
+    measureRead = (name, work) => work(), requestReadCache = null, reuseSnapshotReads = true, transactionReadContext = null }) {
+    const callerMeasure = measureRead;
+    measureRead = (name, work) => operationTiming.measure(name, () => callerMeasure(name, work));
     const periodStart = dateOnly(scope.period_start), periodEnd = dateOnly(scope.period_end);
     const window = dependencyWindow(periodStart);
-    const rowLoads = [
+    // A transaction supplies a stable snapshot. SOURCE_FIELDS are a subset of
+    // RESULT_FIELDS; the dependency and period ranges are disjoint. Share only
+    // reads within this invocation, never across calls or before/after writes.
+    const reuseReads = reuseSnapshotReads && (session ? session.inTransaction?.() === true :
+        process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED !== 'false');
+    // The dependency window directly precedes the period. One fresh query
+    // reads their union in the same snapshot; split it without changing fields.
+    const rowLoads = reuseReads ? [
+        () => loadRows({ scope, start: window.start || periodStart, end: periodEnd,
+            fields: RESULT_FIELDS, prodhlomenaModel, session })
+    ] : [
         () => loadRows({ scope, start: periodStart, end: periodEnd, fields: SOURCE_FIELDS, prodhlomenaModel, session }),
         () => loadRows({ scope, start: window.start, end: window.end, fields: DEPENDENCY_FIELDS, prodhlomenaModel, session }),
         () => loadRows({ scope, start: periodStart, end: periodEnd, fields: RESULT_FIELDS, prodhlomenaModel, session })
     ];
     const loaded = [];
     if (session) {
-        for (const load of rowLoads) loaded.push(await load());
-    } else loaded.push(...await Promise.all(rowLoads.map((load) => load())));
-    const [sourceRows, dependencyRows, resultRows] = loaded;
+        for (const load of rowLoads) loaded.push(await measureRead('fp_daily_reads', load));
+    } else loaded.push(...await measureRead('fp_daily_reads', () => Promise.all(rowLoads.map((load) => load()))));
+    const sourceRows = reuseReads ? loaded[0].filter(row =>
+        +new Date(row.hmeromhnia) >= +periodStart) : loaded[0];
+    const dependencyRows = reuseReads ? loaded[0].filter(row =>
+        +new Date(row.hmeromhnia) < +periodStart) : loaded[1];
+    const resultRows = reuseReads ? sourceRows : loaded[2];
+    let companyQuery = (models.companyModel || models.companiesModel || CompaniesModel)
+        .findOne({ _id: scope.company_kod, team: scope.team }).select('apoysies_meionoyn_apodoxes');
+    if (session) companyQuery = companyQuery.session(session);
+    const payablePolicy = (await companyQuery.lean())?.apoysies_meionoyn_apodoxes !== false;
     const dependencyStart = window.start || periodStart;
-    const holidayRows = await loadRows({ scope, start: dependencyStart, end: periodEnd,
-        fields: ['_id', 'kodikos', 'hmeromhnia'], prodhlomenaModel, session });
-    const holiday = await holidayDependencyResolver({ scope, start: dependencyStart,
-        end: periodEnd, rows: holidayRows, models, session });
-    const legacyDependencyFingerprint = fingerprintRows(dependencyRows, DEPENDENCY_FIELDS, {
-        calculationSemanticsVersion: EMPLOYMENT_CALCULATION_SEMANTICS_VERSION
+    // These identities were just read in this invocation. Nothing survives it;
+    // each transactional before/after check still performs its own fresh reads.
+    const holidayRows = reuseReads ? [...dependencyRows, ...sourceRows]
+        .map(row => selectFields(row, ['_id', 'kodikos', 'hmeromhnia']))
+        .sort((left, right) => {
+            for (const field of ['kodikos', 'hmeromhnia', '_id']) {
+                const a = field === 'hmeromhnia' ? +new Date(left[field]) : String(left[field] || '');
+                const b = field === 'hmeromhnia' ? +new Date(right[field]) : String(right[field] || '');
+                if (a < b) return -1;
+                if (a > b) return 1;
+            }
+            return 0;
+        }) : await loadRows({ scope, start: dependencyStart, end: periodEnd,
+            fields: ['_id', 'kodikos', 'hmeromhnia'], prodhlomenaModel, session });
+    const holiday = await measureRead('fp_holiday_dependencies', () => holidayDependencyResolver({ scope, start: dependencyStart,
+        end: periodEnd, rows: holidayRows, models, session, measureRead, requestReadCache, reuseSnapshotReads, transactionReadContext }));
+    return measureRead('fp_hash_cpu', () => {
+        const legacyDependencyFingerprint = fingerprintRows(dependencyRows, DEPENDENCY_FIELDS, {
+            calculationSemanticsVersion: EMPLOYMENT_CALCULATION_SEMANTICS_VERSION
+        });
+        return Object.freeze({ dependency_window_start: window.start, dependency_window_end: window.end,
+            source_fingerprint: fingerprintRows(sourceRows, SOURCE_FIELDS),
+            legacy_dependency_fingerprint: legacyDependencyFingerprint,
+            dependency_fingerprint: crypto.createHash('sha256').update(JSON.stringify([legacyDependencyFingerprint, payablePolicy])).digest('hex'),
+            holiday_dependency_fingerprint: holiday.fingerprint,
+            legacy_holiday_semantics_compatible: holiday.legacy_compatible,
+            result_fingerprint: fingerprintRows(resultRows, RESULT_FIELDS) });
     });
-    return Object.freeze({ dependency_window_start: window.start, dependency_window_end: window.end,
-        source_fingerprint: fingerprintRows(sourceRows, SOURCE_FIELDS),
-        legacy_dependency_fingerprint: legacyDependencyFingerprint,
-        dependency_fingerprint: legacyDependencyFingerprint,
-        holiday_dependency_fingerprint: holiday.fingerprint,
-        legacy_holiday_semantics_compatible: holiday.legacy_compatible,
-        result_fingerprint: fingerprintRows(resultRows, RESULT_FIELDS) });
 }
 async function authorizeHistoricalReconstruction({ session: userSession, scope, reason, requestId,
-    confirmation, now = new Date(), periodControlModel = PeriodControlModel,
+    confirmation, transactionEvidence = null, now = new Date(), periodControlModel = PeriodControlModel,
     auditModel = LifecycleAuditModel, transactionRunner = transaction,
     fingerprintResolver = calculateHistoricalFingerprints }) {
+    if (transactionEvidence) {
+        if (!require('./crossPeriodRestReassessmentExecutionStore').isChunkRecorder(transactionEvidence))
+            throw reconstructionError('HISTORICAL_RECONSTRUCTION_EXECUTION_REQUIRED', 409,
+                'Η επανεκτίμηση σταμάτησε επειδή δεν επιβεβαιώθηκε η εγκεκριμένη πράξη ΡΕΠΟ. 1. Ανανεώστε την κατάσταση της περιόδου. 2. Ζητήστε έλεγχο από την υποστήριξη πριν επαναλάβετε. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: HISTORICAL_RECONSTRUCTION_EXECUTION_REQUIRED.');
+        transactionEvidence.assertScope(scope, requestId);
+    }
     const by = actor(userSession); const cleanReason = String(reason || '').trim();
     const cleanRequestId = String(requestId || '').trim();
     if (!cleanReason) throw reconstructionError('HISTORICAL_RECONSTRUCTION_REASON_REQUIRED', 400, 'Απαιτείται αιτιολογία ανακατασκευής.');
@@ -295,7 +397,9 @@ async function authorizeHistoricalReconstruction({ session: userSession, scope, 
         let staleDetails = null;
         if (current?.historical_reconstruction_status === 'COMPLETED') {
             const fingerprints = await fingerprintResolver({ scope, session: dbSession });
-            if (isHistoricalDependencyCurrent(current, fingerprints)) {
+            if (isHistoricalDependencyCurrent(current, fingerprints) &&
+                current.historical_source_fingerprint === fingerprints.source_fingerprint &&
+                current.historical_result_fingerprint === fingerprints.result_fingerprint) {
                 throw reconstructionError('HISTORICAL_RECONSTRUCTION_DEPENDENCY_CURRENT', 409,
                     'Η εξάρτηση της ανακατασκευασμένης περιόδου παραμένει τρέχουσα.');
             }
@@ -473,6 +577,6 @@ module.exports = { FINGERPRINT_VERSION, EMPLOYMENT_CALCULATION_SEMANTICS_VERSION
     SOURCE_FIELDS, DEPENDENCY_FIELDS, RESULT_FIELDS,
     dependencyWindow, fingerprintRows, projectionForHistoricalState, isPastDeadline,
     calculateHistoricalFingerprints, calculateHolidayDependencies,
-    isHistoricalDependencyCurrent,
+    isHistoricalDependencyCurrent, assertLegacyRestWriteAllowed,
     authorizeHistoricalReconstruction,
     completeHistoricalReconstruction, failHistoricalReconstruction, reconstructionError };

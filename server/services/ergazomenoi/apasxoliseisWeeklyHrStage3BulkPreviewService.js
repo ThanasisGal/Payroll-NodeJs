@@ -8,7 +8,6 @@ const { stableStringify, buildStage3InputFingerprint,
 const { assertDecisionAllowed } = require(
     './apasxoliseisWeeklyHrWorkflowStage3ResolutionService'
 );
-const { findStage1PeriodSlice } = require('./apasxoliseisStage1PeriodSliceService');
 const { assertHrSelectableLeaveCategory } = require(
     './apasxoliseisHrLeaveCategoryPolicyService'
 );
@@ -20,11 +19,11 @@ const PREVIEW_LOAD_CONCURRENCY = 8;
 const ALLOWED_CLASSIFICATIONS = new Set(['LEAVE', 'SICKNESS', 'ABSENCE', 'NON_WORK', 'REST_REPO']);
 const COMMAND_FIELDS = new Set([
     'ypokatasthma', 'period_start', 'period_end', 'final_classification',
-    'leave_category', 'items'
+    'leave_category', 'items', 'correction'
 ]);
 const ITEM_FIELDS = new Set([
     'employee_id', 'employee_kodikos', 'week_start', 'week_end', 'row_id',
-    'decision_date', 'expected_input_fingerprint', 'expected_stage3_version'
+    'decision_date', 'expected_input_fingerprint', 'expected_stage3_version', 'final_classification', 'leave_category'
 ]);
 
 function fail(code, message, statusCode = 400) {
@@ -64,7 +63,7 @@ function normalizeLeaveCategory(classification, value) {
     assertHrSelectableLeaveCategory(normalized);
     return normalized;
 }
-function normalizeItem(item, index) {
+function normalizeItem(item, index, classification, category) {
     strictFields(item, ITEM_FIELDS, 'STAGE3_BULK_ITEM_FIELDS_NOT_ALLOWED',
         `Η επιλεγμένη εγγραφή ${index + 1} περιέχει μη επιτρεπτά πεδία.`);
     const employeeId = text(item.employee_id);
@@ -79,6 +78,10 @@ function normalizeItem(item, index) {
         if (!mongoose.isValidObjectId(employeeId) || !mongoose.isValidObjectId(rowId)) {
             fail('INVALID_STAGE3_BULK_ROW_ID',
                 `Η επιλεγμένη εγγραφή ${index + 1} δεν έχει έγκυρα αναγνωριστικά.`);
+        }
+        if (item.final_classification !== undefined || item.leave_category !== undefined || classification === 'MIXED') {
+            base.final_classification = normalizeClassification(item.final_classification);
+            base.leave_category = normalizeLeaveCategory(base.final_classification, item.leave_category);
         }
         const expectedVersion = Number(item.expected_stage3_version);
         if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
@@ -109,7 +112,7 @@ function normalizeStage3BulkPreviewCommand(command = {}) {
     const periodEnd = date(command.period_end, 'period_end');
     if (periodStart > periodEnd) fail('INVALID_STAGE3_BULK_PERIOD',
         'Τα όρια της περιόδου δεν είναι έγκυρα.');
-    const classification = normalizeClassification(command.final_classification);
+    const classification = command.final_classification === 'MIXED' ? 'MIXED' : normalizeClassification(command.final_classification);
     const leaveCategory = normalizeLeaveCategory(classification, command.leave_category);
     if (!Array.isArray(command.items) || command.items.length === 0) {
         fail('STAGE3_BULK_ITEMS_REQUIRED', 'Δεν επιλέχθηκαν εγγραφές Stage 3.');
@@ -118,7 +121,8 @@ function normalizeStage3BulkPreviewCommand(command = {}) {
         fail('STAGE3_BULK_LIMIT_EXCEEDED',
             `Επιτρέπονται έως ${MAX_STAGE3_BULK_PREVIEW_ITEMS} επιλεγμένες εγγραφές.`);
     }
-    const items = command.items.map(normalizeItem);
+    if (command.correction === true && command.items.length !== 1) fail('BULK_CORRECTION_FORBIDDEN','Η διόρθωση επιτρέπεται μόνο για μία ημέρα.');
+    const items = command.items.map((item, index) => normalizeItem(item, index, classification, leaveCategory));
     const identities = new Set();
     for (const item of items) {
         if (item.input_error) continue;
@@ -129,25 +133,10 @@ function normalizeStage3BulkPreviewCommand(command = {}) {
     }
     return Object.freeze({ ypokatasthma, period_start: periodStart, period_end: periodEnd,
         final_classification: classification, leave_category: leaveCategory,
+        ...(command.correction === true ? {correction:true} : {}),
         items: Object.freeze(items) });
 }
 
-function stage1CurrentState(context = {}) {
-    const current = context.workflowState;
-    const sliceAttestation = context.upstream?.stage1_attestation_scope === 'PERIOD_SLICE';
-    const slice = sliceAttestation ? findStage1PeriodSlice(current?.stage1,
-        context.upstream?.stage1_period_start, context.upstream?.stage1_period_end) : null;
-    if (!current || (sliceAttestation ? slice?.status !== 'COMPLETED'
-        : current.stage1?.status !== 'COMPLETED')) fail('STAGE3_UPSTREAM_NOT_COMPLETED',
-        'Το Στάδιο 1 δεν είναι ολοκληρωμένο για το εφαρμοστέο πλαίσιο.', 409);
-    const effective = text(sliceAttestation
-        ? slice.effective_fingerprint || slice.completion_fingerprint
-        : current.stage1.effective_fingerprint || current.stage1.completion_fingerprint);
-    const authoritative = text(context.upstream?.stage1_current_fingerprint ||
-        context.upstream?.stage1_fingerprint);
-    if (!effective || effective !== authoritative) fail('STAGE3_UPSTREAM_STAGE1_STALE',
-        'Τα δεδομένα του Σταδίου 1 άλλαξαν. Κάντε νέα Αναζήτηση και επανελέγξτε την εβδομάδα.', 409);
-}
 function assertAuthoritativePreviewItem({ context, item, command }) {
     if (text(context.scope?.ypokatasthma) !== command.ypokatasthma ||
         dateKeyUtc(context.scope?.week_start) !== item.week_start ||
@@ -167,11 +156,12 @@ function assertAuthoritativePreviewItem({ context, item, command }) {
         fail('STAGE3_DATE_OUTSIDE_ACTIVE_PERIOD',
             'Η ημέρα ανήκει σε άλλη περίοδο και εμφανίζεται μόνο για πλαίσιο.', 409);
     }
-    assertDecisionAllowed(context, command.final_classification);
-    const pending = (context.lifecycle?.stages?.stage3?.pending_items || []).find((candidate) =>
+    const classification = item.final_classification || command.final_classification;
+    assertDecisionAllowed(context, classification);
+    const pending = (command.correction === true ? context.correction_options || [] : context.lifecycle?.stages?.stage3?.pending_items || []).find((candidate) =>
         String(candidate.row_id) === item.row_id && candidate.date === item.decision_date);
     if (!pending || !(pending.allowed_classifications || [])
-        .includes(command.final_classification)) fail('STAGE3_CLASSIFICATION_NOT_ALLOWED',
+        .includes(classification)) fail('STAGE3_CLASSIFICATION_NOT_ALLOWED',
         'Ο κοινός χαρακτηρισμός δεν επιτρέπεται για αυτή την εγγραφή.', 409);
     const currentFingerprint = buildStage3InputFingerprint(context).fingerprint;
     if (currentFingerprint !== item.expected_input_fingerprint) fail('STAGE3_INPUT_CHANGED',
@@ -180,7 +170,6 @@ function assertAuthoritativePreviewItem({ context, item, command }) {
         fail('STAGE3_VERSION_CONFLICT',
             'Η έκδοση του Σταδίου 3 άλλαξε. Κάντε νέα Αναζήτηση.', 409);
     }
-    stage1CurrentState(context);
     return pending;
 }
 function publicFailure(item, error) {
@@ -206,17 +195,18 @@ function canonicalFingerprintCommand({ command, requestScope, readyItems }) {
         scope: { team: text(requestScope.team), company_kod: text(requestScope.company_kod),
             ypokatasthma: command.ypokatasthma, period_start: command.period_start,
             period_end: command.period_end }, final_classification: command.final_classification,
-        leave_category: command.leave_category,
+        leave_category: command.leave_category, ...(command.correction === true ? {correction:true} : {}),
         items: readyItems.map((item) => ({ employee_id: item.employee_id,
             week_start: item.week_start, week_end: item.week_end, row_id: item.row_id,
             decision_date: item.decision_date,
             expected_input_fingerprint: item.expected_input_fingerprint,
-            expected_stage3_version: item.expected_stage3_version }))
+            expected_stage3_version: item.expected_stage3_version,
+            ...(item.final_classification ? {final_classification:item.final_classification, leave_category:item.leave_category} : {}) }))
             .sort((a, b) => `${a.employee_id}|${a.week_start}|${a.decision_date}|${a.row_id}`
                 .localeCompare(`${b.employee_id}|${b.week_start}|${b.decision_date}|${b.row_id}`)) };
 }
 async function buildWeeklyHrStage3BulkPreview({ command: rawCommand, requestScope = {},
-    loadAuthoritativeContext, leaveCategoryLabel = '', simulateSequential = false } = {}) {
+    loadAuthoritativeContext, leaveCategoryLabel = '', simulateSequential = false, loadConcurrency = PREVIEW_LOAD_CONCURRENCY } = {}) {
     if (typeof loadAuthoritativeContext !== 'function') fail(
         'STAGE3_BULK_CONTEXT_LOADER_REQUIRED',
         'Δεν είναι διαθέσιμη η ασφαλής προεπισκόπηση Stage 3.', 503);
@@ -230,11 +220,11 @@ async function buildWeeklyHrStage3BulkPreview({ command: rawCommand, requestScop
                 employee_kodikos: text(context.scope?.employee_kodikos) || item.employee_kodikos,
                 employee_name: text(context.employee_name), status: 'READY',
                 before: positiveClassification(context.row) || 'UNCLASSIFIED',
-                after: command.final_classification, outcome: 'APPLY' } };
+                after: item.final_classification || command.final_classification, outcome: 'APPLY' } };
         } catch (error) {
             return { valid: false, failure: publicFailure(item, error) };
         }
-    });
+    }, Math.max(1, Math.min(PREVIEW_LOAD_CONCURRENCY, Number(loadConcurrency) || 1)));
     if (simulateSequential && results.every((result) => result.valid)) {
         const simulations = new Map();
         const ordered = results.map((result, index) => ({ result, index })).sort((a, b) =>
@@ -249,7 +239,7 @@ async function buildWeeklyHrStage3BulkPreview({ command: rawCommand, requestScop
                 const simulation = simulations.get(weekKey);
                 const outcome = simulation.inspect(item);
                 Object.assign(item, outcome);
-                if (outcome.outcome === 'APPLY') simulation.apply(item, command);
+                if (outcome.outcome === 'APPLY') simulation.apply(item, {...command, final_classification:item.final_classification || command.final_classification, leave_category:item.final_classification ? item.leave_category : command.leave_category});
                 else {
                     item.after = outcome.automatic_classification;
                     item.explanation = 'Η ημέρα επιλύεται αυτόματα από προηγούμενες ' +

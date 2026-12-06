@@ -27,7 +27,12 @@ const refreshSource = frontend.slice(
     frontend.indexOf('async function refreshRepoTransferDecisions'),
     frontend.indexOf('async function submitRepoTransferDecision')
 );
-assert.strictEqual((refreshSource.match(/\bfetch\s*\(/g) || []).length, 1);
+const fetchSource = frontend.slice(frontend.indexOf('async function fetchRepoTransferDecisionRecords'),
+    frontend.indexOf('async function refreshRepoTransferDecisions'));
+assert.strictEqual((fetchSource.match(/\bfetch\s*\(/g) || []).length, 1);
+assert.strictEqual((refreshSource.match(/await fetchRepoTransferDecisionRecords\(params\)/g) || []).length, 1);
+assert.ok(refreshSource.includes('recordsPromise ? await recordsPromise'));
+assert.ok(!refreshSource.includes('fetch('));
 assert.ok(!refreshSource.includes('for (const group'));
 assert.ok(frontend.includes('APPROVE_PROPOSAL'));
 assert.ok(frontend.includes('REJECT_PROPOSAL'));

@@ -7,7 +7,8 @@ const express=require('express'),mongoose=require('mongoose'),{once}=require('no
 const dates=require('../../utils/date/mondaySundayWeek');
 const src=fs.readFileSync(require.resolve('./erganhController'),'utf8');
 const routes=fs.readFileSync(require.resolve('../../routes/usersRoute'),'utf8');
-const bind=(code,deps)=>Function(...Object.keys(deps),code)(...Object.values(deps));
+const { completeControllerDependencies } = require('../../../test/fixtures/erganhControllerSyntheticDependencies');
+const bind=(code,dependencies)=>{const deps=completeControllerDependencies(code,dependencies);return Function(...Object.keys(deps),code)(...Object.values(deps));};
 function section(a,b){const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert.ok(i>=0&&j>i,a);return src.slice(i,j);}
 function handler(name,deps){const i=src.indexOf('static '+name+' ='),j=src.indexOf('\n    static ',i+1);const s=src.slice(i,j);const end=s.lastIndexOf('};');return bind('return ('+s.slice(s.indexOf('=')+1,end+1).trim()+');',deps);}
 const clone=v=>v==null?v:JSON.parse(JSON.stringify(v));
@@ -58,7 +59,10 @@ async function start({snapshotType=null,finalized=false,badCard=false}={}){
  const rows=clone(store.rows),profiles=Object.fromEntries(rows.map(row=>[row.hmeromhnia,repo.getDailyRepoProfileInfo({row,resolveProfileForDate}).profile]));
  return {base,employee:f.employee,rows,histories:history,resolveProfileForDate,effectiveProfile:resolveProfileForDate('2026-06-07'),effectiveProfilesByDate:profiles,
  week:{start:new Date('2026-06-01'),end:new Date('2026-06-07'),startKey:'2026-06-01',endKey:'2026-06-07'},periodScope,companySettings:{},employmentDateScope:{employment_owned_dates:rows.map(r=>r.hmeromhnia),authoritative_date_set:rows.map(r=>r.hmeromhnia),context_only_dates:[]}};};
+ const nativeRequire=Module.createRequire(require.resolve('./erganhController'));
+ const syntheticPeriod={find:()=>q([{...periodScope,status:finalized?'FINALIZED':'OPEN'}])};
  const deps={...dates,...hooks,...lifecycle,...fingerprints,mongoose,console,
+ require:name=>name==='../../models/apasxoliseisPeriodControl'?syntheticPeriod:nativeRequire(name),
  ...require('../../services/ergazomenoi/apasxoliseisStage1DailyClassificationBulkService'),
  ...require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferAppliedProtectionService'),
  ...require('../../services/ergazomenoi/apasxoliseisOrphanResolutionPersistenceService'),
@@ -68,7 +72,7 @@ async function start({snapshotType=null,finalized=false,badCard=false}={}){
  assertReviewRowEmploymentDate:async({row})=>{assert.equal(row.kodikos,f.employee.kodikos);},
  orphanResolutionBoundaryTestOverrides:{loadOldRecord:async({id})=>clone(store.rows.find(r=>r._id===id)),
  assertEmploymentDate:async({row})=>{assert.equal(row.kodikos,f.employee.kodikos);},getPeriodAccess:periodAccess,periodFence:fence,loadAppliedProtection:async()=>({entriesByRowId:{}})},
- reviewErrorResponse:(error,...args)=>{if(!error.code)console.error('SYNTHETIC_ERROR',error.stack);return require('../../services/ergazomenoi/apasxoliseisReviewErrorPresentationService').reviewErrorResponse(error,...args);},
+ reviewErrorResponse:(error,...args)=>{if(!error.code||error.code==='ERR_ASSERTION')console.error('SYNTHETIC_ERROR',error.stack);return require('../../services/ergazomenoi/apasxoliseisReviewErrorPresentationService').reviewErrorResponse(error,...args);},
  weeklyHrApiError:(code,statusCode,message)=>Object.assign(new Error(message),{code,statusCode}),
  assertWeeklyHrWorkflowIndexesReady:async()=>{},loadWeeklyHrContext:weekly,
  ProdhlomenaOrariaModel:dailyModel,ProdhlomenaOrariaAuditModel:dailyAudit,

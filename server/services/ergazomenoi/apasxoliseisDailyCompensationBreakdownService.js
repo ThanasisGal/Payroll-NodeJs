@@ -8,6 +8,8 @@ const {
 } = require('./apasxoliseisCompanyPolicyRuleService');
 const { roundPayrollMoney } = require('../kinhseis/payrollMoneyService');
 
+const reviewNumbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+
 const POLICY_VERSION = 'daily-cumulative-compensation-breakdown:v2';
 const STATUS = Object.freeze({
     READY: 'READY',
@@ -41,6 +43,9 @@ function sumFields(row, fields) {
 
 function buildDailyCompensationBreakdown({
     row = {},
+    companySettings = {},
+    actualWorkMinutes = null,
+    absenceMinutes = null,
     companyKod = row.company_kod,
     atDate = row.hmeromhnia,
     paidHourlyRate = null,
@@ -152,14 +157,17 @@ function buildDailyCompensationBreakdown({
         )
     ];
 
+    const payable = reviewNumbers.buildPayableResult(row, { companySettings, actualWorkMinutes, absenceMinutes });
+    const paidAbsenceHours = payable?.paidAbsenceHours || 0;
     const baseWorkAmount = paidRate === null ? null : money(actualWorkHours * paidRate);
+    const paidAbsenceAmount = paidRate === null ? null : money(paidAbsenceHours * paidRate);
     const premiumAmounts = components.map((item) => item.premiumAmount);
     const premiumTotalAmount = premiumAmounts.some((value) => value === null)
         ? null
         : money(premiumAmounts.reduce((total, value) => total + value, 0));
     const grossWorkAmount = baseWorkAmount === null || premiumTotalAmount === null
         ? null
-        : money(baseWorkAmount + premiumTotalAmount);
+        : money((payable?.paidAbsenceHours > 0 ? payable.payableHours * paidRate : baseWorkAmount) + premiumTotalAmount);
     const hasBlockingReason = reasons.length > 0;
     const verificationStatus = [STATUS.PARTIALLY_VERIFIED, STATUS.UNVERIFIED].includes(
         facts.cardVerificationStatus
@@ -169,6 +177,7 @@ function buildDailyCompensationBreakdown({
 
     return Object.freeze({
         policyVersion: POLICY_VERSION,
+        payable,
         ...((actualWorkHours > 0 && paidRate === null ||
             (nightHours > 0 || holidayWorkHours > 0) && legalRate === null) ? {
             calculation_executed: true, all_results_documented: false,
@@ -196,6 +205,7 @@ function buildDailyCompensationBreakdown({
         components,
         amounts: {
             baseActualWorkAmount: hasBlockingReason ? null : baseWorkAmount,
+            paidAbsenceAmount: hasBlockingReason ? null : paidAbsenceAmount,
             premiumTotalAmount: hasBlockingReason ? null : premiumTotalAmount,
             grossWorkAmount: hasBlockingReason ? null : grossWorkAmount
         },

@@ -1,6 +1,9 @@
 'use strict';
 
-const { test } = require('node:test');
+const { test, before, after, mock } = require('node:test');
+before(() => require('../../../test/fixtures/forbidRealSettlementMongo').forbidRealSettlementMongo(mock));
+after(() => mock.restoreAll());
+const { completeControllerDependencies } = require('../../../test/fixtures/erganhControllerSyntheticDependencies');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const dates = require('../../utils/date/mondaySundayWeek');
@@ -14,7 +17,10 @@ const { resolveDailyActualWorkFacts } = require('../../services/ergazomenoi/apas
 const { assertErganiResultsCurrent } = require('../../services/ergazomenoi/erganiResultFreshnessService');
 const source = fs.readFileSync(require.resolve('./erganhController'), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-const compile = (body, dependencies) => Function(...Object.keys(dependencies), body)(...Object.values(dependencies));
+const compile = (body, dependencies) => {
+    const deps = completeControllerDependencies(body, dependencies);
+    return Function(...Object.keys(deps), body)(...Object.values(deps));
+};
 const profile = { hmeres_ergasias_ebdomadas: 5, typos_apasxolhshs: '0',
     pososto_prosayxhshs_6hs_hmeras: 40 };
 const ownershipPeriod = { period_start: '2026-09-01', period_end: '2026-09-30' };
@@ -35,7 +41,7 @@ function leaveRows() {
         effective_sixth_day_rate: 40 }));
 }
 function query(value) {
-    return { select() { return this; }, sort() { return this; }, lean: async () => value };
+    return { select() { return this; }, sort() { return this; }, session() { return this; }, lean: async () => value };
 }
 function request() {
     return { query: {}, body: { scopes: [scope], ypokatasthma: '0000' },
@@ -44,6 +50,9 @@ function request() {
 const common = {
     weeklyHrStage2LifecycleProfileFromRow: compile(section('function weeklyHrStage2LifecycleProfileFromRow(',
         'function resolveWeeklyHrSearchDailyProfile(') + '; return weeklyHrStage2LifecycleProfileFromRow;', {}), ...dates, ...period, buildWeeklyHrLifecycleProjection,
+    ProdhlomenaOrariaAuditModel: { find: () => query([]) },
+    ApasxoliseisWeeklyHrWorkflowAuditModel: { find: () => query([]) },
+    ApasxoliseisRestReassessmentAuditModel: { find: () => query([]) },
     mongoose: { trusted: value => value } };
 
 function exportLifecycle(rows, lifecycleEmployee = employee) {

@@ -94,7 +94,7 @@ assert.match(saveSource,
 assert.match(saveSource,
     /draftsToSave\.some\(\(\[rowId\]\)[\s\S]*?affectedKeys\.add\(key\)/);
 assert.match(saveSource,
-    /const failed = Number\(result\.failed_count \|\| 0\)[\s\S]*?icon: failed \? 'warning' : 'success'/);
+    /const failed = Number\(result\.failed_count \|\| 0\)[\s\S]*?icon: failed \|\| result\.reassessment_pending \? 'warning' : 'success'/);
 assert.match(saveSource,
     /await refreshWeeklyHrStage1Scope\(affectedScope\)/);
 

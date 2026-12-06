@@ -1,4 +1,6 @@
 /* Only the day-characterization and bulk-characterization leave categories. */
+#weeklyHrStage3Container .proposal-dropdown,
+.stage3-correction-editor .proposal-dropdown,
 #weeklyHrStage1DayEditor .proposal-dropdown,
 .employment-review-swal-popup .proposal-dropdown:has(> #weeklyHrBulkLeaveCategory) {
     display: grid;
@@ -7,6 +9,8 @@
     width: 100%;
     min-width: 0;
 }
+#weeklyHrStage3Container .proposal-dropdown > select,
+.stage3-correction-editor .proposal-dropdown > select,
 #weeklyHrStage1DayEditor .proposal-dropdown > #weeklyHrStage1DrawerLeaveCategory,
 .employment-review-swal-popup .proposal-dropdown > #weeklyHrBulkLeaveCategory {
     grid-area: 1 / 1;
@@ -19,6 +23,8 @@
     appearance: none;
     cursor: pointer;
 }
+#weeklyHrStage3Container .proposal-dropdown-label,
+.stage3-correction-editor .proposal-dropdown-label,
 #weeklyHrStage1DayEditor .proposal-dropdown-label,
 .employment-review-swal-popup .proposal-dropdown:has(> #weeklyHrBulkLeaveCategory) .proposal-dropdown-label {
     grid-area: 1 / 1;
@@ -32,7 +38,7 @@
     pointer-events: none;
 }
 #weeklyHrStage1DayEditor .proposal-dropdown:has(select:disabled) { opacity: .65; }
-:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options) {
+:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options, #weekly-hr-stage3-options) {
     position: fixed;
     inset: auto;
     margin: 0;
@@ -53,7 +59,7 @@
     line-height: 1.4;
     box-shadow: 0 .3rem 1rem #0003;
 }
-:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options) [role=option] {
+:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options, #weekly-hr-stage3-options) [role=option] {
     box-sizing: border-box;
     min-height: var(--proposal-option-height, 2.6rem);
     padding: .5rem .65rem;
@@ -61,15 +67,81 @@
     overflow-wrap: anywhere;
     cursor: pointer;
 }
-:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options) [aria-selected=true] { background: #e6eee8; font-weight: 600; }
-:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options) .proposal-option-active {
+:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options, #weekly-hr-stage3-options) [aria-selected=true] { background: #e6eee8; font-weight: 600; }
+:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options, #weekly-hr-stage3-options) .proposal-option-active {
     outline: 2px solid #315a87;
     outline-offset: -2px;
     background: #d1e7dd;
 }
-:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options) [aria-disabled=true] { color: #68736d; cursor: default; }
+:is(#weekly-hr-day-leave-options, #weekly-hr-bulk-leave-options, #weekly-hr-stage3-options) [aria-disabled=true] { color: #68736d; cursor: default; }
 
 .employment-review-swal-popup .proposal-dropdown:has(> #weeklyHrBulkLeaveCategory) .proposal-dropdown-label {
     font-size: clamp(.85rem, calc(.8125rem + .15625vw), 1rem);
     text-align: start;
+}
+
+:is(#weeklyHrStage3Container, .stage3-correction-editor) .proposal-dropdown-label { font-size: clamp(.85rem, calc(.8125rem + .15625vw), 1rem); text-align: start; }
+
+/* The same controls inside the existing weekly review Swal. */
+.stage3-week-modal .proposal-dropdown { display:grid; grid-template-columns:minmax(0,1fr); position:relative; width:100%; min-width:0; }
+.stage3-week-modal .proposal-dropdown > select { grid-area:1/1; width:100%; min-width:0; min-height:36px; color:transparent; appearance:none; cursor:pointer; }
+.stage3-week-modal .proposal-dropdown-label { grid-area:1/1; align-self:center; padding:.375rem 2.25rem .375rem .75rem; font-size:max(.85rem,1em); pointer-events:none; overflow-wrap:anywhere; }
+.employment-review-swal-container > .swal2-popup.employment-review-swal-popup.employment-review-stage3-week-popup { width:min(1300px, 95vw) !important; max-width:95vw !important; max-height:calc(100dvh - 1rem); }
+.employment-review-stage3-week-popup .swal2-html-container { min-height:0; max-height:calc(100dvh - 9rem); overflow:auto; margin:1rem .75rem; }
+.stage3-week-modal { text-align:start; font-size:clamp(.85rem,.8rem + .1vw,1rem); }
+.stage3-week-modal .stage3-decisions-table-wrapper { overflow:auto; }
+.stage3-week-modal .weekly-hr-stage3-decisions-table { min-width:64rem; }
+.stage3-week-modal .stage3-decision-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:.35rem; }
+@layer application-buttons {
+.stage3-week-modal .stage3-decision-actions > button { width:100% !important; min-width:0 !important; max-width:100% !important; white-space:nowrap !important; font-size:.85rem !important; }
+}
+
+/* Only the pending-day badge in the weekly Stage 3 dialog. */
+.stage3-week-modal .weekly-hr-stage3-decisions-table .stage3-decision-item > td:nth-child(2) > .badge {
+    display:inline-block;
+    box-sizing:border-box;
+    max-width:100%;
+    font-size:11.5px !important;
+    line-height:1.15;
+    padding:2px 4px !important;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    vertical-align:middle;
+}
+
+/* Keep the compact columns; give only classification its own readable space. */
+.stage3-week-modal .weekly-hr-stage3-decisions-table { width:calc(64rem * .87 / 1.01 + 22rem); min-width:calc(64rem * .87 / 1.01 + 22rem); }
+.stage3-week-modal .stage3-col-select { width:calc(64rem * .03 / 1.01); }
+.stage3-week-modal .stage3-col-date { width:calc(64rem * .12 / 1.01); }
+.stage3-week-modal .stage3-col-day { width:calc(64rem * .06 / 1.01); }
+.stage3-week-modal :is(.stage3-col-day-status,.stage3-col-declared,.stage3-col-actual) { width:calc(64rem * .09 / 1.01); }
+.stage3-week-modal .stage3-col-reason { width:calc(64rem * .16 / 1.01); }
+.stage3-week-modal .stage3-col-classification { width:22rem; }
+.stage3-week-modal .stage3-col-action { width:calc(64rem * .23 / 1.01); }
+.stage3-week-modal .weekly-hr-stage3-decisions-table :is(th,td):nth-child(3) { text-align:center; white-space:nowrap; }
+.stage3-week-modal .stage3-decision-classification .proposal-dropdown-label { white-space:nowrap; overflow-wrap:normal; }
+.stage3-week-modal .proposal-dropdown:has(> select.d-none) { display:none; }
+
+/* Stage 3 guidance stays in the dialog's focus scope and above its stacking context. */
+#employmentReviewGuidancePopover[data-stage3-modal-guidance] { inset:auto; margin:0; }
+
+#stage3ReadOnlyWeekModal .modal-dialog { width:min(1250px,95vw); max-width:95vw; }
+#stage3ReadOnlyWeekModal .modal-content { max-height:calc(100dvh - 2rem); }
+#stage3ReadOnlyWeekModal table { min-width:48rem; font-size:clamp(.85rem,.8rem + .1vw,1rem); }
+#stage3ReadOnlyWeekModal :is(th,td) { vertical-align:middle; }
+
+/* Keep the complete option text in the menu and tooltip, within field bounds. */
+#weeklyHrStage3Container .proposal-dropdown-label,
+.stage3-correction-editor .proposal-dropdown-label,
+#weeklyHrStage1DayEditor .proposal-dropdown-label,
+.employment-review-swal-popup .proposal-dropdown:has(> #weeklyHrBulkLeaveCategory) .proposal-dropdown-label,
+.stage3-week-modal .stage3-decision-classification .proposal-dropdown-label,
+.stage3-week-modal .proposal-dropdown-label {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    overflow-wrap: normal;
+    text-overflow: ellipsis;
 }

@@ -15,7 +15,7 @@ const { normalizeStage3BulkPreviewCommand,
 
 const APPLY_FIELDS = new Set([
     'ypokatasthma', 'period_start', 'period_end', 'final_classification', 'leave_category',
-    'items', 'bulk_request_id', 'expected_preview_fingerprint', 'reason_or_notes'
+    'items', 'bulk_request_id', 'expected_preview_fingerprint', 'reason_or_notes', 'correction'
 ]);
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{7,99}$/;
 
@@ -42,7 +42,7 @@ function normalizeStage3BulkApplyCommand(raw = {}) {
     const preview = normalizeStage3BulkPreviewCommand({ ypokatasthma: raw.ypokatasthma,
         period_start: raw.period_start, period_end: raw.period_end,
         final_classification: raw.final_classification, leave_category: raw.leave_category,
-        items: raw.items });
+        items: raw.items, ...(raw.correction === true ? {correction:true} : {}) });
     const malformedItem = preview.items.find((item) => item.input_error);
     if (malformedItem) throw malformedItem.input_error;
     const bulkRequestId = text(raw.bulk_request_id);
@@ -60,20 +60,21 @@ function normalizeStage3BulkApplyCommand(raw = {}) {
 function previewCommand(command) {
     return { ypokatasthma: command.ypokatasthma, period_start: command.period_start,
         period_end: command.period_end, final_classification: command.final_classification,
-        leave_category: command.leave_category, items: command.items };
+        leave_category: command.leave_category, items: command.items, ...(command.correction === true ? {correction:true} : {}) };
 }
 function semanticCommand(command, requestScope, actor = {}) {
     return { contract: 'weekly-hr-stage3-bulk-apply:v1',
         scope: { team: text(requestScope.team), company_kod: text(requestScope.company_kod),
             ypokatasthma: command.ypokatasthma, period_start: command.period_start,
             period_end: command.period_end }, final_classification: command.final_classification,
-        leave_category: command.leave_category, reason_or_notes: command.reason_or_notes,
+        leave_category: command.leave_category, reason_or_notes: command.reason_or_notes, ...(command.correction === true ? {correction:true} : {}),
         actor: { id: text(actor.user_id || actor.userId), name: text(actor.user_name || actor.userName),
             role: text(actor.role) }, items: command.items.map((item) => ({
             employee_id: item.employee_id, week_start: item.week_start,
             week_end: item.week_end, row_id: item.row_id, decision_date: item.decision_date,
             expected_input_fingerprint: item.expected_input_fingerprint,
-            expected_stage3_version: item.expected_stage3_version
+            expected_stage3_version: item.expected_stage3_version,
+            ...(item.final_classification ? {final_classification:item.final_classification,leave_category:item.leave_category} : {})
         })).sort(compareItems) };
 }
 function compareItems(a, b) {
@@ -246,12 +247,15 @@ async function inspectStage3BulkIdempotency({ command: rawCommand, requestScope 
     return idempotentResult(expectedChildren, prior);
 }
 async function applyWeeklyHrStage3Bulk({ command: rawCommand, requestScope = {}, actor: rawActor,
-    runAtomic, loadAuthoritativeContext, resolveOne, auditModel = AuditModel } = {}) {
+    runAtomic, loadAuthoritativeContext, resolveOne, auditModel = AuditModel, batchExecution = null } = {}) {
     const command = normalizeStage3BulkApplyCommand(rawCommand);
     const actor = normalizeActor(rawActor);
     if (typeof runAtomic !== 'function' || typeof loadAuthoritativeContext !== 'function' ||
         typeof resolveOne !== 'function') fail('STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE',
         'Δεν είναι διαθέσιμη η ασφαλής μαζική εφαρμογή Stage 3.', 503);
+    if (batchExecution && (typeof batchExecution.begin !== 'function' || typeof batchExecution.committed !== 'function'))
+        fail('STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE',
+            'Η μαζική πράξη δεν ξεκίνησε επειδή δεν επιβεβαιώθηκε η ασφαλής καταγραφή της επιλογής. Δεν αποθηκεύτηκε αλλαγή. 1. Ανανεώστε την προεπισκόπηση. 2. Επικοινωνήστε με την υποστήριξη αν επαναληφθεί. Κωδικός αναφοράς: STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE.', 503);
     const ordered = [...command.items].sort(compareItems);
     return runAtomic(async (envelope) => {
         const session = envelope?.session || envelope;
@@ -259,11 +263,14 @@ async function applyWeeklyHrStage3Bulk({ command: rawCommand, requestScope = {},
         const priorResult = await inspectStage3BulkIdempotency({ command, requestScope,
             actor, auditModel, session });
         if (priorResult) return priorResult;
-        const initialByRow = new Map();
-        const preview = await buildWeeklyHrStage3BulkPreview({ command: previewCommand(command),
+        const initialByRow = new Map(), validatedContexts = new Map();
+        let firstValidatedContext = null;
+        const preview = await buildWeeklyHrStage3BulkPreview({ command: previewCommand(command), loadConcurrency: 1,
             requestScope, loadAuthoritativeContext: async (item) => {
                 const context = await loadAuthoritativeContext(item, command, { session });
                 initialByRow.set(item.row_id, daySnapshot(context));
+                validatedContexts.set(item.row_id, context);
+                if (item.row_id === ordered[0].row_id) firstValidatedContext = context;
                 return context;
             } });
         if (!preview.can_apply) invalidBatch(preview);
@@ -273,15 +280,28 @@ async function applyWeeklyHrStage3Bulk({ command: rawCommand, requestScope = {},
                 { applied_count: 0, invalid_items: [] });
         }
 
+        // Server-only journal hook: one approval/fence for the exact validated set.
+        // No route supplies it until the coordinator's aggregate proof is implemented.
+        if (batchExecution && !session?.inTransaction?.()) fail('STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE',
+            'Η μαζική αποθήκευση σταμάτησε επειδή δεν είναι διαθέσιμη ασφαλής συναλλαγή. Δεν αποθηκεύτηκε αλλαγή. 1. Ανανεώστε τη σελίδα. 2. Επικοινωνήστε με την υποστήριξη. Κωδικός αναφοράς: STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE.', 503);
+        const binding = batchExecution ? await batchExecution.begin({ session, command, actor,
+            expectedChildren, contexts: validatedContexts, preview }) : null;
+        const collectedAudits = [];
         const results = []; const finalWeeks = new Map();
         const appliedByWeek = new Map();
         for (const entry of expectedChildren) {
-            const current = await loadAuthoritativeContext(entry.item, command, { session });
+            // The first context was just validated in this same transaction,
+            // before any business write. Later items must observe our prior writes.
+            const current = firstValidatedContext ||
+                await loadAuthoritativeContext(entry.item, command, { session });
+            firstValidatedContext = null;
             const weekKey = `${entry.item.employee_id}|${entry.item.week_start}|${entry.item.week_end}`;
             const appliedInWeek = appliedByWeek.get(weekKey) || [];
             const automatic = sameBatchAutomaticResolution({ entry, current,
                 initial: initialByRow.get(entry.item.row_id), appliedInWeek });
             let result;
+            if (batchExecution && automatic) fail('STAGE3_BULK_VALIDATION_FAILED',
+                'Οι επιλεγμένες ημέρες δεν μπορούν να λάβουν όλες τον χαρακτηρισμό που ζητήσατε με αυτόν τον συνδυασμό. Η μαζική πράξη ακυρώθηκε και δεν αποθηκεύτηκε αλλαγή. 1. Κάντε νέα προεπισκόπηση. 2. Επιλέξτε συμβατές ημέρες. Κωδικός αναφοράς: STAGE3_BULK_VALIDATION_FAILED.', 409);
             if (automatic) {
                 result = await auditSameBatchAutomaticResolution({ entry, command,
                     current, resolution: automatic, appliedInWeek, actor,
@@ -292,11 +312,24 @@ async function applyWeeklyHrStage3Bulk({ command: rawCommand, requestScope = {},
                     automatic_classification: automatic.classification,
                     stage3_version: result.stage3_version });
             } else {
-                result = await resolveOne({ item: entry.item, command, current, actor,
+                const itemCommand = entry.item.final_classification ? {...command, final_classification:entry.item.final_classification, leave_category:entry.item.leave_category} : command;
+                result = await resolveOne({ item: entry.item, command:itemCommand, current, actor,
                     request_id: entry.request_id, command_identity: entry.command_identity,
                     expected_input_fingerprint: buildStage3InputFingerprint(current).fingerprint,
                     expected_stage3_version: Number(current.upstream?.stage3_version || 0),
-                    envelope });
+                    envelope,
+                    phase1Execution: batchExecution ? {
+                        begin: async actualSession => {
+                            if (actualSession !== session) throw new Error('EXECUTION_SESSION_MISMATCH');
+                            return { ...envelope, ...(binding?.envelopes?.get(entry.item.row_id) || {}), session };
+                        },
+                        committed: async (itemBinding, actualSession, audit) => {
+                            if (actualSession !== session || itemBinding.session !== session ||
+                                !audit?._id || String(audit.prodhlomena_oraria_id) !== entry.item.row_id ||
+                                audit.final_classification !== itemCommand.final_classification) throw new Error('EXECUTION_EVIDENCE_UNVERIFIED');
+                            collectedAudits.push(audit);
+                        }
+                    } : null });
                 appliedInWeek.push({ item: entry.item, request_id: entry.request_id, result });
                 appliedByWeek.set(weekKey, appliedInWeek);
                 results.push({ row_id: entry.item.row_id,
@@ -305,7 +338,7 @@ async function applyWeeklyHrStage3Bulk({ command: rawCommand, requestScope = {},
             }
             finalWeeks.set(weekKey, result);
         }
-        return { applied_count: results.filter((item) => item.status === 'APPLIED').length,
+        const result = { applied_count: results.filter((item) => item.status === 'APPLIED').length,
             auto_satisfied_count: results.filter((item) =>
                 item.status === 'AUTO_SATISFIED').length,
             employee_count: new Set(ordered.map((item) => item.employee_id)).size,
@@ -313,6 +346,11 @@ async function applyWeeklyHrStage3Bulk({ command: rawCommand, requestScope = {},
                 result.stage3_status === 'COMPLETED').length,
             remaining_stage3_count: [...finalWeeks.values()].reduce((sum, result) =>
                 sum + Number(result.remaining_count || 0), 0), idempotent: false, results };
+        if (batchExecution) {
+            if (collectedAudits.length !== expectedChildren.length) throw new Error('EXECUTION_EVIDENCE_UNVERIFIED');
+            await batchExecution.committed({ binding, session, command, actor, audits: collectedAudits, result });
+        }
+        return result;
     });
 }
 

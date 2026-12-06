@@ -6,6 +6,7 @@
 // Legacy immutable boundaries are explicitly NOT rewritten by this service.
 const crypto = require('node:crypto');
 const mongoose = require('mongoose');
+const SaveTiming = require('../../utils/ergazomenoi/employeeSaveTiming');
 const W = require('./employeeEmploymentProfileWriter');
 const Row = require('./employeeHistoryRowApprovalService');
 const B = require('./employeeApprovedHistoryImmutableBoundaryService');
@@ -302,6 +303,9 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         return query.select('+history_reference_fence').session(session).lean();
     }
     async function state(req, session) {
+        const stage = 'state.' + SaveTiming.stateNumber();
+        const stopState = SaveTiming.start(stage);
+        try {
         const actorUserId = req.session?.userId, employeeId = req.params?.id;
         let team;
         try { team = require('../userTeamScopeService').normalizeRequiredUserTeam(req.session?.userTeam); }
@@ -309,14 +313,17 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         const company_kod = req.session?.companyInUse;
         if (![actorUserId,employeeId,company_kod].every(v => typeof v === 'string' && /^[0-9a-f]{24}$/i.test(v)) ||
             typeof team !== 'string' || !team.trim() || !req.sessionID) throw blocked('SCOPE',403);
-        const currentEmployee = await d.employeeModel.findOne({ _id: employeeId, team, company_kod })
-            .select('+employee_profile_mutation_sequence').session(session).lean();
+        const currentEmployee = await SaveTiming.measure(stage + '.employee', () =>
+            d.employeeModel.findOne({ _id: employeeId, team, company_kod })
+                .select('+employee_profile_mutation_sequence').session(session).lean());
         if (!currentEmployee) throw blocked('NOT_FOUND',404);
         const scope = { team, company_kod, kodikos: currentEmployee.kodikos };
-        await authorizeEmployeeMaintenance({ actorUserId, employeeId, scope,
-            current: currentEmployee, session, userModel:d.userModel, privilegeModel:d.privilegeModel });
-        const completeHistoryRows = await readHistory(scope, session);
+        await SaveTiming.measure(stage + '.authorization', () => authorizeEmployeeMaintenance({ actorUserId, employeeId, scope,
+            current: currentEmployee, session, userModel:d.userModel, privilegeModel:d.privilegeModel }));
+        const completeHistoryRows = await SaveTiming.measure(stage + '.history', () => readHistory(scope, session));
+        const stopApprovals = SaveTiming.start(stage + '.approvals');
         let approvedHistoryDecisions, atomicBoundaryAudits, archiveAudits = [];
+        try {
         if (groupedAuditReads) {
             ({ approvedHistoryDecisions, atomicBoundaryAudits, archiveAudits = [] } = await require('./employeeHistoryMaintenanceApprovalService')
                 .loadMaintenanceApprovalInput({ scope, currentEmployee }, d.auditModel, session));
@@ -324,7 +331,11 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             approvedHistoryDecisions = await d.decisionsLoader({ scope, currentEmployee }, d.auditModel, session);
             atomicBoundaryAudits = await d.atomicAuditsLoader({ scope, currentEmployee }, d.auditModel, session);
         }
+        } finally { stopApprovals(); }
         let protectedReferenceSummary = {};
+        const previousChecks = SaveTiming.referenceCount();
+        const stopReferences = SaveTiming.start(stage + '.references');
+        try {
         const references = require('./employeeHistoryReferenceAuditService');
         if (d.referenceChecker === references.findHistoryIdReferences &&
             typeof references.findHistoryIdReferenceSummary === 'function') {
@@ -335,8 +346,10 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                 protectedReferenceSummary[id(row)] = await d.referenceChecker({ connection:d.connection,
                     historyIds:[id(row)], session });
         }
+        } finally { stopReferences(SaveTiming.referenceCount() - previousChecks); }
         return { scope, currentEmployee, completeHistoryRows, approvedHistoryDecisions, atomicBoundaryAudits, archiveAudits, protectedReferenceSummary,
             actorUserId, employeeId };
+        } finally { stopState(); }
     }
     async function prepare(input, request, session, options = {}) {
         let inspected, inspectionProof;
@@ -363,8 +376,8 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         const from = request.effectiveFrom;
         const period = { from, to:request.kind === 'NEW_CHANGE'
             ? null : day(original[C.END]) };
-        const protection = await d.periodProtection({ input, period, session, dependencies: d,
-            preserveOriginal: true });
+        const protection = await SaveTiming.measure('preparation.period_protection', () =>
+            d.periodProtection({ input, period, session, dependencies: d, preserveOriginal: true }));
         // Keep the completed pure inspection only while its FULL typed evidence
         // and request are unchanged. This is call-local, never a request cache.
         // Period protection is still freshly read and checked; commit retains
@@ -456,8 +469,8 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
     }
     async function commit(req,change,input,plan,session,employeeSave = false) {
             if (plan.missingFields?.length || !plan.protectionProof) throw blocked('NEW_TERMS_INCOMPLETE');
-            await W.acquireEmployeeMutationFence({ filter:input.scope, employeeId:input.employeeId,
-                employeeModel:d.employeeModel, session, notFoundCode:'EMPLOYEE_APPROVED_ATOMIC_STALE' });
+            await SaveTiming.measure('mongo.employee_fence', () => W.acquireEmployeeMutationFence({ filter:input.scope, employeeId:input.employeeId,
+                employeeModel:d.employeeModel, session, notFoundCode:'EMPLOYEE_APPROVED_ATOMIC_STALE' }));
             const afterFence = await state(req,session);
             const old = input.currentEmployee, current = afterFence.currentEmployee;
             const withoutFence = { ...current };
@@ -470,23 +483,23 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                 !equal(afterFence.atomicBoundaryAudits,input.atomicBoundaryAudits) ||
                 !equal(afterFence.protectedReferenceSummary,input.protectedReferenceSummary))
                 throw blocked('CONCURRENT_CHANGE');
-            await claimUnchangedHistoryReferences({ historyRows: input.completeHistoryRows,
-                scope:input.scope, historyModel:d.historyModel, session });
+            await SaveTiming.measure('mongo.reference_fences', () => claimUnchangedHistoryReferences({ historyRows: input.completeHistoryRows,
+                scope:input.scope, historyModel:d.historyModel, session }));
             if (plan.edition) await require('./employeeHistorySettlementReferenceEvidence').claimReferenceEvidence(
                 d.connection,plan.correction.referenceEvidence,session,plan.sourceFingerprint);
             // Claim the company period sequence before accepting absent
             // period controls: Mongo snapshot reads are not predicate locks.
-            await d.claimCompanyPeriod({connection:d.connection,scope:input.scope,session});
+            await SaveTiming.measure('mongo.company_fence', () => d.claimCompanyPeriod({connection:d.connection,scope:input.scope,session}));
             // Claim the *raw BSON* protection documents. The initial OPEN
             // observation alone is not a concurrency guarantee.
-            await d.claimPeriodProtection({ protection:plan.protectionProof,
-                connection:d.connection, session });
-            if (!(await d.auditReady()))
+            await SaveTiming.measure('mongo.period_fences', () => d.claimPeriodProtection({ protection:plan.protectionProof,
+                connection:d.connection, session }));
+            if (!(await SaveTiming.measure('mongo.audit_ready', () => d.auditReady())))
                 throw blocked('AUDIT_UNAVAILABLE',503);
             const before = input.completeHistoryRows.find(row => id(row) === plan.targetId);
             if (plan.targetPatch) {
-                const patched = await d.historyModel.updateOne({ ...input.scope, _id:before._id },
-                    { $set:plan.targetPatch }, { session, runValidators:true, timestamps:false });
+                const patched = await SaveTiming.measure('mongo.history_update', () => d.historyModel.updateOne({ ...input.scope, _id:before._id },
+                    { $set:plan.targetPatch }, { session, runValidators:true, timestamps:false }), 1);
                 if (patched.matchedCount !== 1) throw blocked('TARGET_STALE');
             }
             // For a NEW_CHANGE there is intentionally no updateOne against
@@ -499,19 +512,19 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                     aa_eggrafhs:String(seq).padStart(4,'0') };
                 const document = d.buildHistoryDocument(d.historyModel,row);
                 await document.validate?.();
-                const inserted = await d.historyModel.create([document],{ session });
+                const inserted = await SaveTiming.measure('mongo.history_insert', () => d.historyModel.create([document],{ session }), 1);
                 if (inserted.length !== 1) throw blocked('INSERT_FAILED');
                 newId=String(inserted[0]._id);
             }
-            const written = await d.employeeModel.updateOne({ ...input.scope, _id:input.employeeId },
-                { $set:plan.employeePatch }, { session, runValidators:true });
+            const written = await SaveTiming.measure('mongo.employee_update', () => d.employeeModel.updateOne({ ...input.scope, _id:input.employeeId },
+                { $set:plan.employeePatch }, { session, runValidators:true }), 1);
             if (written.matchedCount !== 1) throw blocked('EMPLOYEE_STALE');
             // This intermediate snapshot supplies ONLY physical History to the
             // receipt. Reauthorizing and loading Employee/approvals/references
             // here produced unused results. Keep the same transactional History
             // read, then the full independent state AFTER audit persistence:
             // it verifies every planned write and the new immutable boundary.
-            const historyForAudit = await readHistory(input.scope,session);
+            const historyForAudit = await SaveTiming.measure('mongo.history_for_audit', () => readHistory(input.scope,session));
             const committedSuccessor = plan.nextRow && historyForAudit
                 .find(row => id(row) === newId);
             const immutableBoundary = plan.virtualClose && B.receipt({
@@ -552,9 +565,11 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                     effectiveFrom:change.effectiveFrom,
                     changedFields:[...HistoricalProfile.writableFields,CONTRACT].filter(field=>Object.hasOwn(plan.employeePatch,field)),
                     finalizedRecordsModified:false } };
-            const audits = await d.auditModel.create([operation], { session });
+            const audits = await SaveTiming.measure('mongo.audit_insert', () => d.auditModel.create([operation], { session }), 1);
             if (audits.length !== 1) throw blocked('AUDIT_WRITE_FAILED');
-            const final = await state(req,session);
+            const final = await SaveTiming.measure('final_reread', () => state(req,session));
+            const stopVerification = SaveTiming.start('history.final_verification');
+            try {
             const oldById=new Map(input.completeHistoryRows.map(row=>[id(row),row]));
             for (const row of final.completeHistoryRows) {
                 if (!oldById.has(id(row))) {
@@ -599,6 +614,7 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
                             approvedContentHash:audit.diagnostics.rowApproval.approvedContentHash}}},{session:independentSession});
                     if(recorded.matchedCount !== 1) throw blocked('AUDIT_WRITE_FAILED');
                 },null,{readConcern:{level:'snapshot'},writeConcern:{w:'majority'},readPreference:'primary'})} : {})};
+            } finally { stopVerification(); }
     }
     // The normal Employee Save owns its transaction and signed confirmation.
     // Reuse the same authenticated snapshot, period/reference claims, physical

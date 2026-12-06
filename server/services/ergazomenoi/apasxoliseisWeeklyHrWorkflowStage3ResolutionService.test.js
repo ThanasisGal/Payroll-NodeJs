@@ -216,8 +216,30 @@ function command(initial, h, overrides = {}) {
         { expected_input_fingerprint: 'c'.repeat(64) }), { code: 'STAGE3_INPUT_CHANGED' });
     const staleContext = context({ stage1Current: 'e'.repeat(64),
         stage1Effective: 'b'.repeat(64) });
-    await assert.rejects(() => command(staleContext, harness(staleContext)),
-        { code: 'STAGE3_UPSTREAM_STAGE1_STALE' });
+    const staleHarness = harness(staleContext);
+    await command(staleContext, staleHarness);
+    assert.equal(staleHarness.store.state.stage1.effective_fingerprint, 'b'.repeat(64),
+        'an independent decision must not renew an unrelated stale attestation');
+    const independent = context(); const independentHarness = harness(independent);
+    independentHarness.store.state.stage1.status = 'OPEN';
+    independent.lifecycle = { stages: { stage2: { business_status: 'OPEN' } } };
+    await command(independent, independentHarness);
+    assert.equal(independentHarness.store.state.stage1.status, 'OPEN');
+    assert.equal(independentHarness.store.audits.length, 1);
+    const missingContext = context(); const missingHarness = harness(missingContext);
+    missingHarness.stateModel.findOne = () => query(null);
+    missingHarness.stateModel.collection.updateOne = async (filter, update, options) => {
+        assert.equal(options.upsert, true);
+        assert.deepEqual(filter['stage1.version'], { $exists: false });
+        missingHarness.store.state = { ...update.$setOnInsert, ...update.$set };
+        return { matchedCount: 0, upsertedCount: 1 };
+    };
+    await command(missingContext, missingHarness);
+    assert.equal(missingHarness.store.state.stage1.status, 'OPEN');
+    assert.equal(missingHarness.store.state.stage1.version, 2);
+    assert.equal(missingHarness.store.audits[0].previous_stage1_version, 1);
+    assert.equal(missingHarness.store.audits[0].new_stage1_version, 2);
+
 
     const rollbackContext = context(); const rollbackHarness = harness(rollbackContext, []);
     rollbackHarness.auditModel.create = async () => { throw new Error('audit failed'); };

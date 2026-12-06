@@ -158,6 +158,8 @@ function buildWeeklyRepoPostCheckWritePlan({
     weeklyContextRows = rows,
     istorikoRowsByKodikos = new Map(),
     companyPolicyRules = [],
+    companySettings = {},
+    resolveWorkMinutes = null,
     postCheckArgiesDateSet = new Set(),
     noCardsDisplayContext = {},
     appliedProtectionContext,
@@ -366,7 +368,13 @@ function buildWeeklyRepoPostCheckWritePlan({
                         { clearOverlappingLegal: isSeventhDay }
                     ));
                 }
+                const payableRow = { ...row, ...update };
+                const exactWorkMinutes = typeof resolveWorkMinutes === 'function'
+                    ? resolveWorkMinutes(payableRow, dailyProfile) : null;
+                const exactAbsenceMinutes = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers')
+                    .remainingAbsenceMinutes(payableRow, exactWorkMinutes);
                 const compensationBreakdown = buildDailyCompensationBreakdown({
+                    companySettings, actualWorkMinutes: exactWorkMinutes, absenceMinutes: exactAbsenceMinutes,
                     row: { ...row, ...update },
                     companyKod: companyId,
                     atDate: row.hmeromhnia,

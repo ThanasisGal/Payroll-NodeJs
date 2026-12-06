@@ -39,7 +39,7 @@ assert.doesNotMatch(confirmedLeaveBlock, /ores_apoysias/);
 assert.match(ui, /Η ΠΙΘΑΝΗ ΑΔΕΙΑ δεν αποτελεί επιβεβαιωμένη άδεια/);
 assert.ok(!(controller + ui).includes(['review', 'classification', 'apologistika'].join('_')));
 const calc = controller.slice(controller.indexOf('static calcApasxolhseisPeriodoy = async'),
-    controller.indexOf('static getCalcApasxolhseisPeriodoyProgress'));
+    controller.indexOf('static getCalcApasxolhseisPeriodoyProgress')) + fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'), 'utf8');
 assert.match(calc, /runPossibleLeaveRepoAutoRuntime\(/);
 assert.strictEqual((calc.match(/listActiveReusablePolicyDecisionRecords\(/g) || []).length, 1);
 assert.match(calc, /automaticRepoTransferCallbacks\(/);

@@ -1,6 +1,6 @@
 const { json } = require('express');
 
-const REPO_TRANSFER_APPLY_BODY_LIMIT = '4kb';
+const REPO_TRANSFER_APPLY_BODY_LIMIT = '32kb';
 const SAFE_MESSAGE = 'Η εντολή εφαρμογής δεν περιέχει έγκυρα δεδομένα.';
 
 function createRepoTransferApplyBodyParser() {
@@ -11,6 +11,11 @@ function validateRepoTransferApplyBody(req, res, next) {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ success: false, message: SAFE_MESSAGE });
     const keys = Object.keys(body);
+    if (process.env.NODE_ENV === 'development' && process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true' && body.rest_workflow === true) {
+        const allowed = ['request_id','decision_id','action','rest_workflow','undo_repo','commit','approval','reason','confirmed'];
+        if (keys.every(k => allowed.includes(k)) && typeof body.request_id === 'string' &&
+            (body.commit === false || (body.commit === true && typeof body.approval === 'string' && typeof body.reason === 'string' && body.confirmed === true))) return next();
+    }
     if (keys.length !== 1 || keys[0] !== 'request_id' || keys.some((key) => key.startsWith('$') || key.includes('.')) || typeof body.request_id !== 'string') {
         return res.status(400).json({ success: false, message: SAFE_MESSAGE });
     }

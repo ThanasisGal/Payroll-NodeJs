@@ -1,3 +1,52 @@
+// Temporary DEV timings; the server-owned hidden flag is off by default.
+const employeeSaveTiming = (() => {
+    let active;
+    const requests = new WeakMap();
+    const emit = (stage, since) => {
+        if (!active) return;
+        try { console.info('EMPLOYEE_SAVE_TIMING', { traceId: active.traceId, stage,
+            durationMs: Number((performance.now() - since).toFixed(3)), count: 0 }); } catch {}
+    };
+    return {
+        begin() {
+            active = null;
+            if (document.getElementById('employeeSaveState')?.dataset.saveTiming === 'true')
+                active = { traceId: crypto.randomUUID(), started: performance.now() };
+        },
+        headers() { return active ? { 'X-Employee-Save-Trace': active.traceId } : {}; },
+        async request(payload, work) {
+            if (!active) return work();
+            const started = performance.now(), phase = payload.historyPreflight === true ? 'preflight' : 'save';
+            if (phase === 'save') active.saveStarted = started;
+            const response = await work();
+            emit(phase + '.http_headers', started);
+            requests.set(response, { started, phase });
+            return response;
+        },
+        body(response) {
+            const request = requests.get(response);
+            if (request) {
+                emit(request.phase + '.http_body', request.started);
+                if (request.phase === 'save') active.responseReceived = performance.now();
+                requests.delete(response);
+            }
+        },
+        confirmationStart() { if (active) active.confirmation = performance.now(); },
+        confirmed() {
+            if (!active) return;
+            emit('browser.confirmation_wait', active.confirmation);
+            active.confirmed = performance.now();
+        },
+        success() {
+            if (!active || active.successShown) return;
+            active.successShown = true;
+            emit('browser.save_to_success', active.saveStarted ?? active.started);
+            emit('browser.approval_to_success', active.confirmed ?? active.started);
+            if (active.responseReceived !== undefined) emit('browser.response_to_success', active.responseReceived);
+        }
+    };
+})();
+
 function employeeMaintenanceSuccessMessage(data) {
     if (data?.historyAlreadyClean === true) return 'Η αποθήκευση ολοκληρώθηκε. Τα στοιχεία του εργαζομένου ενημερώθηκαν. Το Ιστορικό ελέγχθηκε και ήταν ήδη σωστό· δεν χρειάστηκε καμία ιστορική μεταβολή.';
     return data?.historyUpdated === true
@@ -47,6 +96,7 @@ function autoDismissEmployeeNoOpNotice(notice, data, selectedActions = {}, sched
 function employeeSaveSuccessOptions(options) {
     const automatic = options.showConfirmButton === false && Number.isFinite(options.timer);
     return withEmployeeSaveDialogStyles({ ...options,
+        didOpen(...args) { employeeSaveTiming.success(); return options.didOpen?.apply(this, args); },
         ...(automatic ? { timer: 2000, allowOutsideClick: false, allowEscapeKey: false, returnFocus: false } : {}),
         customClass: { ...options.customClass,
             popup: `${options.customClass?.popup || ''} employee-save-success`.trim() }
@@ -186,6 +236,7 @@ function createSingleFlight() {
 async function continueEmployeeSaveAfterReconstruction({ response, originalPayload, retryRequest, previewUi, swal }) {
     if (!response.headers.get('content-type')?.includes('application/json')) return { response, originalPayload };
     const data = await response.clone().json();
+    employeeSaveTiming.body(response);
     const departure = data?.reason === 'EMPLOYEE_HISTORY_AUTOMATIC_RECONSTRUCTION_REQUIRED_FOR_DEPARTURE' &&
         data.operation === 'FIRST_DEPARTURE' &&
         data.nextAction?.type === 'APPROVE_HISTORY_RECONSTRUCTION_AND_CONTINUE_DEPARTURE';
@@ -224,6 +275,7 @@ function employeeDeferredActionHeaders() {
 async function continueEmployeeSaveWithHistoryDecision({ response, originalPayload, retryRequest, swal, documentRef }) {
     if (!response.headers.get('content-type')?.includes('application/json')) return { response, originalPayload };
     const data = await response.clone().json();
+    employeeSaveTiming.body(response);
     if (data.preflight !== true) return { response, originalPayload };
     if (data.status === 'UNSAFE_HISTORY_CHANGE' || data.success !== true) {
         const missing = Array.isArray(data.missingFields) ? data.missingFields : [];
@@ -305,6 +357,7 @@ async function continueEmployeeSaveWithHistoryDecision({ response, originalPaylo
         ? `${change.kind === 'CORRECT_SAVED_ERROR' ? 'Διόρθωση λάθους στην ίδια ιστορική περίοδο' : 'Νέα μεταβολή'} ` +
             `με ισχύ ${change.effectiveFrom}. ${changedValues}.\n\n`
         : '';
+    employeeSaveTiming.confirmationStart();
     const choice = await swal.fire(withEmployeeMaintenanceButtonStyles({ icon: 'info',
         title: 'Προεπισκόπηση αποθήκευσης',
         text: 'Η προεπισκόπηση ολοκληρώθηκε. Δεν αποθηκεύτηκε καμία αλλαγή.\n\n' + summary +
@@ -316,6 +369,7 @@ async function continueEmployeeSaveWithHistoryDecision({ response, originalPaylo
         showCancelButton: true, focusCancel: true, allowOutsideClick: false, allowEscapeKey: false,
         customClass: { popup: 'employee-maintenance-swal employee-history-deferral-popup' } }));
     if (choice.isConfirmed !== true) return { cancelled: true };
+    employeeSaveTiming.confirmed();
     const approvedPayload = { ...originalPayload, historyPreflight: false,
         historyDecision: data.decision, historyConfirmation: data.historyConfirmation };
     return { response: await retryRequest(approvedPayload), originalPayload: approvedPayload };
@@ -1695,12 +1749,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 setTimeout(updateProgress, 250);
             }
 
+            employeeSaveTiming.begin();
             const retryEmployeeSave = retryPayload => {
                 saveFeedback.show(retryPayload.historyPreflight === true);
-                return fetch('/api/ergazomenoi/update/' + ergazomenoiId, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken },
+                return employeeSaveTiming.request(retryPayload, () => fetch('/api/ergazomenoi/update/' + ergazomenoiId, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken,
+                        ...employeeSaveTiming.headers() },
                     credentials: 'include', body: JSON.stringify(retryPayload), skipLoader: true
-                });
+                }));
             };
             const historyDecisionResult = await continueEmployeeSaveWithHistoryDecision({
                 response: await retryEmployeeSave(v), originalPayload: v, retryRequest: retryEmployeeSave,
@@ -1873,6 +1929,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (response.ok && data?.success === true && data?.pendingResolved === true) {
                     window.applyEmployeeFinalState?.(data);
                     await saveFeedback.dialogs.fire({ icon: 'success', title: 'Το Ιστορικό ενημερώθηκε', text: data.message,
+                        didOpen: () => employeeSaveTiming.success(),
                         confirmButtonText: 'Εντάξει' });
                     return;
                 }

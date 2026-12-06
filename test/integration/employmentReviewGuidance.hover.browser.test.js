@@ -43,6 +43,10 @@ test('contextual explanations in isolated Chromium: days, multiple causes, weeks
             finally { cancelEmploymentReviewCurrentStageAutoOpen(); }
         }, employeeCode);
         assert.notEqual(loaded, false);
+        await targetPage.waitForFunction(() => !document.querySelector('.collapsing'));
+        const toggle = targetPage.locator(`[data-workflow-stage="STAGE${stage}"] .accordion-button`);
+        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+        await targetPage.waitForFunction(() => !document.querySelector('.collapsing'));
         await targetPage.locator(`[data-guidance-stage="STAGE${stage}"] [data-guidance-move="first"]`).waitFor();
     }
     await refresh();

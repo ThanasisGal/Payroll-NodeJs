@@ -138,6 +138,7 @@ function buildWtoOvertimeCanonicalDataset({ sourceRows = [], employees = [] } = 
             afm: clean(employee.afm), eponymo: clean(employee.eponymo), onoma: clean(employee.onoma),
             date: dateKey(source.hmeromhnia), legal_overwork_minutes: legalOverworkMinutes,
             legal_overtime_minutes: legalOvertimeMinutes,
+            result_validity: LEGAL_OVERTIME_FIELDS.some(field => require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').validity(source, field) === 'UNAVAILABLE') ? 'UNAVAILABLE' : LEGAL_OVERTIME_FIELDS.some(field => require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').validity(source, field) === 'PROVISIONAL') ? 'PROVISIONAL' : 'DOCUMENTED',
             submitted_overtime_minutes: submittedOvertimeMinutes, excess_minutes: excessMinutes,
             f_type: 'ΥΠ', f_from: canonicalFrom, f_to: fTo,
             warnings: Object.freeze(rowWarnings)

@@ -242,7 +242,10 @@ async function testCurrentAndHistoricalAssociationIsSafe() {
     assert.strictEqual(lifecycle.stages.stage2.decision_state,
         'APPROVED_PENDING_APPLY');
     assert.strictEqual(lifecycle.stages.stage2.apply_state, 'RUNTIME_DISABLED');
-    assert.strictEqual(lifecycle.stages.stage3.presentation_status, 'LOCKED');
+    // All dates are resolved by the current Stage-2 projection; the pending
+    // approval still cannot apply while its runtime is disabled (asserted above).
+    assert.strictEqual(lifecycle.stages.stage3.presentation_status, 'COMPLETED');
+    assert.strictEqual(lifecycle.stages.stage3.pending_count, 0);
     assert.deepStrictEqual(result.records[0].history.map((entry) => entry.is_current), [true, false]);
     assert.ok(!JSON.stringify(result).includes('snapshot_fingerprint'));
     assert.ok(!JSON.stringify(result).includes('canonical_snapshot'));

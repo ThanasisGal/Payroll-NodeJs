@@ -1,4 +1,5 @@
 'use strict';
+const { wtoLeaveSubmissionWindow } = require('./wtoLeaveDeadlineService');
 const { readOperationalHistory } = require('./employeeHistoryOperationalReadService');
 const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalizedEmployeeFilter');
 
@@ -67,7 +68,7 @@ function publicRow(row) {
         entitlement_debug: row.entitlement_debug };
 }
 
-async function loadWtoLeaveDataset({ scope, input, models = {} } = {}) {
+async function loadWtoLeaveDataset({ scope, input, models = {}, requireCurrentResults = true, now = new Date() } = {}) {
     const authorized = assertScope(scope);
     const search = normalizeSearchInput(input);
     const Employee = models.ErgazomenoiModel || ErgazomenoiModel;
@@ -83,7 +84,7 @@ async function loadWtoLeaveDataset({ scope, input, models = {} } = {}) {
         company_kod: authorized.company, ypokatasthma: search.branch,
         hmeromhnia: mongoose.trusted({ $gte: search.fromDate, $lte: search.toDate })
     }).sort({ hmeromhnia: 1, kodikos: 1 }).lean();
-    require('./erganiResultFreshnessService').assertErganiResultsCurrent(sourceRows);
+    if (requireCurrentResults) require('./erganiResultFreshnessService').assertErganiResultsCurrent(sourceRows);
     const codes = [...new Set(sourceRows.map((row) => String(row.kodikos || '').trim()).filter(Boolean))];
     const employees = codes.length ? await Employee.find(finalizedEmployeeFilter({ team: authorized.team,
         company_kod: authorized.company, ypokatasthma: search.branch,
@@ -127,7 +128,7 @@ async function loadWtoLeaveDataset({ scope, input, models = {} } = {}) {
         }).sort({ hmeromhnia: 1, kodikos: 1 }).lean();
     }
 
-    require('./erganiResultFreshnessService').assertErganiResultsCurrent(actualWorkRows);
+    if (requireCurrentResults) require('./erganiResultFreshnessService').assertErganiResultsCurrent(actualWorkRows);
     const canonical = buildWtoLeaveCanonicalDataset({ sourceRows, employees, actualWorkRows, historyRows });
     let payload = null;
     let parity = Object.freeze({ exact: false, valid: false,
@@ -140,7 +141,9 @@ async function loadWtoLeaveDataset({ scope, input, models = {} } = {}) {
     const dates = canonical.rows.map((row) => row.date).sort();
     const analyticsCount = canonical.rows.reduce((sum, row) =>
         sum + (row.full_day ? 1 : row.intervals.length), 0);
+    const submissionWindow = wtoLeaveSubmissionWindow([search.from, ...dates].sort()[0], now);
     const response = {
+        ...submissionWindow,
         success: true,
         search_from: search.from,
         search_to: search.to,
@@ -156,7 +159,7 @@ async function loadWtoLeaveDataset({ scope, input, models = {} } = {}) {
         blockers: canonical.blockers,
         payload,
         parity,
-        submission_eligible: Boolean(payload && parity.exact && canonical.blockers.length === 0)
+        submission_eligible: Boolean(!submissionWindow.submission_past_deadline && payload && parity.exact && canonical.blockers.length === 0)
     };
     return Object.freeze({ response, canonicalRows: canonical.rows, branch,
         search, authorized, payload, parity });

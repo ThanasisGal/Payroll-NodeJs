@@ -41,10 +41,11 @@ function calculatedPipelineState(row) {
 // Called only after daily, weekly and automatic calculations have all succeeded.
 // A single transaction acknowledges the complete set; partial acknowledgement
 // must not make an unfinished calculation look current.
-async function completeCalculationPipeline({ rows, model, runTransaction }) {
+async function completeCalculationPipeline({ rows, model, runTransaction, recordNoop = false }) {
     const tracked = rows.filter(row => row.ergani_pipeline && row.is_locked !== true);
-    if (!tracked.length) return;
+    if (!tracked.length && !recordNoop) return;
     await runTransaction(async session => {
+        if (!tracked.length) return { matchedCount: 0, modifiedCount: 0 };
         const result = await model.bulkWrite(tracked.map(row => ({ updateOne: {
             filter: { _id: row._id, is_locked: require('mongoose').trusted({ $ne: true }) },
             update: { $set: { ergani_pipeline: calculatedPipelineState(row) } }, upsert: false

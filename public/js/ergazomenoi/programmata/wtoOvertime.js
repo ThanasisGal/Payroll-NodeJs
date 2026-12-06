@@ -121,7 +121,11 @@
     }
     function renderSubmissionRow(row) {
         const requiresAttention = Number(row.excess_minutes) > 0;
-        const statusCell = requiresAttention
+        const statusCell = row.result_validity === 'PROVISIONAL'
+            ? '<td class="text-warning fw-semibold">ΠΡΟΣΩΡΙΝΟ ΑΠΟΤΕΛΕΣΜΑ</td>'
+            : row.result_validity === 'UNAVAILABLE'
+            ? '<td class="text-warning fw-semibold">ΜΗ ΔΙΑΘΕΣΙΜΟ ΑΠΟΤΕΛΕΣΜΑ</td>'
+            : requiresAttention
             ? `<td class="wto-overtime-status-attention fw-semibold" tabindex="0"
                 data-wto-overtime-tooltip="${escapeHtml(excessTooltipText)}">ΠΡΟΣΟΧΗ</td>`
             : '<td class="text-success fw-semibold">ΕΤΟΙΜΟ</td>';
@@ -162,7 +166,9 @@
         status.className = validPreview ? (data.warning_count ? 'alert alert-warning mt-3 mb-0' :
             'alert alert-success mt-3 mb-0') : data.blocker_count ? 'alert alert-danger mt-3 mb-0' :
             'alert alert-info mt-3 mb-0';
-        status.textContent = validPreview
+        status.textContent = data.submission_past_deadline
+            ? `Η προεπισκόπηση είναι διαθέσιμη για έλεγχο. Η προθεσμία υποβολής έληξε στις ${formatGreekDate(data.submission_deadline)}. Η τελική υποβολή δεν επιτρέπεται. Δεν αποθηκεύτηκε καμία αλλαγή.`
+            : validPreview
             ? data.warning_count
                 ? 'Η προεπισκόπηση είναι έτοιμη για υποβολή στο ΕΡΓΑΝΗ.\nΟι ημέρες που χρειάζονται προσοχή επισημαίνονται στη στήλη «Κατάσταση».'
                 : 'Η προεπισκόπηση είναι έτοιμη για υποβολή στο ΕΡΓΑΝΗ.'
@@ -224,6 +230,10 @@
             const data = await requestJson('/api/ergazomenoi/programmata/wto-overtime/preview', requestedInput);
             if (requestedRevision !== inputRevision || JSON.stringify(requestedInput) !== JSON.stringify(input())) return;
             render(data);
+            if (data.submission_past_deadline && window.Swal) await window.ErganiFormsSwal.fire({
+                title: 'Εκπρόθεσμη περίοδος', icon: 'info',
+                text: 'Δεν είναι δυνατή η υποβολή λόγω εκπροθέσμου.', confirmButtonText: 'Κλείσιμο'
+            });
         } catch (error) {
             status.className = 'alert alert-danger mt-3 mb-0';
             status.textContent = error.message;

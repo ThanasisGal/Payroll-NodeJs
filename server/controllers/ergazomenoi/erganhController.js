@@ -1438,9 +1438,130 @@ function assertActiveEmploymentReviewOrphanResolutionPeriod(req, branchOverride,
     );
 }
 
+async function timeReviewRead(req, name, read) {
+    const started = performance.now();
+    try { return await read(); }
+    finally {
+        if (process.env.NODE_ENV !== 'production') {
+            req.__reviewReadSpans ||= {};
+            req.__reviewReadSpans[name] = (req.__reviewReadSpans[name] || 0) + performance.now() - started;
+            req.__reviewReadCounts ||= {};
+            req.__reviewReadCounts[name] = (req.__reviewReadCounts[name] || 0) + 1;
+        }
+    }
+}
+
+// Execute the unchanged full period-control read in the same authenticated request.
+async function combinedReviewPeriodControl(req) {
+    let payload;
+    await erganhController.getEmploymentReviewPeriodControl(req, {
+        status() { return this; },
+        json(value) { payload = value; return value; }
+    });
+    return payload;
+}
+
+function beginReviewReadDiagnostics(req, res) {
+    if (process.env.NODE_ENV === 'production' || typeof res.setHeader !== 'function') return;
+    const started = performance.now();
+    const json = res.json;
+    res.json = function (payload) {
+        const stats = req.__employmentReviewPeriodReadCache?.stats();
+        res.setHeader('Server-Timing', [
+            `review_read;dur=${(performance.now() - started).toFixed(1)}`,
+            `period_control;dur=${(req.__employmentReviewPeriodReadMs || 0).toFixed(1)}`,
+            `request_context;desc="${stats ? (stats.enabled ? 'enabled' : 'disabled_memory') :
+                process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED === 'false' ? 'disabled_request' : 'not_created'}"`,
+            `period_ram_hits;desc="${req.__periodReadCounters?.hits || 0}"`,
+            `period_ram_misses;desc="${req.__periodReadCounters?.misses || 0}"`,
+            `period_ram_coalesced;desc="${req.__periodReadCounters?.coalesced || 0}"`,
+            `request_ram_hits;desc="${stats?.hits || 0}"`,
+            `request_ram_misses;desc="${stats?.misses || 0}"`,
+            `request_ram_coalesced;desc="${stats?.coalesced || 0}"`,
+            ...Object.entries(req.__reviewReadSpans || {}).map(([name, duration]) => `${name};dur=${duration.toFixed(1)};desc="calls=${req.__reviewReadCounts?.[name] || 0}; nested or parallel span"`)
+        ].join(', '));
+        return json.call(this, payload);
+    };
+}
+
+// Only these GET presentations share a first read within the same request.
+// Mutation and transaction paths always call the original resolver independently.
+async function readPresentationPeriodRecord(req, { scope }) {
+    const load = () => require('../../models/apasxoliseisPeriodControl').findOne(scope).lean();
+    const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+    const cache = req.__employmentReviewPeriodReadCache ||
+        (req.__employmentReviewPeriodReadCache = new BoundedMemoryCache({ enabled: true }));
+    const key = JSON.stringify(['period_record', req.session.userId, req.session.userRole,
+        req.session.userStatus, scope.team, String(scope.company_kod), scope.ypokatasthma,
+        dateKeyUtc(scope.period_start), dateKeyUtc(scope.period_end)]);
+    const packed = await cache.getOrLoad(key, async () => mongoose.mongo.BSON.serialize({ record: await load() }));
+    return mongoose.mongo.BSON.deserialize(packed).record;
+}
+
+async function readPresentationPeriodControl(req, options) {
+    if (req.method !== 'GET' || ![
+        '/api/prodhlomena-oraria/review',
+        '/api/prodhlomena-oraria/review/period-control/current'
+    ].includes(req.path) || process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED === 'false') {
+        return getPeriodControl(options);
+    }
+    const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+    const cache = req.__employmentReviewPeriodReadCache ||
+        (req.__employmentReviewPeriodReadCache = new BoundedMemoryCache({ enabled: true }));
+    const key = JSON.stringify([req.session.userId, req.session.userRole,
+        req.session.userStatus, options.scope.team, String(options.scope.company_kod),
+        options.scope.ypokatasthma, dateKeyUtc(options.scope.period_start),
+        dateKeyUtc(options.scope.period_end)]);
+    const before = cache.stats();
+    const result = cache.getOrLoad(key, async () => {
+        const started = performance.now();
+        try { const state = await getPeriodControl({ ...options,
+            recordResolver: options.recordResolver || (options.periodControlModel ? null : input => readPresentationPeriodRecord(req, input)),
+            historicalFingerprintResolver: options.historicalFingerprintResolver || (input =>
+                timeReviewRead(req, 'period_fingerprints', () =>
+                    require('../../services/ergazomenoi/apasxoliseisHistoricalPeriodReconstructionService')
+                        .calculateHistoricalFingerprints({ ...input, requestReadCache: cache,
+                            measureRead: (name, work) => timeReviewRead(req, name, work) }))) });
+            return mongoose.mongo.BSON.serialize({ state }); }
+        finally { req.__employmentReviewPeriodReadMs = (req.__employmentReviewPeriodReadMs || 0) + performance.now() - started; }
+    });
+    const after = cache.stats();
+    req.__periodReadCounters ||= { hits: 0, misses: 0, coalesced: 0 };
+    for (const name of ['hits', 'misses', 'coalesced']) {
+        req.__periodReadCounters[name] += after[name] - before[name];
+    }
+    return result.then(packed => mongoose.mongo.BSON.deserialize(packed).state);
+}
+
+// Only live, unfiltered boundary contexts with the exact same scope are shared.
+// BSON preserves ObjectId/Date values through the bounded cache's value cloning.
+async function readPresentationBoundaryContext(req, options) {
+    const load = () => loadWtoDailyDeferredBoundaryContext(options);
+    if (req.method !== 'GET' || ![
+        '/api/prodhlomena-oraria/review',
+        '/api/prodhlomena-oraria/review/period-control/current'
+    ].includes(req.path) || options.frozenSnapshot || options.models || options.assessor ||
+        process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED === 'false') return load();
+    const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+    const cache = req.__employmentReviewPeriodReadCache ||
+        (req.__employmentReviewPeriodReadCache = new BoundedMemoryCache({ enabled: true }));
+    // Keep full timestamps: a midnight period end and an end-of-day query differ.
+    const key = JSON.stringify(['boundary', req.session.userId, req.session.userRole,
+        req.session.userStatus, options.scope.team, String(options.scope.company_kod),
+        options.scope.ypokatasthma, new Date(options.scope.period_start).toISOString(),
+        new Date(options.scope.period_end).toISOString(), Boolean(options.batchReads)]);
+    const packed = await cache.getOrLoad(key, async () =>
+        mongoose.mongo.BSON.serialize({ context: await loadWtoDailyDeferredBoundaryContext({
+            ...options, batchReads: true, requestReadCache: cache,
+            measureRead: (name, work) => timeReviewRead(req,
+                `${options.batchReads ? 'review' : 'current'}_${name}`, work) }) }));
+    return mongoose.mongo.BSON.deserialize(packed).context;
+}
+
 async function assertActiveEmploymentReviewPeriodReadable(req, branchOverride = '', requiredRange = null) {
     const scope = await activeEmploymentReviewPeriodScope(req, branchOverride);
-    const periodAccess = await assertReviewReadablePeriod({ scope });
+    const periodAccess = await assertReviewReadablePeriod({ scope,
+        stateResolver: options => readPresentationPeriodControl(req, options) });
     if (requiredRange) {
         const insideScope = isWeekAllowedForEmploymentPeriod({
             period_start: scope.period_start,
@@ -2302,7 +2423,8 @@ async function runWeeklyRepoPostCheck({
     sameRunDailyCalculatedRowIds = new Set(),
     effectiveHolidayContextProvider = null,
     periodControlScope = null,
-    calculationId = null
+    calculationId = null,
+    transactionEvidence = null
 }) {
     const result = {
         recordsChecked: 0,
@@ -2457,10 +2579,10 @@ async function runWeeklyRepoPostCheck({
     const loadedRows = await ProdhlomenaOrariaModel.find(postCheckRowsQuery)
         .select(
             'team company_kod kodikos hmeromhnia kathgoria_ergasias kathgoria_ergasias_apologistika repo repo_apologistika ' +
-                'egkekrimenh_anaplhrosh_apologistika egkekrimenh_oroadeia_apologistika egkekrimena_diastimata_oroadeias_apologistika ' +
+                'apousia_apologistika hmeres_apoysias_apologistika explicit_hourly_leave_hours ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika egkekrimenh_anaplhrosh_apologistika egkekrimenh_oroadeia_apologistika egkekrimena_diastimata_oroadeias_apologistika ' +
                 'apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 ' +
                 'dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ' +
-                'ores_ergasias ores_ergasias_apologistika cards_ores_ergasias ores_apoysias adeia adeia_apologistika ' +
+                'ores_ergasias ores_ergasias_apologistika ores_apoysias_apologistika compensation_breakdown_apologistika cards_ores_ergasias ores_apoysias adeia adeia_apologistika ' +
                 'kathgoria_adeias kathgoria_adeias_apologistika argia argia_apologistika ' +
                 'astheneia astheneia_apologistika apologistiko_biblio is_locked ' +
                 'cards_apo_ora_01 cards_eos_ora_01 cards_apo_ora_02 cards_eos_ora_02 cards_apo_ora_03 cards_eos_ora_03 ' +
@@ -2564,6 +2686,9 @@ async function runWeeklyRepoPostCheck({
         weeklyContextRows,
         istorikoRowsByKodikos,
         companyPolicyRules,
+        companySettings: await CompaniesModel.findOne({ _id: companyId, team: sessionTeam })
+            .select('apoysies_meionoyn_apodoxes').lean() || {},
+        resolveWorkMinutes: getPayrollDailyWorkMinutes,
         postCheckArgiesDateSet,
         noCardsDisplayContext,
         appliedProtectionContext,
@@ -2581,9 +2706,20 @@ async function runWeeklyRepoPostCheck({
     result.compensationBreakdowns = writePlan.compensationBreakdowns;
     const CHUNK_SIZE = 1000;
 
+    if (transactionEvidence) {
+        transactionEvidence.assertScope(periodControlScope,
+            require('../../services/ergazomenoi/crossPeriodRestReassessmentCoordinator').childRequestId(
+                (await transactionEvidence.progress()).requestId, periodControlScope));
+        await transactionEvidence.ensureBudget(Math.ceil(bulkOps.length / CHUNK_SIZE) + 4);
+    }
     for (let i = 0; i < bulkOps.length; i += CHUNK_SIZE) {
         const chunk = bulkOps.slice(i, i + CHUNK_SIZE);
-        const writeResult = periodControlScope
+        const writeResult = transactionEvidence ? await transactionEvidence.run({
+            chunkId: `weekly:${i / CHUNK_SIZE}`, calculationId,
+            planFingerprint: require('node:crypto').createHash('sha256').update(JSON.stringify(chunk)).digest('hex'),
+            runTransaction: work => runWithPeriodCalculationWriteFence({ scope: periodControlScope, calculationId, work }),
+            work: ({ session }) => ProdhlomenaOrariaModel.bulkWrite(chunk, { ordered: false, session })
+        }) : periodControlScope
             ? await runWithPeriodCalculationWriteFence({
                 scope: periodControlScope,
                 calculationId,
@@ -2643,7 +2779,7 @@ async function runWeeklyRepoPostCheck({
         note: d.note
     }));
     await replaceWeeklyRepoDeviations({ deviationsCleanupFilter, deviationRecords,
-        periodControlScope, calculationId });
+        periodControlScope, calculationId, transactionEvidence });
 
     result.deviationsSaved = result.deviations.length;
 
@@ -2653,10 +2789,10 @@ async function runWeeklyRepoPostCheck({
 // Shared by the production post-check and the narrow MongoDB concurrency seam.
 // Keep the real models, reference fence and both transaction branches together.
 async function replaceWeeklyRepoDeviations({ deviationsCleanupFilter, deviationRecords,
-    periodControlScope = null, calculationId = null }) {
+    periodControlScope = null, calculationId = null, transactionEvidence = null }) {
     const replaceDeviations = async (session) => {
         await fenceEmployeeHistoryReferences({ collectionName: 'Prodhlomena_Oraria_Deviations',
-            documents: deviationRecords, session });
+            documents: deviationRecords, session, preserveMetadata: true });
         // Empty replacements rely on Settlement's claims on the OLD documents.
         // Keep deletion and insertion in this same transaction, even when empty.
         await ProdhlomenaOrariaDeviationsModel.deleteMany(deviationsCleanupFilter, session ? { session } : undefined);
@@ -2665,7 +2801,12 @@ async function replaceWeeklyRepoDeviations({ deviationsCleanupFilter, deviationR
             session ? { session, ordered: false } : { ordered: false }
         );
     };
-    if (periodControlScope) {
+    if (transactionEvidence) {
+        await transactionEvidence.run({ chunkId: 'weekly:deviations', calculationId,
+            planFingerprint: require('node:crypto').createHash('sha256').update(JSON.stringify({ deviationsCleanupFilter, deviationRecords })).digest('hex'),
+            runTransaction: work => runWithPeriodCalculationWriteFence({ scope: periodControlScope, calculationId, work }),
+            work: async ({ session }) => { await replaceDeviations(session); return { modifiedCount: deviationRecords.length }; } });
+    } else if (periodControlScope) {
         await runWithPeriodCalculationWriteFence({
             scope: periodControlScope,
             calculationId,
@@ -2764,15 +2905,49 @@ async function completeBulkSafePairTransfer({ session: userSession, prepared, co
         created.idempotent === true || applied.idempotent === true };
 }
 
-function automaticRepoTransferCallbacks({ session: userSession, periodScope, calculationId }) {
+function automaticRepoTransferCallbacks({ session: userSession, periodScope, calculationId, transactionEvidence = null }) {
     return {
+        ...(transactionEvidence ? { applyBatch: async operations => {
+            if (!operations.length || operations.length > 4 ||
+                new Set(operations.map(value => value.employeeCode)).size !== operations.length)
+                throw new Error('REPO_BATCH_INVALID');
+            const identity = require('node:crypto').createHash('sha256')
+                .update(JSON.stringify(operations.map(({ command, request_id, authorization_metadata }) =>
+                    ({ command, request_id, authorization_metadata })))).digest('hex');
+            const result = await transactionEvidence.run({ chunkId: `auto-batch:${identity}`, calculationId,
+                planFingerprint: identity,
+                runTransaction: work => runWithPeriodCalculationWriteFence({ scope: periodScope, calculationId, work }),
+                work: async ({ session: dbSession }) => {
+                    const results = [], evidenceAuditIds = [];
+                    for (const operation of operations) {
+                        const created = await createWeeklyRepoTransferDecision({ session: userSession,
+                            payload: operation.command, dbSession,
+                            revalidateInTransaction: true, claimReconstructedInputs: true });
+                        const applied = await applyWeeklyRepoTransfer({ session: userSession,
+                            payload: { decision_id: created.decision.id, request_id: operation.request_id },
+                            dbSession, authorizationMetadata: operation.authorization_metadata,
+                            revalidateInTransaction: true, refreshDecisionInTransaction: true,
+                            periodFence: ({ session }) => fencePeriodCalculationForWrite({
+                                scope: periodScope, calculationId, session }) });
+                        evidenceAuditIds.push(created.decision.id, applied.execution.id);
+                        results.push({ decision: created.decision, execution: applied.execution });
+                    }
+                    return { results, evidenceAuditIds };
+                } });
+            return result.results;
+        } } : {}),
         createDecision: async ({ command }) => {
             const created = await createWeeklyRepoTransferDecision({
                 session: userSession,
                 payload: command,
                 revalidateInTransaction: true,
                 claimReconstructedInputs: true,
-                mutationRunner: (write) => runWithPeriodCalculationWriteFence({
+                mutationRunner: (write) => transactionEvidence ? transactionEvidence.run({
+                    chunkId: `auto-decision:${command.request_id}`, calculationId,
+                    planFingerprint: require('node:crypto').createHash('sha256').update(JSON.stringify(command)).digest('hex'),
+                    runTransaction: work => runWithPeriodCalculationWriteFence({ scope: periodScope, calculationId, work }),
+                    work: ({ session }) => write(session)
+                }) : runWithPeriodCalculationWriteFence({
                     scope: periodScope,
                     calculationId,
                     work: ({ session }) => write(session)
@@ -2785,6 +2960,12 @@ function automaticRepoTransferCallbacks({ session: userSession, periodScope, cal
                 session: userSession,
                 payload: { decision_id, request_id },
                 authorizationMetadata: authorization_metadata,
+                ...(transactionEvidence ? { writerOptions: { transactionRunner: ({ session, work }) => transactionEvidence.run({
+                    chunkId: `auto-transfer:${request_id}`, calculationId,
+                    planFingerprint: require('node:crypto').createHash('sha256').update(JSON.stringify({ decision_id, request_id, authorization_metadata })).digest('hex'),
+                    runTransaction: async callback => { let output; await session.withTransaction(async () => { output = await callback({ session }); }); return output; },
+                    work: () => work()
+                }) } } : {}),
                 revalidateInTransaction: true,
                 periodFence: ({ session }) => fencePeriodCalculationForWrite({
                     scope: periodScope,
@@ -4774,6 +4955,22 @@ async function loadFinalizedWeeklyHrPresentationSnapshot(req, input = {}) {
     return document.frozen_snapshot;
 }
 
+async function annotateWeeklyRestUndoEvidence(rows, session = null) {
+    const pending = rows.filter(row => row.is_locked === true &&
+        row.kathgoria_adeias_apologistika === 'POSSIBLE_LEAVE' && row.repo_apologistika !== true);
+    if (!pending.length) return rows;
+    const scopes = pending.map(row => ({ team: row.team, company_kod: String(row.company_kod),
+        prodhlomena_oraria_id: row._id }));
+    const query = value => session ? value.session(session) : value;
+    const [audits, decisions] = await Promise.all([
+        query(ProdhlomenaOrariaAuditModel.find({ $or: mongoose.trusted(scopes) })).lean(),
+        query(ApasxoliseisWeeklyHrWorkflowAuditModel.find({ $or: mongoose.trusted(scopes),
+            action: 'STAGE3_DAILY_RESOLVED' })).lean()
+    ]);
+    return require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService')
+        .annotateReopenedRepoUndoRows(rows, audits, decisions);
+}
+
 async function loadWeeklyHrContext({ req, input, session = null,
     presentationSnapshot = null, allowDeferredPresentation = false, presentationOnly = false,
     completePeriodSlice = false }) {
@@ -4817,6 +5014,15 @@ async function loadWeeklyHrContext({ req, input, session = null,
             hmeromhnia: mongoose.trusted({ $gte: week.start, $lte: week.end }) })
             .select(REVIEW_SELECT_FIELDS).sort({ hmeromhnia: 1 })).lean();
     assertErganiResultsCurrent(loadedRows);
+    if (!presentationSnapshot && presentationOnly) {
+        const boundaryDecisions = await applySession(ApasxoliseisWeeklyRepoTransferDecisionModel.find({
+            ...base, employee_id: employee._id,
+            resolution_kind: 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION', resolution_status: 'RESOLVED',
+            week_start: week.start, week_end: week.end
+        })).lean();
+        projectSavedBoundaryRepoDecisions([loadedRows], boundaryDecisions);
+    }
+    if (!presentationSnapshot) await annotateWeeklyRestUndoEvidence(loadedRows, session);
     const frozenHistories = presentationSnapshot?.weekly_calculation_context?.profile_history;
     const histories = Array.isArray(frozenHistories)
         ? frozenHistories.filter((row) => String(row.kodikos || '') ===
@@ -4903,12 +5109,37 @@ function prepareWeeklyHrStage3LifecycleInputs({ weekly, phaseContextByKodikos })
         effectiveProfile: preparedProfilesByDate[dateKeyUtc(preparedRows.at(-1)?.hmeromhnia)] || {} };
 }
 
+async function reopenCrossPeriodRepoUndo({ load, session }) {
+                        const post = await load({ session });
+                        const state = post.workflowState;
+                        if (!state?.stage1) throw weeklyHrApiError('STAGE3_REPO_UNDO_CONFLICT', 409, 'Δεν βρέθηκε η αρχική εξέταση της εβδομάδας.');
+                        const stage1 = { ...state.stage1, version: Number(state.stage1.version || 0) + 1 };
+                        const effective = post.upstream.stage1_current_fingerprint;
+                        if (!effective) throw weeklyHrApiError('STAGE3_REPO_UNDO_CONFLICT', 409, 'Δεν επιβεβαιώθηκε η ενημέρωση της εβδομάδας.');
+                        if (post.upstream.stage1_attestation_scope === 'PERIOD_SLICE') {
+                            stage1.period_slices = (stage1.period_slices || []).map(slice =>
+                                dateKeyUtc(slice.period_start) === dateKeyUtc(post.upstream.stage1_period_start) &&
+                                dateKeyUtc(slice.period_end) === dateKeyUtc(post.upstream.stage1_period_end)
+                                    ? { ...slice, effective_fingerprint: effective,
+                                        context_fingerprint: post.upstream.stage1_context_fingerprint,
+                                        version: Number(slice.version || 0) + 1 } : slice);
+                        } else stage1.effective_fingerprint = effective;
+                        const update = await ApasxoliseisWeeklyHrWorkflowStateModel.collection.updateOne({
+                            _id: state._id, 'stage1.version': state.stage1.version,
+                            'stage3.version': state.stage3.version
+                        }, { $set: { stage1, stage3: { ...state.stage3, status: 'OPEN',
+                            completion_fingerprint: '', completed_at: null,
+                            completed_by_user_id: null, completed_by_user_name: '',
+                            completed_by_user_role: '', reason_or_notes: '' } } }, { session });
+                        if (update.matchedCount !== 1) throw weeklyHrApiError('STAGE3_REPO_UNDO_CONFLICT', 409, 'Η εξέταση της εβδομάδας άλλαξε.');
+}
+
 async function loadWeeklyHrStage3DecisionContext({ req, input, session = null }) {
     const weekly = await loadWeeklyHrContext({ req, input, session });
-    // A transactional Stage-3 reload must derive operational phases from the
-    // same session snapshot as its rows and workflow state.
+    // Reuse this employee/history on every load. Transactional reads retain
+    // the same session snapshot for phases, daily rows and workflow state.
     let phasePreparedContext = null;
-    if (session) {
+    {
         const phaseRows = await ProdhlomenaOrariaModel.find({ ...weekly.base,
             kodikos: weekly.employee.kodikos,
             hmeromhnia: mongoose.trusted({
@@ -5569,6 +5800,43 @@ function correctiveDeltaPresentation(delta = {}) {
     return output;
 }
 
+const { projectSavedBoundaryRepoDecisions } = require('../../services/ergazomenoi/savedBoundaryRepoProjectionService');
+
+function stage3UndoAvailability(rows, audits, dailyAuditsById, {correctionEnabled=false} = {}) {
+    const latest = new Map(), result = {};
+    for (const audit of audits || []) {
+        if (audit.action !== 'STAGE3_DAILY_RESOLVED') continue;
+        const id=String(audit.prodhlomena_oraria_id || ''), previous=latest.get(id);
+        if (!previous || new Date(audit.performed_at)>new Date(previous.performed_at)) latest.set(id,audit);
+    }
+    for (const row of rows || []) {
+        const id=String(row._id), decision=latest.get(id);
+        const classification=row.repo_apologistika===true && row.kathgoria_ergasias_apologistika==='ΑΝ'
+            ? 'REST_REPO' : require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService').positiveClassification(row);
+        if (!decision || classification!==decision.final_classification) continue;
+        try {
+            require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').planStage3RepoUndo({row,decision,audits:dailyAuditsById?.get(id)||[]});
+            result[id]={undo_available:true,undo_classification:classification};
+        } catch(error) {
+            result[id]={undo_available:false,undo_classification:classification,undo_reason:error.message,
+                correction_available:correctionEnabled &&
+                    error.code==='STAGE3_UNDO_PRIOR_STATE_UNPROVEN',
+                correction_classifications:['LEAVE','SICKNESS','ABSENCE','NON_WORK','REST_REPO'].filter(value=>value!==classification)};
+            if (correctionEnabled && erganhController.stage3RestoreForDecisionBackendValidated) {
+                try {
+                    require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').planRestoreForDecision({
+                        row,decision,audits:dailyAuditsById?.get(id)||[]});
+                    result[id].restore_for_decision_available=true;
+                } catch { /* The individual decision and its lock must be proven. */ }
+            }
+        }
+    }
+    return result;
+}
+function stage3RepoUndoCandidateRowIds(rows, audits, dailyAuditsById) {
+    return Object.entries(stage3UndoAvailability(rows,audits,dailyAuditsById)).filter(([,state])=>state.undo_available).map(([id])=>id);
+}
+
 function stage3AuditDecisionDatesByEmployeeWeek(audits = []) {
     const byWeek = new Map();
     for (const audit of audits) {
@@ -5583,7 +5851,8 @@ function stage3AuditDecisionDatesByEmployeeWeek(audits = []) {
 
 async function buildPreparedReviewLifecycleContext({ req, policyContextRows, ownershipPeriod,
     lifecycleByKodikos, employeeByCode, periodStart, periodEnd,
-    canonicalResolutionsByWeek = new Map() }) {
+    canonicalResolutionsByWeek = new Map(), preparedCompanySettings = null }) {
+    await annotateWeeklyRestUndoEvidence(policyContextRows || []);
     const rowsByEmployeeWeek = new Map();
     for (const row of policyContextRows || []) {
         const key = `${String(row.kodikos || '').trim()}|${dateKeyUtc(startOfWeekMondayUtc(row.hmeromhnia))}`;
@@ -5607,7 +5876,7 @@ async function buildPreparedReviewLifecycleContext({ req, policyContextRows, own
         ApasxoliseisCompanyPolicyRuleModel.find({ team: req.session.userTeam,
             company_kod: String(req.session.companyInUse || '') })
             .sort({ policy_code: 1, effective_from: 1 }).lean(),
-        CompaniesModel.findOne({ _id: req.session.companyInUse,
+        preparedCompanySettings || CompaniesModel.findOne({ _id: req.session.companyInUse,
             team: req.session.userTeam }).select(
             'elegxos_ypopta_mikron_diastimaton_kartas ' +
             'poly_mikro_diastima_kartas_eos_lepta mikro_diastima_kartas_eos_lepta ' +
@@ -5661,12 +5930,78 @@ async function buildPreparedReviewLifecycleContext({ req, policyContextRows, own
         workflowByEmployeeWeek, lifecycleByWeek };
 }
 
-async function loadStoredFinalizedReview(req, input = req.query) {
+function preparedSearchStage1Payload({ entry, weekRows, state, companySettings, indexState, readWarnings }) {
+    weekRows = restrictWeeklyReviewRowsToEmploymentDates(weekRows, entry.lifecycle_projection?.employment_date_scope);
+    const employmentDateScope = entry.lifecycle_projection?.employment_date_scope || {};
+    const effectiveProfilesByDate = Object.fromEntries(weekRows.map(row => [dateKeyUtc(row.hmeromhnia), weeklyHrStage2LifecycleProfileFromRow(row)]));
+    const workflow = buildWeeklyHrWorkflowProjection({ weekRows, effectiveProfilesByDate,
+        effectiveProfile: effectiveProfilesByDate[dateKeyUtc(weekRows.at(-1)?.hmeromhnia)] || {},
+        persistedStage1State: state.stage1 || null, indexState, companySettings,
+        expected_date_keys: employmentDateScope.employment_owned_dates || null,
+        period_scope: employmentDateScope, employment_date_scope: employmentDateScope, scope: entry.scope });
+                const stage1DailyPresentation = weekRows.map((row) => {
+                    const actualFacts = resolveStage3DailyActualWorkFacts(row, {
+                        companySettings: companySettings
+                    });
+                    const holidayEligibility = resolveAuthoritativeHolidayClassification({
+                        row,
+                        ...stage1HolidayEligibilityContext(
+                            row.holiday_is_mandatory === true || row.holiday_is_optional === true ? {
+                            description: row.holiday_description || '',
+                            ypoxreotikh_argia: row.holiday_is_mandatory === true,
+                            companyOperatesOnHoliday: row.holiday_company_operates === true
+                            } : null)
+                    });
+                    const employmentType = normalizeReviewEmploymentType(
+                        row.effective_kathestos_apasxolhshs ?? row.effective_typos_apasxolhshs
+                    );
+                    const intervals = (prefix) => [1, 2, 3].map((number) => ({
+                        start: String(row?.[`${prefix}apo_ora_0${number}`] || ''),
+                        end: String(row?.[`${prefix}eos_ora_0${number}`] || '')
+                    })).filter((item) => item.start || item.end);
+                    return { date: dateKeyUtc(row.hmeromhnia), employment_type: employmentType,
+                        employment_label: employmentType === '0' ? 'Πλήρης'
+                            : employmentType === '1' ? 'Μερική'
+                                : employmentType === '2' ? 'Εκ περιτροπής / Μερική' : 'Άγνωστο',
+                        declared_intervals: intervals(''), declared_hours: actualFacts.declaredWorkHours,
+                        actual_work_hours: actualFacts.actualWorkHours,
+                        card_intervals: intervals('cards_'), card_hours: actualFacts.cardHours,
+                        holiday_classification_eligible: holidayEligibility.eligible,
+                        current_apologistiko_classification:
+                            row.apousia_apologistika === true ? 'ΑΠΟΥΣΙΑ'
+                                : row.astheneia_apologistika === true ? 'ΑΣΘΕΝΕΙΑ'
+                                    : row.adeia_apologistika === true ? 'ΑΔΕΙΑ'
+                                        : String(row.kathgoria_ergasias_apologistika ||
+                                            row.kathgoria_adeias_apologistika || '') };
+                });
+
+    const first = weekRows[0] || {};
+    return { ...entry, scope: { ...entry.scope,
+        ...(employmentDateScope.context_only_dates?.length ? {
+            period_start: employmentDateScope.period_start, period_end: employmentDateScope.period_end
+        } : {}) }, success: true, rows: weekRows,
+        employee_name: first.employeeName || `${first.eponymo || ''} ${first.onoma || ''}`.trim(),
+        read_warnings: readWarnings.filter(warning => String(warning.employee_kodikos) === String(first.kodikos)),
+        stage1_daily_presentation: stage1DailyPresentation, stage1: state.stage1 || null, ...workflow,
+        period_slice: entry.lifecycle_projection?.stages?.stage1?.period_slice,
+        stage1_status: entry.lifecycle_projection?.stages?.stage1?.persisted_status };
+}
+
+async function loadStoredFinalizedReview(req, input = req.query, { deferValidation = false } = {}) {
     const scope = await activeEmploymentReviewPeriodScope(req, input.ypokatasthma);
     const from = input.apo_hmeromhnia || input.period_start || scope.period_start;
     const to = input.eos_hmeromhnia || input.period_end || scope.period_end;
     if (!dateKeyUtc(from) || !dateKeyUtc(to)) throw frozenReadError('INVALID_PERIOD_SCOPE');
-    const state = await getPeriodControl({ scope });
+    if (deferValidation && req.method === 'GET' && req.path === '/api/prodhlomena-oraria/review' &&
+        process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED !== 'false' && process.env.PAYROLL_MEMORY_CACHE_ENABLED !== 'false') {
+        const record = await readPresentationPeriodRecord(req, { scope });
+        if (record?.status !== 'FINALIZED') {
+            const stateRead = readPresentationPeriodControl(req, { scope });
+            stateRead.catch(() => {});
+            return { scope, state: null, stateRead, projection: null };
+        }
+    }
+    const state = await readPresentationPeriodControl(req, { scope });
     if (state.stored_status !== 'FINALIZED') return { scope, state, projection: null };
     if (dateKeyUtc(from) < dateKeyUtc(scope.period_start) || dateKeyUtc(to) > dateKeyUtc(scope.period_end) ||
         dateKeyUtc(from) > dateKeyUtc(to)) throw frozenReadError('PERIOD_CONTROL_SCOPE_MISMATCH');
@@ -5944,6 +6279,7 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
         };
     };
     const enrichedRows = rows.map(enrichReviewRow);
+    await annotateWeeklyRestUndoEvidence(enrichedRows);
     let policyContextRows = enrichedRows;
     if (rows.length > 0 && periodStart && periodEnd) {
         const boundaryContextRows = phasePreparedRows.map(enrichReviewRow);
@@ -6009,6 +6345,8 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
         }).sort({ created_at: -1 }).lean()
             : Promise.resolve([])
     ]);
+    projectSavedBoundaryRepoDecisions([enrichedRows, policyContextRows],
+        decisions.filter(decision => decision.resolution_kind === 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION'));
     const executionByDecisionId = new Map(
         executions.map((execution) => [String(execution.decision_id || ''), execution])
     );
@@ -7565,7 +7903,10 @@ class erganhController {
     };
 
     static getProdhlomenaOrariaForReview = async (req, res) => {
+        beginReviewReadDiagnostics(req, res);
         try {
+            const periodControlRead = req.query.include_period_control === 'true'
+                ? combinedReviewPeriodControl(req).catch(() => null) : null;
             const sessionTeam = req.session.userTeam;
             const companyId = req.session.companyInUse;
 
@@ -7589,20 +7930,18 @@ class erganhController {
             let finalizedReadOnly = false;
             let presentationPeriodState = null;
 
-            const storedRead = await loadStoredFinalizedReview(req);
+            const storedRead = await timeReviewRead(req, 'review_initial_period_gate', () => loadStoredFinalizedReview(req, req.query, { deferValidation: true }));
             presentationPeriodState = storedRead?.state || null;
             if (storedRead?.projection) {
                 const projected = storedRead.projection;
                 return res.json({ success: true, ...projected,
+                    period_control: periodControlRead ? await periodControlRead : undefined,
                     storedStage1Payloads: projected.payloads,
                     rows: projected.rows.slice(skip, skip + limitNum), page: pageNum, limit: limitNum,
                     totalPages: Math.ceil(projected.total / limitNum),
                     stage2BulkPreview: null, pendingDeviationWeeks: [], legacyDeviations: [] });
             }
 
-            const reconstructionRequiredReadOnly =
-                presentationPeriodState?.effective_mode ===
-                'HISTORICAL_RECONSTRUCTION_REQUIRED';
 
             const filter = {
                 team: sessionTeam,
@@ -7770,8 +8109,21 @@ class erganhController {
                 ])
             );
 
-            await assertErganiScopeCurrent(ProdhlomenaOrariaModel, filter, null, { employmentScope });
-            const [rows, total, deviationContextRows] = await Promise.all([
+            await timeReviewRead(req, 'review_freshness', () => assertErganiScopeCurrent(ProdhlomenaOrariaModel, filter, null, { employmentScope }));
+            // The boundary reader uses only the authorized scope and requested dates.
+            // Start after freshness succeeds; join it at the original final barrier.
+            const loadReviewBoundaryContext = (start, end) => timeReviewRead(req, 'review_boundary', () => readPresentationBoundaryContext(req, {
+                batchReads: true,
+                scope: { team: sessionTeam, company_kod: companyId,
+                    ypokatasthma: String(ypokatasthma || '').padStart(4, '0'),
+                    period_start: start, period_end: end }, session: req.session
+            }));
+            const earlyReviewBoundaryContext = requestedPeriodStart && requestedPeriodEnd
+                ? loadReviewBoundaryContext(requestedPeriodStart, requestedPeriodEnd) : null;
+            // An earlier unrelated read may fail before the final join is reached.
+            // Keep the original rejection for that join without an unhandled promise.
+            earlyReviewBoundaryContext?.catch(() => {});
+            const [rows, total, deviationContextRows] = await timeReviewRead(req, 'review_daily_reads', () => Promise.all([
                 ProdhlomenaOrariaModel.find(filter)
                     .select(
                         'ypokatasthma kodikos hmeromhnia ergani_pipeline kathestos_apasxolhshs_hmeras hmeres_apoysias_apologistika ores_adeias_pistomenes_apologistika kathgoria_ergasias kathgoria_ergasias_apologistika ' +
@@ -7810,7 +8162,7 @@ class erganhController {
                           .sort({ ypokatasthma: 1, kodikos: 1, hmeromhnia: 1 })
                           .lean()
                     : []
-            ]);
+            ]));
             assertErganiResultsCurrent(rows);
 
             const kodikoiRows = [
@@ -7821,7 +8173,7 @@ class erganhController {
                 )
             ];
 
-            const ergazomenoi = await ErgazomenoiModel.find(finalizedEmployeeFilter({
+            const ergazomenoi = await timeReviewRead(req, 'review_employees', () => ErgazomenoiModel.find(finalizedEmployeeFilter({
                 team: sessionTeam,
                 company_kod: companyId,
                 kodikos: mongoose.trusted({ $in: kodikoiRows })
@@ -7839,7 +8191,7 @@ class erganhController {
                         + ' afm_daneizomenoy_ergodoth kodikos_ergazomenoy_alloy_ergodoth'
                         + ` ${CANONICAL_EMPLOYEE_PROFILE_FIELDS}`
                 ))
-                .lean();
+                .lean());
 
             const ergByKodikos = new Map(ergazomenoi.map((e) => [e.kodikos, e]));
             const companySuspiciousShortSettings = await CompaniesModel.findOne({
@@ -7882,7 +8234,7 @@ class erganhController {
                 reviewPeriodStart &&
                 reviewPeriodEnd
             ) {
-                const istorikoRows = await readOperationalHistory(IstorikoProslhpseonAllagonModel.find({
+                const istorikoRows = await timeReviewRead(req, 'review_history', () => readOperationalHistory(IstorikoProslhpseonAllagonModel.find({
                     team: sessionTeam,
                     company_kod: companyId,
                     kodikos: mongoose.trusted({ $in: kodikoiRows }),
@@ -7932,7 +8284,7 @@ class erganhController {
                         hmeromhnia_allaghs_symbashs: 1,
                         createdAt: 1
                     })
-                    .lean());
+                    .lean()));
 
                 for (const row of istorikoRows) {
                     const key = String(row.kodikos || '').trim();
@@ -7995,7 +8347,8 @@ class erganhController {
             const preparedPhaseHistories = buildPreparedPhaseHistoryMaps({
                 historyByEmployee: istorikoRowsByKodikos, employeeByCode: ergByKodikos,
                 periodStart: reviewPeriodStart, periodEnd: reviewPeriodEnd });
-            const phaseContextByKodikos = await buildReviewPhaseContextByKodikos({
+            const [phaseContextByKodikos, noCardsDisplayContext, deviationAuditRows] = await Promise.all([
+                buildReviewPhaseContextByKodikos({
                 team: sessionTeam,
                 company_kod: companyId,
                 kodikoi: kodikoiRows,
@@ -8005,30 +8358,30 @@ class erganhController {
                 employeeByCode: ergByKodikos,
                 ...preparedPhaseHistories,
                 rowsByEmployee: phaseRowsByEmployee
-            });
-
-            const noCardsDisplayContext =
+            }),
                 reviewPeriodStart && reviewPeriodEnd
-                    ? await buildNoCardsDisplayContext({
+                    ? buildNoCardsDisplayContext({
                           team: sessionTeam,
                           companyId,
                           companyKodikos: req.session.companyKodikos,
                           etos: req.session.yearInUse,
+                          requestReadCache: req.__employmentReviewPeriodReadCache,
                           periodStart: reviewPeriodStart,
                           periodEnd: reviewPeriodEnd
                       })
-                    : {};
-            const deviationAuditRows = deviationContextRows.length
-                ? await ProdhlomenaOrariaAuditModel.find({
+                    : {},
+                deviationContextRows.length
+                ? ProdhlomenaOrariaAuditModel.find({
                       team: sessionTeam,
                       company_kod: companyId,
                       prodhlomena_oraria_id: mongoose.trusted({
                           $in: deviationContextRows.map((row) => row._id)
                       })
                   })
-                      .select('_id prodhlomena_oraria_id changedAt')
+                      .select('_id prodhlomena_oraria_id changedAt oldValues newValues changedBy reason')
                       .lean()
-                : [];
+                : []
+            ]);
             const deviationAuditCountByRowKey = new Map();
             const deviationAuditsByRowId = new Map();
             deviationAuditRows.forEach((audit) => {
@@ -8168,6 +8521,15 @@ class erganhController {
             };
             const enrichedRows = rows.map(enrichLoadedReviewRow);
             const enrichedDeviationContextRows = deviationContextRows.map(enrichLoadedReviewRow);
+            const boundaryDecisions = await ApasxoliseisWeeklyRepoTransferDecisionModel.find({
+                team: sessionTeam, company_kod: companyId,
+                ypokatasthma: String(ypokatasthma || '').padStart(4, '0'),
+                resolution_kind: 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION', resolution_status: 'RESOLVED',
+                week_start: mongoose.trusted({ $lte: reviewPeriodEnd }),
+                week_end: mongoose.trusted({ $gte: reviewPeriodStart })
+            }).lean();
+            if (!finalizedReadOnly) projectSavedBoundaryRepoDecisions(
+                [rows, deviationContextRows, enrichedRows, enrichedDeviationContextRows], boundaryDecisions);
 
             const canonicalResolutionsByWeek = new Map();
             const deviationPreview =
@@ -8400,6 +8762,12 @@ class erganhController {
             });
             const loadBoundaryCardRows = async (side) => {
                 if (!side?.dates?.length || !side.affected_employee_codes?.length) return [];
+                if (requestedPeriodStart && requestedPeriodEnd &&
+                    side.dates[0] >= dateKeyUtc(reviewAnalysisStart) && side.dates.at(-1) <= dateKeyUtc(reviewAnalysisEnd)) {
+                    const codes = new Set(side.affected_employee_codes.map(String));
+                    return deviationContextRows.filter(row => codes.has(String(row.kodikos)) &&
+                        side.dates.includes(dateKeyUtc(row.hmeromhnia)));
+                }
                 const boundaryFilter = {
                     team: sessionTeam,
                     company_kod: companyId,
@@ -8433,12 +8801,18 @@ class erganhController {
                     next_rows: nextBoundaryRows
                 }) : null;
 
-            const preparedLifecycleContext = await buildPreparedReviewLifecycleContext({
+            const stage1IndexStateRead = getWeeklyHrWorkflowIndexState();
+            const preparedLifecycleContext = await timeReviewRead(req, 'review_weekly', () => buildPreparedReviewLifecycleContext({
                 req, policyContextRows: enrichedDeviationContextRows,
                 ownershipPeriod, lifecycleByKodikos, employeeByCode: ergByKodikos,
                 periodStart: reviewPeriodStart, periodEnd: reviewPeriodEnd,
-                canonicalResolutionsByWeek
-            });
+                canonicalResolutionsByWeek, preparedCompanySettings: companySuspiciousShortSettings
+            }));
+            // Validation remains mandatory before writable-stage eligibility and the response.
+            if (storedRead.stateRead) presentationPeriodState = await storedRead.stateRead;
+            const reconstructionRequiredReadOnly =
+                presentationPeriodState?.effective_mode ===
+                'HISTORICAL_RECONSTRUCTION_REQUIRED';
             const stage2PreviewScope = stage2BulkRequestScope(req, {
                 ypokatasthma, period_start: reviewPeriodStart, period_end: reviewPeriodEnd });
             const stage2BulkPresentation = await loadWeeklyHrStage2BulkSearchPresentation({
@@ -8491,129 +8865,51 @@ class erganhController {
             ].map(([scopeKey, lifecycleProjection]) => {
                 const employeeKodikos = String(scopeKey).split('|')[0];
                 const weekRows = preparedLifecycleContext.rowsByEmployeeWeek.get(scopeKey) || [];
+                const undoAvailability=stage3UndoAvailability(weekRows,preparedLifecycleContext.workflowAudits || [],deviationAuditsByRowId,
+                    {correctionEnabled:erganhController.stage3CorrectionBackendValidated});
                 return {
                     scope: buildWeeklyHrStage2BulkContextScope({ key: scopeKey,
                         lifecycle: lifecycleProjection, weekRows,
                         preparedEmployee: ergByKodikos.get(employeeKodikos) || null }),
+                    repo_undo_candidate_ids: Object.keys(undoAvailability).filter(id=>undoAvailability[id].undo_available),
+                    repo_undo_items: weekRows.map(row => ({ _id: String(row._id),
+                        hmeromhnia: row.hmeromhnia, kodikos: row.kodikos, ...(undoAvailability[String(row._id)] || {}) })),
                     lifecycle_projection:
                         withWeeklyAnalysisPresentationStatus(lifecycleProjection)
                 };
             });
-            const deferredIds = canonicalLifecycleProjections.map((entry) =>
-                entry.lifecycle_projection?.deferred_week?.deferred_week_id).filter(Boolean);
-            const resolvedRecords = deferredIds.length ? await
-                ApasxoliseisWeeklyRepoTransferDecisionModel.find({ team: sessionTeam,
-                    company_kod: companyId, deferred_week_id: mongoose.trusted({ $in: deferredIds }),
-                    resolution_kind: 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION', resolution_status: 'RESOLVED' })
-                    .select('_id deferred_week_id resolution_revision resolution_fingerprint supersedes_decision_id supersedes_resolution_fingerprint canonical_snapshot')
-                    .sort({ deferred_week_id: 1, resolution_revision: 1 }).lean() : [];
-            const resolvedRecordsByDeferredId = new Map();
-            for (const record of resolvedRecords) {
-                const records = resolvedRecordsByDeferredId.get(record.deferred_week_id) || [];
-                records.push(record);
-                resolvedRecordsByDeferredId.set(record.deferred_week_id, records);
-            }
-            const deferredSourcePeriods = [...new Map(deferredIds.map((deferredWeekId) => {
-                try {
-                    const identity = JSON.parse(deferredWeekId);
-                    return [`${identity[6]}|${identity[7]}`, {
-                        start: identity[6], end: identity[7] }];
-                } catch { return ['', null]; }
-            }).filter(([, value]) => value)).values()];
-            const deferredFrozenSnapshots = deferredSourcePeriods.length
-                ? await ApasxoliseisPeriodFrozenSnapshotModel.find({
-                    team: sessionTeam, company_kod: companyId,
-                    ypokatasthma: String(ypokatasthma || '').padStart(4, '0'),
-                    $or: mongoose.trusted(deferredSourcePeriods.map((period) => ({
-                        period_start: new Date(`${period.start}T00:00:00Z`),
-                        period_end: new Date(`${period.end}T00:00:00Z`)
-                    })))
-                }).select('period_start period_end frozen_snapshot.daily_results.effective_profile_employee_id')
-                    .lean() : [];
-            const frozenIdentityKeys = new Set(deferredFrozenSnapshots.flatMap((snapshot) =>
-                (snapshot.frozen_snapshot?.daily_results || []).map((row) => [
-                    String(row.effective_profile_employee_id || ''),
-                    dateKeyUtc(snapshot.period_start), dateKeyUtc(snapshot.period_end)
-                ].join('|'))).filter((key) => !key.startsWith('|')));
-            const workflowIdentityKeys = new Set((preparedLifecycleContext.workflowStates || [])
-                .map((state) => [String(state.employee_id || ''), dateKeyUtc(state.week_start),
-                    dateKeyUtc(state.week_end)].join('|')));
-            const submittedSourcePeriodRows = deferredSourcePeriods.length
-                ? await ErgazomenoiErganhModel.find({ team: sessionTeam,
-                    companykod_object: companyId,
-                    ypokatasthma_kodikos: String(ypokatasthma || '').padStart(4, '0'),
-                    submission_code: 'WTODailyA', submission_status: 'SUCCESS',
-                    is_final: true, document_status: 'ACTIVE',
-                    $or: mongoose.trusted(deferredSourcePeriods.map((period) => ({
-                        employment_period_start: new Date(`${period.start}T00:00:00Z`),
-                        employment_period_end: new Date(`${period.end}T00:00:00Z`)
-                    }))) }).select('employment_period_start employment_period_end').lean()
-                : [];
-            const submittedSourcePeriods = new Set(submittedSourcePeriodRows.map((record) =>
-                `${dateKeyUtc(record.employment_period_start)}|${dateKeyUtc(record.employment_period_end)}`));
-            let bulkAssessments = [];
-            try {
-                bulkAssessments = assessDeferredCrossPeriodRequirementsBulk({ deferredWeekIds: deferredIds,
-                    session: req.session,
-                    preparedRows: canonicalLifecycleRows.__preparedPolicyContextRows || canonicalLifecycleRows,
-                    submittedSourcePeriods });
-            } catch (error) {
-                if (error.code !== 'DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED') throw error;
-            }
-            const bulkAssessmentById = new Map(bulkAssessments.map((assessment) => [
-                assessment.deferredWeek.deferred_week_id, assessment
-            ]));
-            const requirementByDeferredId = new Map(await Promise.all(deferredIds.map(async (deferredWeekId) => {
-                try {
-                    const identity = JSON.parse(deferredWeekId);
-                    const authoritativeIdentityPresent = workflowIdentityKeys.has([
-                        String(identity[3] || ''), String(identity[4] || ''),
-                        String(identity[5] || '')].join('|')) || frozenIdentityKeys.has([
-                        String(identity[3] || ''), String(identity[6] || ''),
-                        String(identity[7] || '')].join('|'));
-                    const assessed = bulkAssessmentById.get(deferredWeekId);
-                    if (!assessed) throw Object.assign(new Error('Λείπει προετοιμασμένο επταήμερο.'),
-                        { code: 'DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED' });
-                    if (assessed.requirement_status === REQUIREMENT_STATUS.ERGANI_CORRECTION_REQUIRED) {
-                        return [deferredWeekId, { status: REQUIREMENT_STATUS.ERGANI_CORRECTION_REQUIRED,
-                            authoritative_frozen_identity_present: authoritativeIdentityPresent }];
-                    }
-                    const effective = resolveEffectiveDeferredCrossPeriodDecision(
-                        resolvedRecordsByDeferredId.get(deferredWeekId) || [], deferredWeekId);
-                    if (effective) {
-                        const identity = effective.canonical_snapshot?.identity || {};
-                        const weekRows = effective.canonical_snapshot?.full_week_context || [];
-                        const rowDate = (rowId) => weekRows.find((row) =>
-                            String(row.row_id || row._id) === String(rowId || ''))?.hmeromhnia || '';
-                        return [deferredWeekId, { status: REQUIREMENT_STATUS.RESOLVED,
-                            authoritative_frozen_identity_present: authoritativeIdentityPresent,
-                            source_date: rowDate(identity.source_row_id),
-                            target_date: rowDate(identity.target_row_id) }];
-                    }
-                    return [deferredWeekId, { status: assessed.requirement_status,
-                        authoritative_frozen_identity_present: authoritativeIdentityPresent,
-                        source_candidates: assessed.source_candidates || [],
-                        target_candidates: assessed.target_candidates || [], reasons: assessed.reasons || [] }];
-                }
-                catch (error) { return [deferredWeekId, { status: error.code === 'DEFERRED_WEEK_IDENTITY_MISMATCH'
-                    ? 'NOT_REQUIRED' : 'REQUIRED', authoritative_frozen_identity_present: false }]; }
-            })));
-            canonicalLifecycleProjections = canonicalLifecycleProjections.map((entry) => {
+            // The submission guard and the dialog consume the same authoritative pending set.
+            const boundaryPendingContext = await (earlyReviewBoundaryContext ||
+                loadReviewBoundaryContext(reviewPeriodStart, reviewPeriodEnd));
+            const boundaryPendingReadiness = require('../../services/ergazomenoi/wtoDailyDeferredBoundaryReadinessService')
+                .resolveWtoDailyDeferredBoundaryReadiness({ ...boundaryPendingContext,
+                    periodStart: reviewPeriodStart, periodEnd: reviewPeriodEnd });
+            const pendingByDeferredId = new Map(boundaryPendingReadiness.pending.map(item => [item.deferred_week_id, item]));
+            canonicalLifecycleProjections = canonicalLifecycleProjections.map(entry => {
                 const deferred = entry.lifecycle_projection?.deferred_week;
                 if (!deferred) return entry;
-                const assessment = requirementByDeferredId.get(deferred.deferred_week_id) || { status: 'NOT_REQUIRED' };
+                const pending = pendingByDeferredId.get(deferred.deferred_week_id);
                 return { ...entry, lifecycle_projection: { ...entry.lifecycle_projection,
-                    deferred_week: { ...deferred, resolution_status: assessment.status,
-                        authoritative_frozen_identity_present:
-                            assessment.authoritative_frozen_identity_present === true,
-                        source_candidates: assessment.source_candidates || [],
-                        target_candidates: assessment.target_candidates || [],
-                        resolution_reasons: assessment.reasons || [],
-                        resolved_source_date: assessment.source_date || '',
-                        resolved_target_date: assessment.target_date || '' } } };
+                    deferred_action_required: Boolean(pending),
+                    deferred_week: pending ? { ...deferred, resolution_status: 'REQUIRED',
+                        source_candidates: pending.source_candidates,
+                        target_candidates: pending.target_candidates,
+                        assessment_error: pending.assessment_error,
+                        employee_name: pending.employee } : null } };
             });
 
+            const stage1IndexState = await stage1IndexStateRead;
+            const storedStage1Payloads = reconstructionRequiredReadOnly ? undefined : canonicalLifecycleProjections.map(entry => {
+                const key = `${String(entry.scope.employee_kodikos || '')}|${dateKeyUtc(entry.scope.week_start)}`;
+                return preparedSearchStage1Payload({ entry,
+                    weekRows: preparedLifecycleContext.rowsByEmployeeWeek.get(key) || [],
+                    state: preparedLifecycleContext.workflowByEmployeeWeek.get(key) || {},
+                    companySettings: preparedLifecycleContext.companySettings, indexState: stage1IndexState,
+                    readWarnings });
+            });
             return res.json({
+                storedStage1Payloads,
+                period_control: periodControlRead ? await periodControlRead : undefined,
                 success: true,
                 page: pageNum,
                 limit: limitNum,
@@ -8626,6 +8922,7 @@ class erganhController {
                 pendingDeviationWeeks,
                 legacyDeviations,
                 canonicalLifecycleProjections,
+                deferredRepoPending: boundaryPendingReadiness.pending,
                 stage2BulkPreview,
                 historical_reconstruction_required: reconstructionRequiredReadOnly,
                 historical_reconstruction_message: reconstructionRequiredReadOnly
@@ -9275,18 +9572,20 @@ class erganhController {
     };
 
     static getEmploymentReviewPeriodControl = async (req, res) => {
+        beginReviewReadDiagnostics(req, res);
         try {
             const scope = await activeEmploymentReviewPeriodScope(req, req.query?.ypokatasthma);
             const [state, indexReadiness, latestCorrective] = await Promise.all([
-                getPeriodControl({ scope }),
+                readPresentationPeriodControl(req, { scope }),
                 getPeriodControlIndexState(),
                 ApasxoliseisPeriodCorrectiveCaseModel.findOne({ ...scope }).sort({ opened_at: -1 })
                     .select('case_id status opened_at reason corrective_delta corrected_result_fingerprint').lean()
             ]);
-            const submittedDocument = await resolveFinalWtoDailySubmittedDocument({ scope,
-                periodControlResolver: async () => state });
-            const lifecycleIndexReadiness = await getPeriodLifecycleIndexState();
-            const finalSubmissionIndexReadiness = await getWtoDailySubmissionIndexState();
+            const [submittedDocument, lifecycleIndexReadiness, finalSubmissionIndexReadiness] = await Promise.all([
+                resolveFinalWtoDailySubmittedDocument({ scope, periodControlResolver: async () => state }),
+                getPeriodLifecycleIndexState(),
+                getWtoDailySubmissionIndexState()
+            ]);
             const finalSnapshot = state.stored_status === 'FINALIZED' && state.frozen_snapshot_id
                 ? await ApasxoliseisPeriodFrozenSnapshotModel.findOne({ _id: state.frozen_snapshot_id,
                     ...scope, frozen_snapshot_fingerprint: state.frozen_snapshot_fingerprint })
@@ -9307,12 +9606,14 @@ class erganhController {
                     finalProjectionError = { code: error.code, message: error.message };
                     if (error.code === 'WTODAILY_DEFERRED_BOUNDARY_RESOLUTION_REQUIRED') {
                         deferredBoundaryReadiness = { status: error.code,
+                            pending: error.details?.pending || [],
                             unresolved_deferred_week_ids: error.details?.unresolved_deferred_week_ids || [] };
                     }
                 }
             }
             if (!finalSnapshot?.frozen_snapshot && state.stored_status !== 'FINALIZED') {
-                try { deferredBoundaryReadiness = await assertWtoDailyBoundaryReady({ scope, session: req.session }); }
+                try { deferredBoundaryReadiness = await timeReviewRead(req, 'current_boundary', () => assertWtoDailyBoundaryReady({ scope, session: req.session },
+                    options => readPresentationBoundaryContext(req, options))); }
                 catch (error) {
                     finalProjectionError = { code: error.code, message: error.message };
                     deferredBoundaryReadiness = error.details || { status: error.code };
@@ -9405,6 +9706,8 @@ class erganhController {
         try {
             assertCriticalEmploymentDecisionRole(req.session);
             const scope = await activeEmploymentReviewPeriodScope(req, req.query?.ypokatasthma);
+            // Match the transaction write gate before offering candidates or doing expensive reconstruction.
+            await assertNormalPeriod({ scope });
             const assessed = await assessDeferredCrossPeriodRequirement({
                 deferredWeekId: req.query?.deferred_week_id, session: req.session });
             if (assessed.requirement_status === REQUIREMENT_STATUS.NOT_REQUIRED) return res.json({
@@ -9412,10 +9715,14 @@ class erganhController {
                 message: 'Η ολοκληρωμένη εβδομάδα δεν απαιτεί απόφαση μεταφοράς ρεπό.' });
             if (assessed.requirement_status === REQUIREMENT_STATUS.NO_VALID_REST_DAY) return res.json({
                 success: true, requirement_status: REQUIREMENT_STATUS.NO_VALID_REST_DAY,
-                message: 'Δεν βρέθηκε διαθέσιμη ημέρα ανάπαυσης στην εβδομάδα. Δεν μπορεί να γίνει μεταφορά ρεπό. Απαιτείται έλεγχος της εβδομαδιαίας απασχόλησης.' });
+                message: 'Δεν βρέθηκε κατάλληλη ημέρα χωρίς εργασία στην άλλη περίοδο της εβδομάδας. Οι ημέρες με εργασία, επιβεβαιωμένη άδεια, ασθένεια ή κλειδωμένο χαρακτηρισμό δεν μπορούν να επιλεγούν. 1. Ελέγξτε τα ωράρια και τις κάρτες των ημερών χωρίς εργασία. 2. Ανοίξτε ξανά τις εκκρεμότητες. Δεν αποθηκεύτηκε καμία αλλαγή.' });
             if (assessed.requirement_status === REQUIREMENT_STATUS.ERGANI_CORRECTION_REQUIRED) return res.json({
                 success: true, requirement_status: REQUIREMENT_STATUS.ERGANI_CORRECTION_REQUIRED,
                 message: 'Η απολογιστική δήλωση έχει ήδη υποβληθεί. Η αλλαγή απαιτεί διορθωτική διαχείριση ΕΡΓΑΝΗ.' });
+            const selection = { source_candidates: assessed.source_candidates,
+                target_candidates: assessed.target_candidates,
+                employee: { employee_kodikos: assessed.context.employee.kodikos,
+                    employee_name: `${assessed.context.employee.eponymo || ''} ${assessed.context.employee.onoma || ''}`.trim() } };
             const previousRecords = await ApasxoliseisWeeklyRepoTransferDecisionModel.find({
                 team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
                 deferred_week_id: req.query?.deferred_week_id,
@@ -9425,19 +9732,18 @@ class erganhController {
                 req.query?.deferred_week_id);
             const sourceId = String(req.query?.source_row_id || assessed.source_candidates[0]?.prodhlomena_oraria_id || '');
             const targetId = String(req.query?.target_row_id || assessed.target_candidates[0]?.prodhlomena_oraria_id || '');
-            if (assessed.source_candidates.length !== 1 && !req.query?.source_row_id ||
-                assessed.target_candidates.length !== 1 && !req.query?.target_row_id) return res.json({ success: true,
+            if (!req.query?.source_row_id || !req.query?.target_row_id) return res.json({ success: true,
                 requirement_status: REQUIREMENT_STATUS.REQUIRED, selection_required: true,
-                source_candidates: assessed.source_candidates, target_candidates: assessed.target_candidates });
+                ...selection });
             const authoritativeInput = await reconstructAuthoritativeDeferredCrossPeriod({
                 command: { deferred_week_id: req.query?.deferred_week_id, source_row_id: sourceId,
-                    target_row_id: targetId }, session: req.session,
+                    target_row_id: targetId }, session: req.session, assessedContext: assessed,
                 resolutionPeriod: { period_start: dateKeyUtc(scope.period_start), period_end: dateKeyUtc(scope.period_end) }
             });
             authoritativeInput.resolution_reason = String(req.query?.resolution_reason || '').trim() ||
                 'Ρητή απόφαση HR για το πραγματικό ρεπό οριακής εβδομάδας';
             const preview = buildPreview({ authoritativeInput, session: req.session });
-            return res.json({ success: true, preview, current_decision: previous ? {
+            return res.json({ success: true, ...selection, preview, current_decision: previous ? {
                 decision_id: String(previous._id), resolution_fingerprint: previous.resolution_fingerprint,
                 resolution_revision: Number(previous.resolution_revision || 1) } : null,
                 message: 'Η προεπισκόπηση δεν μεταβάλλει την οριστικοποιημένη μισθοδοσία.' });
@@ -9448,6 +9754,8 @@ class erganhController {
     static resolveDeferredCrossPeriodRepoResolution = async (req, res) => {
         try {
             const scope = await activeEmploymentReviewPeriodScope(req, req.body?.ypokatasthma);
+            // Match the transaction write gate before offering candidates or doing expensive reconstruction.
+            await assertNormalPeriod({ scope });
             const deferred = require('../../services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService')
                 .parseDeferredWeekId(req.body?.deferred_week_id);
             if (deferred.team !== String(scope.team) || deferred.company_kod !== String(scope.company_kod) ||
@@ -10081,6 +10389,7 @@ class erganhController {
     };
 
     static applyWeeklyRepoTransferDecision = async (req, res) => {
+        if (req.body?.rest_workflow === true) return erganhController.runCrossPeriodRestWorkflow(req, res, 'TRANSFER');
         try {
             const decision = await ApasxoliseisWeeklyRepoTransferDecisionModel.findOne({
                 _id: req.params.decisionId,
@@ -11769,696 +12078,113 @@ class erganhController {
         }
     };
 
+    static employmentPeriodCalculationDependencies = () => ({
+            ATOMIC_REPO_TRANSFER_ROW_FIELDS,
+            AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS,
+            ErgazomenoiModel,
+            IstorikoProslhpseonAllagonModel,
+            Models_A,
+            ProdhlomenaOrariaModel,
+            acquirePeriodCalculationOwnership,
+            approvedLeaveCalculationRow,
+            asDateOnlyUtc,
+            assertCardsReceivedForCalculation,
+            assertCriticalEmploymentDecisionRole,
+            assertWeeklyRepoTransferApplyIndexesReady,
+            automaticRepoTransferCallbacks,
+            borrowedProfileEmployeeKey,
+            buildAtomicRepoTransferPolicyPreviewProjection,
+            buildEmploymentDailyPreliminaryUpdate,
+            buildHrSelectableLeaveCategoryQuery,
+            buildNoCardsDisplayContext,
+            buildStage1EffectiveHolidayDailyCalculationUpdate,
+            chunkArray,
+            completeCalculationPipeline,
+            completeHistoricalReconstruction,
+            dateKeyUtc,
+            deriveApprovedHourlyLeave,
+            deriveApprovedTimeShift,
+            endOfWeekSundayUtc,
+            failHistoricalReconstruction,
+            finalizedEmployeeFilter,
+            getPayrollDailyWorkMinutes,
+            getWeekKeyMonday,
+            getWeeklyRepoTransferApplyRuntimeState,
+            getWorkTimeRules,
+            isDateInsideRange,
+            isDateWithinEmploymentPeriod,
+            isRegularWorkingDayForOverwork,
+            listActiveReusablePolicyDecisionRecords,
+            loadAppliedRepoTransferProtectionContext,
+            mongoose,
+            normalizeZeroLengthCardPairs,
+            preloadBorrowedEmploymentProfileContexts,
+            preloadEffectiveHolidayContextProvider,
+            readOperationalHistory,
+            releasePeriodCalculationOwnership,
+            runPossibleLeaveRepoAutoRuntime,
+            runWeeklyRepoPostCheck,
+            runWithPeriodCalculationWriteFence,
+            scheduledWorkingDay,
+            startOfWeekMondayUtc,
+            temporalProfile,
+            validateApplySession
+    });
+
     static calcApasxolhseisPeriodoy = async (req, res) => {
-        let calculationOwnership = null;
-        let periodControlScope = null;
-        let historicalRequestId = '';
+        const { createEmploymentPeriodCalculationService } = require('../../services/ergazomenoi/employmentPeriodCalculationService');
+        const calculate = createEmploymentPeriodCalculationService(erganhController.employmentPeriodCalculationDependencies());
+        const outcome = await calculate({ input: req.body,
+            accessScope: req.programmataAccessScope, actorSession: req.session,
+            resolvePeriodScope: branch => activeEmploymentReviewPeriodScope(req, branch) });
+        return res.status(outcome.statusCode).json(outcome.result);
+    };
+
+    // Stored facts only, on the same authenticated/form-authorized read route.
+    static readWeeklyHrStoredDays = async (req,res) => {
+        res.setHeader('Cache-Control','no-store');
         try {
-            const {
-                effectiveTeam: sessionTeam,
-                companyId,
-                dateRange,
-                ypokatasthma: scopedYpokatasthma
-            } = req.programmataAccessScope;
-
-            const {
-                apo_hmeromhnia,
-                eos_hmeromhnia,
-                ypokatasthmata_stathera,
-                proorh_proseleysh,
-                proorhApoxorhsh_stathera
-            } = req.body;
-
-            if (!apo_hmeromhnia || !eos_hmeromhnia) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Παρακαλώ συμπληρώστε Από και Έως ημερομηνία.'
-                });
-            }
-
-            const apoDate = dateRange.startDate;
-            const eosDate = new Date(dateRange.endDate);
-            eosDate.setUTCHours(23, 59, 59, 999);
-            const calculationStartDate = startOfWeekMondayUtc(apoDate);
-
-            const selectedYpokatasthma = scopedYpokatasthma;
-            periodControlScope = await activeEmploymentReviewPeriodScope(
-                req,
-                selectedYpokatasthma
-            );
-            if (
-                asDateOnlyUtc(periodControlScope.period_start).getTime() !== asDateOnlyUtc(apoDate).getTime() ||
-                asDateOnlyUtc(periodControlScope.period_end).getTime() !== asDateOnlyUtc(eosDate).getTime()
-            ) {
-                const error = new Error('Ο υπολογισμός πρέπει να αφορά ακριβώς την ενεργή περίοδο.');
-                error.code = 'PERIOD_CONTROL_SCOPE_MISMATCH';
-                error.statusCode = 409;
-                throw error;
-            }
-            historicalRequestId = String(req.body?.historical_reconstruction_request_id || '').trim();
-            if (historicalRequestId) assertCriticalEmploymentDecisionRole(req.session);
-            calculationOwnership = await acquirePeriodCalculationOwnership({ scope: periodControlScope,
-                historicalRequestId });
-
-            const proorhProseleyshMinutes = parseInt(proorh_proseleysh || 0, 10) || 0;
-            const proorhApoxorhshMinutes = parseInt(proorhApoxorhsh_stathera || 0, 10) || 0;
-
-            const employeeQuery = {
-                team: sessionTeam,
-                company_kod: companyId,
-                $and: mongoose.trusted([
-                    {
-                        $or: mongoose.trusted([
-                            { hmeromhnia_proslhpshs: null },
-                            { hmeromhnia_proslhpshs: mongoose.trusted({ $lte: eosDate }) }
-                        ])
-                    },
-                    {
-                        $or: mongoose.trusted([
-                            { hmeromhnia_apoxorhshs: null },
-                            { hmeromhnia_apoxorhshs: mongoose.trusted({ $gte: apoDate }) }
-                        ])
-                    }
-                ])
-            };
-
-            if (selectedYpokatasthma) {
-                employeeQuery.ypokatasthma = selectedYpokatasthma;
-            }
-
-            const ergazomenoi = await ErgazomenoiModel.find(finalizedEmployeeFilter(employeeQuery))
-                .select(temporalProfile.profileSelect(
-                    'company_kod kodikos eponymo onoma ypokatasthma ' +
-                        'hmeromhnia_proslhpshs hmeromhnia_apoxorhshs ' +
-                        'aa_eggrafhs hmeres_ergasias_ebdomadas ' +
-                        'ores_ergasias_ebdomadas mo_oron_hmerhsias_ergasias ' +
-                        'typos_apasxolhshs typos_ebdomadas ' +
-                        'dialleima_entos_ektos_orarioy dialleima_se_lepta ' +
-                        'plhrhs_apasxolhsh pliris_apasxolisi plhrhs ' +
-                        'merikh_apasxolhsh meriki_apasxolisi ' +
-                        'evelikth_proselefsh afora_daneismo_ergazomenoy ' +
-                        'typos_ergodoth_daneismoy hmnia_enarxhs_daneismoy ' +
-                        'hmnia_lhxhs_daneismoy afm_daneizomenoy_ergodoth ' +
-                        'kodikos_ergazomenoy_alloy_ergodoth'
-                ))
-                .sort({ kodikos: 1 })
-                .lean();
-
-            console.log(`[calcApasxolhseisPeriodoy] Εργαζόμενοι: ${ergazomenoi.length}`);
-
-            if (ergazomenoi.length === 0) {
-                if (calculationOwnership.historical) {
-                    await completeHistoricalReconstruction({ scope: periodControlScope,
-                        calculationId: calculationOwnership.calculationId,
-                        requestId: calculationOwnership.historicalRequestId });
-                }
-                await releasePeriodCalculationOwnership({
-                    scope: periodControlScope,
-                    calculationId: calculationOwnership.calculationId,
-                    successful: true
-                });
-                calculationOwnership = null;
-                return res.json({
-                    success: true,
-                    message: 'Δεν βρέθηκαν εργαζόμενοι για τα κριτήρια επιλογής.',
-                    employeesCount: 0,
-                    recordsChecked: 0,
-                    recordsUpdated: 0
-                });
-            }
-
-            const employeesByKodikos = new Map();
-
-            for (const erg of ergazomenoi) {
-                employeesByKodikos.set(erg.kodikos, erg);
-            }
-
-            const kodikoi = ergazomenoi.map((e) => e.kodikos).filter(Boolean);
-
-            // ============================================================
-            // Ιστορικό όρων εργασίας για την περίοδο υπολογισμού.
-            // Χρειαζόμαστε εγγραφές που τέμνονται με την περίοδο από την
-            // αρχή της εβδομάδας υπολογισμού έως την ημερομηνία λήξης.
-            // Έτσι ο υπολογισμός μπορεί να αλλάζει κανόνες ανά ημέρα.
-            // ============================================================
-            const istorikoRowsByKodikos = new Map();
-
-            if (IstorikoProslhpseonAllagonModel && kodikoi.length > 0) {
-                const istorikoQuery = {
-                    team: sessionTeam,
-                    company_kod: companyId,
-                    kodikos: mongoose.trusted({ $in: kodikoi }),
-                    afora_allagh_oron_ergasias: true,
-
-                    // ------------------------------------------------------------
-                    // Θέλουμε ιστορικές εγγραφές όρων εργασίας που τέμνονται με
-                    // την περίοδο υπολογισμού.
-                    //
-                    // Προτεραιότητα έχουν τα νέα πεδία:
-                    //   hmeromhnia_isxyos_oron_ergasias_apo/eos
-                    //
-                    // Για παλιά δεδομένα, όπου αυτά δεν υπάρχουν, κρατάμε fallback
-                    // στα παλιά hmeromhnia_allaghs_orarioy_apo/eos.
-                    //
-                    // ΣΗΜΑΝΤΙΚΟ:
-                    // Δεν χρησιμοποιούμε { $exists: false } σε Date fields εδώ,
-                    // γιατί με sanitizeFilter/Mongoose μπορεί να γίνει cast σαν Date
-                    // και να σκάσει CastError. Το { field: null } σε MongoDB
-                    // καλύπτει και null και missing πεδία.
-                    // ------------------------------------------------------------
-                    $or: mongoose.trusted([
-                        {
-                            hmeromhnia_isxyos_oron_ergasias_apo: mongoose.trusted({
-                                $lte: eosDate
-                            }),
-                            $or: mongoose.trusted([
-                                {
-                                    hmeromhnia_isxyos_oron_ergasias_eos: mongoose.trusted({
-                                        $gte: calculationStartDate
-                                    })
-                                },
-                                { hmeromhnia_isxyos_oron_ergasias_eos: null }
-                            ])
-                        },
-                        {
-                            // Fallback για παλιές εγγραφές χωρίς τα νέα πεδία ισχύος όρων.
-                            hmeromhnia_isxyos_oron_ergasias_apo: null,
-                            hmeromhnia_allaghs_orarioy_apo: mongoose.trusted({
-                                $lte: eosDate
-                            }),
-                            $or: mongoose.trusted([
-                                {
-                                    hmeromhnia_allaghs_orarioy_eos: mongoose.trusted({
-                                        $gte: calculationStartDate
-                                    })
-                                },
-                                { hmeromhnia_allaghs_orarioy_eos: null }
-                            ])
-                        }
-                    ])
-                };
-
-                const istorikoRows = await readOperationalHistory(IstorikoProslhpseonAllagonModel.find(istorikoQuery)
-                    .select(temporalProfile.profileSelect(
-                        'kodikos aa_eggrafhs hmeromhnia_allaghs_orarioy_apo hmeromhnia_allaghs_orarioy_eos ' +
-                            'hmeromhnia_isxyos_oron_ergasias_apo hmeromhnia_isxyos_oron_ergasias_eos ' +
-                            'hmeres_ergasias_ebdomadas ores_ergasias_ebdomadas ' +
-                            'mo_oron_hmerhsias_ergasias kathestos_apasxolhshs ' +
-                            'typos_apasxolhshs typos_ebdomadas ' +
-                            'afora_allagh_oron_ergasias createdAt'
-                    ))
-                    .sort({
-                        kodikos: 1,
-                        hmeromhnia_isxyos_oron_ergasias_apo: 1,
-                        hmeromhnia_allaghs_orarioy_apo: 1,
-                        createdAt: 1
-                    })
-                    .lean());
-
-                for (const row of istorikoRows) {
-                    const key = row.kodikos;
-                    if (!istorikoRowsByKodikos.has(key)) {
-                        istorikoRowsByKodikos.set(key, []);
-                    }
-                    istorikoRowsByKodikos.get(key).push(row);
-                }
-
-                console.log(
-                    `[calcApasxolhseisPeriodoy] Ιστορικές εγγραφές όρων εργασίας: ${istorikoRows.length}`
-                );
-            } else {
-                console.warn(
-                    '[calcApasxolhseisPeriodoy] Δεν βρέθηκε διαθέσιμο IstorikoProslhpseonAllagonModel. Θα χρησιμοποιηθούν τα τρέχοντα στοιχεία εργαζομένων.'
-                );
-            }
-
-            const borrowedProfileContexts = await preloadBorrowedEmploymentProfileContexts({
-                team: sessionTeam, employees: ergazomenoi
-            });
-            const calculationHistoryByEmployeeKey = new Map(ergazomenoi.map((employee) => [
-                borrowedProfileEmployeeKey(employee),
-                istorikoRowsByKodikos.get(String(employee.kodikos || '').trim()) || []
-            ]));
-            const effectiveHolidayContextProvider =
-                await preloadEffectiveHolidayContextProvider({
-                    team: sessionTeam,
-                    employees: ergazomenoi,
-                    etos: req.session.yearInUse,
-                    periodStart: calculationStartDate,
-                    periodEnd: eosDate,
-                    normalHistoryByEmployeeKey: calculationHistoryByEmployeeKey,
-                    borrowedProfileContexts
-                });
-
-            const kodikoiChunks = chunkArray(kodikoi, 300);
-            const prodhlomena = [];
-
-            for (const kodikoiChunk of kodikoiChunks) {
-                const prodhlomenaQuery = {
-                    team: sessionTeam,
-                    company_kod: companyId,
-                    kodikos: mongoose.trusted({ $in: kodikoiChunk }),
-                    hmeromhnia: mongoose.trusted({
-                        $gte: calculationStartDate,
-                        $lte: eosDate
-                    })
-                };
-
-                if (selectedYpokatasthma) {
-                    prodhlomenaQuery.ypokatasthma = selectedYpokatasthma;
-                }
-                const chunkRecords = await ProdhlomenaOrariaModel.find(prodhlomenaQuery)
-                    .select(
-                        '_id kodikos ypokatasthma hmeromhnia repo argia is_locked ergani_pipeline ' +
-                            'kathgoria_ergasias adeia_apologistika kathgoria_adeias_apologistika orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution ' +
-                            'ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika ' +
-                            'egkekrimenh_anaplhrosh_apologistika egkekrimenh_oroadeia_apologistika egkekrimena_diastimata_oroadeias_apologistika ' +
-                            'apo_ora_egkekrimenhs_oroadeias_apologistika eos_ora_egkekrimenhs_oroadeias_apologistika explicit_hourly_leave_hours ' +
-                            'kathgoria_ergasias_apologistika repo_apologistika ' +
-                            'adeia kathgoria_adeias ores_apoysias hr_declared_leave astheneia astheneia_apologistika apousia_apologistika argia_apologistika ' +
-                            'ores_ergasias cards_ores_ergasias ' +
-                            'apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 ' +
-                            'dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ' +
-                            'cards_apo_ora_01 cards_eos_ora_01 ' +
-                            'cards_apo_ora_02 cards_eos_ora_02 ' +
-                            'cards_apo_ora_03 cards_eos_ora_03'
-                    )
-                    .sort({ kodikos: 1, hmeromhnia: 1 })
-                    .lean();
-
-                prodhlomena.push(
-                    ...chunkRecords.filter((row) => {
-                        const employee = employeesByKodikos.get(String(row.kodikos || ''));
-                        return employee
-                            ? isDateWithinEmploymentPeriod(row.hmeromhnia, employee)
-                            : false;
-                    })
-                );
-            }
-
-            assertCardsReceivedForCalculation(prodhlomena.filter(row =>
-                isDateInsideRange(row.hmeromhnia, apoDate, eosDate) && row.is_locked !== true));
-            prodhlomena.sort((a, b) => {
-                const kodikosCompare = String(a.kodikos || '').localeCompare(
-                    String(b.kodikos || '')
-                );
-                if (kodikosCompare !== 0) return kodikosCompare;
-
-                return new Date(a.hmeromhnia).getTime() - new Date(b.hmeromhnia).getTime();
-            });
-
-            const appliedProtectionRowIdsByBranch = new Map();
-            for (const row of prodhlomena) {
-                const branch = String(row.ypokatasthma || '').trim();
-                if (!branch) continue;
-                if (!appliedProtectionRowIdsByBranch.has(branch)) {
-                    appliedProtectionRowIdsByBranch.set(branch, []);
-                }
-                appliedProtectionRowIdsByBranch.get(branch).push(row._id);
-            }
-            const appliedProtectionContext = await loadAppliedRepoTransferProtectionContext({
-                scopes: [...appliedProtectionRowIdsByBranch].map(([ypokatasthma, loadedRowIds]) => ({
-                    team: sessionTeam,
-                    company_kod: companyId,
-                    ypokatasthma,
-                    loadedRowIds
-                })),
-                includeExecutions: true
-            });
-            const appliedProtectionReasonsByWeek = new Map();
-
-            const noCardsDisplayContext = await buildNoCardsDisplayContext({
-                team: sessionTeam,
-                companyId,
-                companyKodikos: req.session.companyKodikos,
-                etos: req.session.yearInUse,
-                periodStart: calculationStartDate,
-                periodEnd: eosDate
-            });
-
-            console.log(
-                `[calcApasxolhseisPeriodoy] Προδηλωμένα προς έλεγχο: ${prodhlomena.length}`
-            );
-
-            const approvedTimeShiftByRowId = new Map();
-            const approvedHourlyLeaveByRowId = new Map();
-            const leaveCategories = await Models_A.KathgoriesAdeiasModel.find(
-                buildHrSelectableLeaveCategoryQuery()).select('kodikos perigrafh').lean();
-
-            const weeklyStateMap = new Map();
-            const historyUnavailableWeeks = new Set();
-            const unavailableHistoryResults = [];
-
-            for (const rec of prodhlomena) {
-                const ergazomenos = employeesByKodikos.get(rec.kodikos);
-                if (!ergazomenos) continue;
-                const calculationRec = normalizeZeroLengthCardPairs(rec);
-
-                const istorikoRows = istorikoRowsByKodikos.get(calculationRec.kodikos) || [];
-                const holidayResolution = effectiveHolidayContextProvider.resolveForEmployeeDate({
-                    employee: ergazomenos,
-                    reviewDate: calculationRec.hmeromhnia,
-                    normalHistory: istorikoRows
-                });
-                if (holidayResolution.blocked === true) {
-                    throw Object.assign(new Error(
-                        'Απαιτείται έλεγχος HR για το profile δανεισμού.'), {
-                        code: holidayResolution.resolution_reason,
-                        statusCode: 409
-                    });
-                }
-                const effectiveErgazomenos = {
-                    ...ergazomenos,
-                    ...holidayResolution.effectiveProfile
-                };
-                const effectiveArgiesDateSet = new Set(
-                    holidayResolution.holidayContext.argiesByDateKey.keys());
-
-                const weekKey = `${calculationRec.kodikos}|${getWeekKeyMonday(calculationRec.hmeromhnia)}`;
-                if (effectiveErgazomenos.unavailable_financial_fields?.length &&
-                    rec.is_locked !== true && isDateInsideRange(rec.hmeromhnia, apoDate, eosDate)) {
-                    unavailableHistoryResults.push({ employee_kodikos: rec.kodikos,
-                        date: dateKeyUtc(rec.hmeromhnia), blocking: false,
-                        code: 'EMPLOYEE_HISTORY_FINANCIAL_TERMS_UNAVAILABLE',
-                        unavailable_fields: effectiveErgazomenos.unavailable_financial_fields });
-                }
-                if (effectiveErgazomenos.history_terms_unavailable === true) {
-                    historyUnavailableWeeks.add(weekKey);
-                    if (rec.is_locked !== true && isDateInsideRange(rec.hmeromhnia, apoDate, eosDate))
-                        unavailableHistoryResults.push({ employee_kodikos: rec.kodikos,
-                            date: dateKeyUtc(rec.hmeromhnia), blocking: false,
-                            code: 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED',
-                            diagnostics: effectiveErgazomenos.history_warning?.diagnostics || [] });
-                    if (effectiveErgazomenos.legacy_fallback_status !== 'LEGACY_FALLBACK_ASSUMED') continue;
-                }
-
-                if (!weeklyStateMap.has(weekKey)) {
-                    const rules = getWorkTimeRules(effectiveErgazomenos);
-
-                    const periodStartDate = new Date(apoDate);
-                    const weekStartDate = startOfWeekMondayUtc(calculationRec.hmeromhnia);
-
-                    const isFirstPartialWeek =
-                        weekStartDate < periodStartDate &&
-                        dateKeyUtc(startOfWeekMondayUtc(periodStartDate)) !==
-                            dateKeyUtc(periodStartDate);
-
-                    weeklyStateMap.set(weekKey, {
-                        weeklyRegularCardsMinutes: 0,
-                        processedRegularMinutes: 0,
-                        weeklyOverworkCapMinutes: rules.weeklyOverworkCapMinutes,
-                        weeklyLegalLimitMinutes: rules.weeklyLegalLimitMinutes,
-                        usedOverworkMinutes: 0,
-
-                        // true μόνο για την 1η εβδομάδα όταν η περίοδος δεν ξεκινά Δευτέρα
-                        isFirstPartialWeek
-                    });
-                }
-
-                const resolvedArrangement = effectiveHolidayContextProvider.resolveArrangementForEmployeeDate({
-                    employee: ergazomenos, reviewDate: rec.hmeromhnia, normalHistory: istorikoRows,
-                    scheduledWorkingDay: scheduledWorkingDay(rec)
-                });
-                const approvedHourlyLeave = deriveApprovedHourlyLeave({ row: rec,
-                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement, leaveCategories,
-                    hrAuthoritative: Boolean(appliedProtectionContext?.entriesByRowId?.[String(rec._id)]) });
-                const approvedTimeShift = deriveApprovedTimeShift({ row: rec,
-                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement,
-                    hrAuthoritative: Boolean(appliedProtectionContext?.entriesByRowId?.[String(rec._id)]) });
-                approvedTimeShiftByRowId.set(String(rec._id), approvedTimeShift);
-                approvedHourlyLeaveByRowId.set(String(rec._id), approvedHourlyLeave);
-
-                const preliminary = buildEmploymentDailyPreliminaryUpdate({ row: approvedLeaveCalculationRow(rec, approvedHourlyLeave, approvedTimeShift),
-                    approvedHourlyLeave, approvedTimeShift,
-                    effectiveEmployee: effectiveErgazomenos,
-                    argiesDateSet: effectiveArgiesDateSet, proorhProseleyshMinutes,
-                    proorhApoxorhshMinutes, operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
-                const weeklyRec = preliminary.workingRow;
-
-                if (isRegularWorkingDayForOverwork(weeklyRec, effectiveErgazomenos)) {
-                    weeklyStateMap.get(weekKey).weeklyRegularCardsMinutes +=
-                        getPayrollDailyWorkMinutes(weeklyRec, effectiveErgazomenos);
-                }
-            }
-
-            const bulkOps = [];
-            const sameRunDailyCalculatedRowIds = new Set();
-
-            for (const rec of prodhlomena) {
-                const ergazomenos = employeesByKodikos.get(rec.kodikos);
-                if (!ergazomenos) continue;
-                const calculationRec = normalizeZeroLengthCardPairs(rec);
-
-                const istorikoRows = istorikoRowsByKodikos.get(calculationRec.kodikos) || [];
-                const holidayResolution = effectiveHolidayContextProvider.resolveForEmployeeDate({
-                    employee: ergazomenos,
-                    reviewDate: calculationRec.hmeromhnia,
-                    normalHistory: istorikoRows
-                });
-                if (holidayResolution.blocked === true) {
-                    throw Object.assign(new Error(
-                        'Απαιτείται έλεγχος HR για το profile δανεισμού.'), {
-                        code: holidayResolution.resolution_reason,
-                        statusCode: 409
-                    });
-                }
-                const effectiveErgazomenos = {
-                    ...ergazomenos,
-                    ...holidayResolution.effectiveProfile
-                };
-
-                const weekKey = `${rec.kodikos}|${getWeekKeyMonday(rec.hmeromhnia)}`;
-                effectiveErgazomenos.weekly_history_terms_unavailable = historyUnavailableWeeks.has(weekKey);
-                const weeklyState = weeklyStateMap.get(weekKey);
-                const dailyPlan = buildStage1EffectiveHolidayDailyCalculationUpdate({
-                    row: approvedLeaveCalculationRow(rec, approvedHourlyLeaveByRowId.get(String(rec._id)), approvedTimeShiftByRowId.get(String(rec._id))),
-                    approvedHourlyLeave: approvedHourlyLeaveByRowId.get(String(rec._id)),
-                    approvedTimeShift: approvedTimeShiftByRowId.get(String(rec._id)),
-                    effectiveEmployee: effectiveErgazomenos,
-                    holidayContext: holidayResolution.holidayContext, weeklyState,
-                    appliedProtectionContext, proorhProseleyshMinutes, proorhApoxorhshMinutes,
-                    operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
-
-                if (!isDateInsideRange(rec.hmeromhnia, apoDate, eosDate)) continue;
-                if (rec.is_locked === true) continue;
-
-                if (dailyPlan.protectionDiagnostics.length > 0) {
-                    const diagnosticWeekKey = `${rec.kodikos}|${getWeekKeyMonday(rec.hmeromhnia)}`;
-                    if (!appliedProtectionReasonsByWeek.has(diagnosticWeekKey)) {
-                        appliedProtectionReasonsByWeek.set(diagnosticWeekKey, new Set());
-                    }
-                    for (const reason of dailyPlan.protectionDiagnostics) {
-                        appliedProtectionReasonsByWeek.get(diagnosticWeekKey).add(reason);
-                    }
-                }
-                if (Object.keys(dailyPlan.sanitizedUpdate).length === 0) continue;
-
-                sameRunDailyCalculatedRowIds.add(String(rec._id));
-
-                bulkOps.push({
-                    updateOne: {
-                        filter: {
-                            _id: rec._id,
-                            team: sessionTeam,
-                            company_kod: companyId,
-                            kodikos: rec.kodikos,
-                            hmeromhnia: rec.hmeromhnia
-                        },
-                        update: { $set: { ...dailyPlan.sanitizedUpdate,
-                            ...(rec.ergani_pipeline ? { ergani_pipeline: {
-                                ...rec.ergani_pipeline, calculation_pending: true } } : {}) } },
-                        upsert: false
-                    }
-                });
-            }
-
-            const CHUNK_SIZE = 1000;
-            let totalModified = 0;
-
-            for (let i = 0; i < bulkOps.length; i += CHUNK_SIZE) {
-                const chunk = bulkOps.slice(i, i + CHUNK_SIZE);
-                const result = await runWithPeriodCalculationWriteFence({
-                    scope: periodControlScope,
-                    calculationId: calculationOwnership.calculationId,
-                    work: ({ session }) => ProdhlomenaOrariaModel.bulkWrite(chunk, {
-                        ordered: false,
-                        session
-                    })
-                });
-                totalModified += result.modifiedCount || 0;
-            }
-
-            const weeklyRepoPostCheck = await runWeeklyRepoPostCheck({
-                sessionTeam,
-                companyId,
-                apoDate,
-                eosDate,
-                selectedYpokatasthma,
-                noCardsDisplayContext,
-                appliedProtectionContext,
-                appliedProtectionReasonsByWeek,
-                periodControlScope,
-                calculationId: calculationOwnership.calculationId,
-                sameRunDailyCalculatedRowIds,
-                effectiveHolidayContextProvider
-            });
-
-            let automaticRepoTransfer = {
-                enabled: false,
-                approvalQueries: 0,
-                executionQueries: 0,
-                applied: 0,
-                results: []
-            };
-            const automaticRuntime = getWeeklyRepoTransferApplyRuntimeState();
-            if (automaticRuntime.enabled) {
-                validateApplySession(req.session);
-                await assertWeeklyRepoTransferApplyIndexesReady();
-                const activeReusableApprovals = await listActiveReusablePolicyDecisionRecords({
-                    session: req.session,
-                    ypokatasthma: selectedYpokatasthma
-                });
-                const autoRangeStart = startOfWeekMondayUtc(apoDate);
-                const autoRangeEnd = endOfWeekSundayUtc(eosDate);
-                const autoFilter = {
-                    team: sessionTeam,
-                    company_kod: companyId,
-                    ypokatasthma: selectedYpokatasthma,
-                    hmeromhnia: mongoose.trusted({ $gte: autoRangeStart, $lte: autoRangeEnd })
-                };
-                const autoRows = await ProdhlomenaOrariaModel.find(autoFilter)
-                        .select(ATOMIC_REPO_TRANSFER_ROW_FIELDS)
-                        .sort({ kodikos: 1, hmeromhnia: 1, _id: 1 })
-                        .lean();
-                const appliedAutoExecutions = appliedProtectionContext.executions || [];
-                const atomicProjection = await buildAtomicRepoTransferPolicyPreviewProjection({
-                    sessionTeam,
-                    companyId,
-                    fullPeriodFilter: {
-                        team: sessionTeam,
-                        company_kod: companyId,
-                        ypokatasthma: selectedYpokatasthma
-                    },
-                    requestedPeriodStart: apoDate,
-                    requestedPeriodEnd: eosDate,
-                    authoritativeAsOfDate: req.session.appDate,
-                    holidayByDateKey: noCardsDisplayContext.argiesByDateKey,
-                    holidayContextResolved: noCardsDisplayContext.argiesByDateKey instanceof Map,
-                    reusableApprovals: activeReusableApprovals,
-                    includeContextGroups: true,
-                    sameRunDailyCalculatedRowIds
-                });
-                const runtimeResult = await runPossibleLeaveRepoAutoRuntime({
-                    periodScope: periodControlScope,
-                    rows: autoRows,
-                    groups: atomicProjection.groups,
-                    approvals: activeReusableApprovals,
-                    appliedExecutions: appliedAutoExecutions,
-                    ...automaticRepoTransferCallbacks({ session: req.session,
-                        periodScope: periodControlScope, calculationId: calculationOwnership.calculationId })
-                });
-                automaticRepoTransfer = {
-                    enabled: true,
-                    approvalQueries: 1,
-                    executionQueries: 0,
-                    applied: runtimeResult.results.filter((item) => item.status === 'AUTO_APPLIED').length,
-                    results: runtimeResult.results
-                };
-            }
-
-            console.log(
-                `[calcApasxolhseisPeriodoy] ✅ Checked: ${prodhlomena.length}, Updated: ${totalModified}, RepoPostCheckUpdated: ${weeklyRepoPostCheck.recordsUpdated}, RepoDeviations: ${weeklyRepoPostCheck.deviations.length}`
-            );
-
-            await completeCalculationPipeline({
-                rows: prodhlomena.filter(row => sameRunDailyCalculatedRowIds.has(String(row._id))),
-                model: ProdhlomenaOrariaModel,
-                runTransaction: work => runWithPeriodCalculationWriteFence({ scope: periodControlScope,
-                    calculationId: calculationOwnership.calculationId, work: ({ session }) => work(session) })
-            });
-            if (calculationOwnership.historical) {
-                await completeHistoricalReconstruction({ scope: periodControlScope,
-                    calculationId: calculationOwnership.calculationId,
-                    requestId: calculationOwnership.historicalRequestId });
-            }
-            await releasePeriodCalculationOwnership({
-                scope: periodControlScope,
-                calculationId: calculationOwnership.calculationId,
-                successful: true
-            });
-            calculationOwnership = null;
-            return res.json({
-                success: true,
-                calculation_executed: true,
-                pendingStages: ['REVIEW'],
-                pipelineComplete: false,
-                all_results_documented: unavailableHistoryResults.length === 0,
-                unavailable_results: unavailableHistoryResults,
-                message: unavailableHistoryResults.length
-                    ? 'Ο υπολογισμός εκτελέστηκε. Ορισμένα επιμέρους αποτελέσματα δεν είναι διαθέσιμα λόγω εκκρεμότητας παλαιού Ιστορικού. Αποθηκεύτηκαν μόνο τα τεκμηριωμένα στοιχεία και η ένδειξη μη διαθεσιμότητας. 1. Ελέγξτε τις αναφερόμενες ημέρες στο Ιστορικό. 2. Ζητήστε τεκμηριωμένη επιβεβαίωση των όρων από τον αρμόδιο υπεύθυνο. Κωδικός αναφοράς: ΙΣΤ-ΚΑΛΥΨΗ-01.'
-                    : 'Ο υπολογισμός ολοκληρώθηκε. Εκκρεμεί ο Έλεγχος των αποτελεσμάτων.',
-                employeesCount: ergazomenoi.length,
-                recordsChecked: prodhlomena.length,
-                recordsUpdated: totalModified,
-                weeklyRepoPostCheck: {
-                    recordsChecked: weeklyRepoPostCheck.recordsChecked,
-                    recordsUpdated: weeklyRepoPostCheck.recordsUpdated,
-                    deviationsCount: weeklyRepoPostCheck.deviations.length,
-                    automaticRepoTransfer,
-                    deviationsSaved: weeklyRepoPostCheck.deviationsSaved || 0,
-                    compensationBreakdowns: weeklyRepoPostCheck.compensationBreakdowns,
-                    deviations: weeklyRepoPostCheck.deviations
-                }
-            });
-        } catch (error) {
-            console.error('[calcApasxolhseisPeriodoy] ❌', error);
-
-            let responseError = error;
-            if (historicalRequestId && periodControlScope) {
-                try {
-                    const recovery = await failHistoricalReconstruction({
-                        scope: periodControlScope,
-                        requestId: historicalRequestId,
-                        calculationId: calculationOwnership?.historical
-                            ? calculationOwnership.calculationId
-                            : '',
-                        errorCode: error?.code || 'HISTORICAL_RECONSTRUCTION_CALCULATION_FAILED'
-                    });
-                    if (recovery.recovered) calculationOwnership = null;
-                } catch (recoveryError) {
-                    console.error('[calcApasxolhseisPeriodoy] historical recovery failed ❌', {
-                        calculationError: error?.code || error?.message,
-                        recoveryError: recoveryError?.code || recoveryError?.message
-                    });
-                    responseError = recoveryError;
-                }
-            }
-            if (calculationOwnership) {
-                try {
-                    await releasePeriodCalculationOwnership({
-                        scope: periodControlScope,
-                        calculationId: calculationOwnership.calculationId
-                    });
-                    calculationOwnership = null;
-                } catch (releaseError) {
-                    console.error('[calcApasxolhseisPeriodoy] ownership release failed ❌', releaseError);
-                    responseError = releaseError;
-                }
-            }
-            const status = responseError?.statusCode || 500;
-            return res.status(status).json({
-                success: false,
-                code: responseError?.code || undefined,
-                ...(responseError?.code === 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED'
-                    ? { diagnostics: responseError.diagnostics || [] } : {}),
-                message: status < 500
-                    ? responseError.message
-                    : 'Σφάλμα κατά τον υπολογισμό απασχολήσεων περιόδου.'
-            });
+            const week=normalizeNaturalWeek(req.query.week_start,req.query.week_end);
+            const employeeId=String(req.query.employee_id || '').trim();
+            const branch=String(req.query.ypokatasthma || '').trim().padStart(4,'0');
+            const dates=[...new Set(String(req.query.missing_dates || '').split(','))];
+            if (!mongoose.isValidObjectId(employeeId) || !/^\d{4}$/.test(branch) ||
+                !dates.length || dates.length>7 || dates.some(date=>!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+                    dateKeyUtc(date)!==date || date<week.startKey || date>week.endKey))
+                throw weeklyHrApiError('INVALID_WEEK_SCOPE',400,'Η εβδομάδα ή οι ημέρες δεν είναι έγκυρες.');
+            const base={team:req.session.userTeam,company_kod:String(req.session.companyInUse || ''),ypokatasthma:branch};
+            const [period,branchRecord,employee]=await Promise.all([
+                PeriodsModel.findOne({xrhsh:req.session.yearInUse,kodikos:req.session.periodInUse}).select('apo eos').read('primary').lean(),
+                YpokatasthmataModel.findOne({team:base.team,companykod_object:base.company_kod,kodikos:branch}).select('_id').read('primary').lean(),
+                ErgazomenoiModel.findOne(finalizedEmployeeFilter({...base,_id:employeeId})).select('_id kodikos eponymo onoma').read('primary').lean()
+            ]);
+            if (!branchRecord || !employee) throw weeklyHrApiError('WEEKLY_HR_EMPLOYEE_NOT_FOUND',404,'Ο εργαζόμενος δεν βρέθηκε στο ενεργό παράρτημα.');
+            if (!period?.apo || !period?.eos || week.end<new Date(period.apo) || week.start>new Date(period.eos))
+                throw weeklyHrApiError('INVALID_WEEK_SCOPE',400,'Η εβδομάδα δεν ανήκει στο πλαίσιο της ενεργής περιόδου.');
+            if (req.query.employee_kodikos && String(req.query.employee_kodikos)!==String(employee.kodikos))
+                throw weeklyHrApiError('WEEKLY_HR_EMPLOYEE_NOT_FOUND',409,'Τα στοιχεία ταυτότητας του εργαζομένου άλλαξαν.');
+            const fields=['team','company_kod','ypokatasthma','kodikos','hmeromhnia','updatedAt','ergani_pipeline',
+                'kathgoria_ergasias','repo','adeia','astheneia','kathgoria_adeias','argia','apologistiko_biblio',
+                'kathgoria_ergasias_apologistika','repo_apologistika','adeia_apologistika','astheneia_apologistika',
+                'apousia_apologistika','kathgoria_adeias_apologistika','argia_apologistika','is_locked'];
+            for (const prefix of ['', 'cards_', 'apologistika']) for (const n of [1,2,3])
+                for (const side of ['apo','eos']) fields.push(prefix==='apologistika' ? `${side}_ora_0${n}_apologistika` : `${prefix}${side}_ora_0${n}`);
+            const scope={...base,kodikos:employee.kodikos};
+            const [,rows]=await Promise.all([
+                assertErganiScopeCurrent(ProdhlomenaOrariaModel,{...scope,hmeromhnia:mongoose.trusted({$gte:week.start,$lte:week.end})}),
+                ProdhlomenaOrariaModel.find({...scope,hmeromhnia:mongoose.trusted({$in:dates.map(date=>new Date(`${date}T00:00:00.000Z`))})})
+                    .select(fields.join(' ')).sort({hmeromhnia:1}).read('primary').lean()
+            ]);
+            assertErganiResultsCurrent(rows);
+            return res.json({success:true,read_only:true,scope:{...base,employee_id:String(employee._id),employee_kodikos:employee.kodikos,
+                week_start:week.startKey,week_end:week.endKey},employee_name:`${employee.eponymo || ''} ${employee.onoma || ''}`.trim(),rows});
+        } catch(error) {
+            return res.status(error.statusCode || 500).json(reviewErrorResponse(error,'WEEKLY_STORED_DAYS_READ_FAILED',{readOnly:true}));
         }
     };
 
     static getWeeklyHrWorkflowStage1 = async (req, res) => {
+        if (req.query.read_only_week === 'true') return erganhController.readWeeklyHrStoredDays(req,res);
         try {
             const actualPeriod = await activeEmploymentReviewPeriodScope(req, req.query.ypokatasthma);
             const input = { ...req.query, period_start: dateKeyUtc(actualPeriod.period_start),
@@ -12503,7 +12229,7 @@ class erganhController {
                     employee_id: context.employee._id,
                     week_start: context.week.start, week_end: context.week.end,
                     action: 'STAGE3_DAILY_RESOLVED' })
-                    .select('decision_date').lean() : [];
+                    .select('decision_date action prodhlomena_oraria_id final_classification performed_at').lean() : [];
             const lifecycleInput = {
                 weekRows: context.rows.map((row) => ({ ...row,
                     team: context.base.team,
@@ -12599,6 +12325,7 @@ class erganhController {
                     suspicious_short_card_interval: resolveStage3DailyActualWorkFacts(row, {
                         companySettings: context.companySettings
                     }).suspiciousShortCardInterval || null })),
+                repo_undo_candidate_ids: stage3RepoUndoCandidateRowIds(context.rows, stage3Audits),
                 read_warnings: context.readWarnings,
                 stage1_daily_presentation: stage1DailyPresentation,
                 stage1: state?.stage1 || null, ...projection,
@@ -12623,7 +12350,11 @@ class erganhController {
             );
             const periodStart = dateKeyUtc(actualPeriod.period_start);
             const periodEnd = dateKeyUtc(actualPeriod.period_end);
+            const requestedCodes = [...new Set(requestedScopes.map(scope =>
+                String(scope.employee_kodikos || '').trim()))];
             req.query = { ...req.query, ypokatasthma: req.body.ypokatasthma,
+                ...(requestedCodes.length === 1 && /^\d+$/.test(requestedCodes[0])
+                    ? { kodikos: requestedCodes[0] } : {}),
                 apo_hmeromhnia: periodStart, eos_hmeromhnia: periodEnd };
             const storedRead = await loadStoredFinalizedReview(req);
             if (storedRead?.projection) return res.json({ success: true,
@@ -12642,6 +12373,7 @@ class erganhController {
                 stage3AuditDecisionDatesByEmployeeWeek(rows.__workflowAudits || []);
             const rowsByWeek = new Map();
             const preparedRows = rows.__preparedPolicyContextRows || rows;
+            await annotateWeeklyRestUndoEvidence(preparedRows);
             for (const row of preparedRows) {
                 const key = `${String(row.kodikos || '').trim()}|${dateKeyUtc(startOfWeekMondayUtc(row.hmeromhnia))}`;
                 if (!rowsByWeek.has(key)) rowsByWeek.set(key, []);
@@ -12842,12 +12574,17 @@ class erganhController {
                 });
                 const first = weekRows[0];
                 payloads.push({ success: true, scope: { ...requested,
+                    ...(employmentDateScope.context_only_dates?.length ? {
+                        period_start: periodStart, period_end: periodEnd
+                    } : {}),
                     employee_id: String(first.employee_id || requested.employee_id || ''),
                     employee_kodikos: String(first.kodikos || requested.employee_kodikos || '') },
                     employee_name: first.employeeName || `${first.eponymo || ''} ${first.onoma || ''}`.trim(),
                     read_warnings: (rows.__readWarnings || []).filter(warning =>
                         String(warning.employee_kodikos) === String(first.kodikos)),
-                    rows: weekRows, stage1_daily_presentation: stage1DailyPresentation,
+                    rows: weekRows,
+                    repo_undo_candidate_ids: stage3RepoUndoCandidateRowIds(weekRows, rows.__workflowAudits || []),
+                    stage1_daily_presentation: stage1DailyPresentation,
                     stage1: state.stage1 || null, ...workflow,
                     period_slice: stage1.period_slice,
                     stage1_status: stage1.persisted_status,
@@ -13104,6 +12841,33 @@ class erganhController {
                 throw weeklyHrApiError('STAGE1_CLASSIFICATION_PERIOD_SCOPE_MISMATCH', 409,
                     'Τα όρια χαρακτηρισμού δεν ταυτίζονται με την ενεργή περίοδο.');
             }
+            // Stage 1 changes the same persisted facts used by reconstruction.
+            // Validate every affected baseline BEFORE writing; then use the normal
+            // authorized reconstruction pipeline once per changed period.
+            assertCriticalEmploymentDecisionRole(req.session);
+            const history = require('../../services/ergazomenoi/apasxoliseisHistoricalPeriodReconstructionService');
+            const Period = require('../../models/apasxoliseisPeriodControl');
+            const targets = await ProdhlomenaOrariaModel.find({team:classificationScope.team,
+                company_kod:classificationScope.company_kod,ypokatasthma:classificationScope.ypokatasthma,
+                _id:mongoose.trusted({$in:(req.body.changes || []).map(change=>change.row_id)})}).select('_id hmeromhnia').lean();
+            const touches = (control, dates) => {
+                const window=history.dependencyWindow(control.period_start);
+                return dates.some(date => (date>=dateKeyUtc(control.period_start) && date<=dateKeyUtc(control.period_end)) ||
+                    (window.start && date>=dateKeyUtc(window.start) && date<=dateKeyUtc(window.end)));
+            };
+            const dates=targets.map(row=>dateKeyUtc(row.hmeromhnia));
+            const controls=(await Period.find({team:classificationScope.team,company_kod:classificationScope.company_kod,
+                ypokatasthma:classificationScope.ypokatasthma}).lean()).filter(control=>touches(control,dates));
+            const periodScope=control=>({team:classificationScope.team,company_kod:classificationScope.company_kod,
+                ypokatasthma:classificationScope.ypokatasthma,period_start:control.period_start,period_end:control.period_end});
+            for(const control of controls) {
+                if(control.status!=='OPEN' || control.frozen_snapshot_id || control.active_calculation_id)
+                    throw weeklyHrApiError('PERIOD_PROTECTED',409,'Ο χαρακτηρισμός ημερών σταμάτησε επειδή επηρεάζεται προστατευμένη περίοδος. Δεν αποθηκεύτηκε αλλαγή. 1. Ελέγξτε την κατάσταση της περιόδου. 2. Ζητήστε έλεγχο από τον υπεύθυνο.');
+                if(control.historical_reconstruction_status!=='COMPLETED')continue;
+                const fingerprints=await history.calculateHistoricalFingerprints({scope:periodScope(control)});
+                if(['source','dependency','holiday_dependency','result'].some(kind=>control['historical_'+kind+'_fingerprint']!==fingerprints[kind+'_fingerprint']))
+                    throw weeklyHrApiError('REASSESSMENT_BASELINE_INCONSISTENT',409,'Ο χαρακτηρισμός ημερών σταμάτησε επειδή η αποθηκευμένη ανακατασκευή δεν συμφωνεί με τα σημερινά στοιχεία. Δεν αποθηκεύτηκε αλλαγή. 1. Ελέγξτε το ιστορικό αλλαγών. 2. Εκτελέστε εξουσιοδοτημένη επανεκτίμηση της επηρεαζόμενης περιόδου πριν συνεχίσετε. Αναφορά: REASSESSMENT_BASELINE_INCONSISTENT.');
+            }
             const result = await saveStage1DailyClassificationsBulk({
                 changes: req.body.changes,
                 reason: req.body.reason,
@@ -13188,13 +12952,48 @@ class erganhController {
                     return { unchanged: payload.message === 'Δεν υπήρχαν αλλαγές για αποθήκευση.', record };
                 }
             });
-            return res.json({ success: true, ...result });
+            const savedIds=new Set(result.results.filter(item=>item.status==='SAVED').map(item=>String(item.row_id)));
+            const savedDates=targets.filter(row=>savedIds.has(String(row._id))).map(row=>dateKeyUtc(row.hmeromhnia));
+            const reassessed=[];
+            for(const control of controls.filter(control=>control.historical_reconstruction_status==='COMPLETED' && touches(control,savedDates))) {
+                const scope=periodScope(control),requestId='stage1-reassessment:'+require('node:crypto').randomUUID();
+                try {
+                    await history.authorizeHistoricalReconstruction({session:req.session,scope,reason:String(req.body.reason).trim(),requestId,confirmation:true});
+                    const calculate=require('../../services/ergazomenoi/employmentPeriodCalculationService').createEmploymentPeriodCalculationService(erganhController.employmentPeriodCalculationDependencies());
+                    const calculated=await calculate({input:{apo_hmeromhnia:dateKeyUtc(scope.period_start),eos_hmeromhnia:dateKeyUtc(scope.period_end),historical_reconstruction_request_id:requestId},
+                        actorSession:req.session,resolvePeriodScope:async()=>scope,
+                        accessScope:{effectiveTeam:scope.team,companyId:scope.company_kod,ypokatasthma:scope.ypokatasthma,dateRange:{startDate:new Date(scope.period_start),endDate:new Date(scope.period_end)}}});
+                    if(calculated.statusCode>=400 || calculated.result?.success===false)throw Object.assign(new Error(calculated.result?.message || 'REASSESSMENT_FAILED'),{code:calculated.result?.code});
+                    reassessed.push(dateKeyUtc(scope.period_start));
+                } catch(error) {
+                    return res.json({success:true,...result,reassessed_periods:reassessed,reassessment_pending:true,
+                        message:'Οι χαρακτηρισμοί αποθηκεύτηκαν, αλλά η επανεκτίμηση δεν ολοκληρώθηκε. 1. Μην επαναλάβετε την αποθήκευση χαρακτηρισμών. 2. Εκτελέστε εξουσιοδοτημένη επανεκτίμηση των επηρεαζόμενων περιόδων. Αναφορά: '+(error.code || 'STAGE1_REASSESSMENT_PENDING')+'.'});
+                }
+            }
+            return res.json({ success: true, ...result, reassessed_periods:reassessed });
         } catch (error) {
             return res.status(error.statusCode || 500).json(reviewErrorResponse(error, 'STAGE1_DAILY_CLASSIFICATION_BULK_FAILED'));
         }
     };
 
     static previewWeeklyHrStage3Bulk = async (req, res) => {
+        if (req.body?.rest_workflow === true && req.body.prepare_items === true && Array.isArray(req.body.items)) {
+            try {
+                assertCriticalEmploymentDecisionRole(req.session);
+                if (!req.body.items.length || req.body.items.length > 100) throw weeklyHrApiError('STAGE3_BULK_LIMIT_EXCEEDED',400,'Επιλέξτε από 1 έως 100 ημέρες.');
+                const items=[];
+                for (const item of req.body.items) {
+                    const context=await erganhController.loadCrossPeriodRestDecisionContext({req,input:{...item,ypokatasthma:req.body.ypokatasthma,final_classification:item.final_classification || req.body.final_classification,leave_category:item.final_classification ? item.leave_category : req.body.leave_category,correction:req.body.correction}});
+                    items.push({...item,expected_input_fingerprint:require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService').buildStage3InputFingerprint(context).fingerprint,
+                        expected_stage3_version:Number(context.upstream.stage3_version||0)});
+                }
+                req={...req,body:{...req.body,items}};
+            } catch(error) {return res.status(error.statusCode||409).json(reviewErrorResponse(error,'STAGE3_BULK_PREVIEW_FAILED',{readOnly:true}));}
+        }
+        if (req.body?.rest_workflow === true && Array.isArray(req.body?.items))
+            return erganhController.runCrossPeriodRestWorkflow({ ...req, body: { ...req.body,
+                request_id: req.body.bulk_request_id, reason: req.body.reason_or_notes,
+                commit: false } }, res, 'CLASSIFY');
         try {
             await assertWeeklyHrWorkflowIndexesReady();
             let leaveCategoryLabel = '';
@@ -13227,6 +13026,10 @@ class erganhController {
     };
 
     static applyWeeklyHrStage3Bulk = async (req, res) => {
+        if (req.body?.rest_workflow === true && Array.isArray(req.body?.items))
+            return erganhController.runCrossPeriodRestWorkflow({ ...req, body: { ...req.body,
+                request_id: req.body.bulk_request_id, reason: req.body.reason_or_notes,
+                commit: true } }, res, 'CLASSIFY');
         try {
             await assertWeeklyHrWorkflowIndexesReady();
             const command = normalizeStage3BulkApplyCommand(req.body);
@@ -13294,6 +13097,530 @@ class erganhController {
                         decision_date: item.decision_date,
                         ...reviewErrorResponse(item, 'STAGE3_BULK_ITEM_NOT_ELIGIBLE', { readOnly: true }) }))
                 } : {}) });
+        }
+    };
+
+    static loadCrossPeriodRestDecisionContext = async ({ req, input, session = null }) => {
+        const ownerScope = await activeEmploymentReviewPeriodScope(req, input.ypokatasthma, session);
+        const week = normalizeNaturalWeek(input.week_start, input.week_end);
+        const date = dateKeyUtc(input.decision_date);
+        if (!date || date < week.startKey || date > week.endKey || date > dateKeyUtc(ownerScope.period_end) ||
+            (date < dateKeyUtc(ownerScope.period_start) && (week.endKey < dateKeyUtc(ownerScope.period_start) || week.endKey > dateKeyUtc(ownerScope.period_end))))
+            throw weeklyHrApiError('CROSS_PERIOD_REST_SCOPE', 409, 'Η ημέρα δεν ανήκει στο επιτρεπτό εβδομαδιαίο πλαίσιο.');
+        const query = q => session ? q.session(session) : q;
+        const target = await query(PeriodsModel.findOne({ xrhsh: Number(date.slice(0,4)),
+            apo: mongoose.trusted({ $lte: new Date(date) }), eos: mongoose.trusted({ $gte: new Date(date) }) })).lean();
+        if (!target) throw weeklyHrApiError('CROSS_PERIOD_REST_PERIOD_MISSING', 409, 'Δεν βρέθηκε η περίοδος της επιλεγμένης ημέρας.');
+        const targetReq = { ...req, session: { ...req.session, yearInUse: Number(date.slice(0,4)), periodInUse: target.kodikos } };
+        const targetScope = await activeEmploymentReviewPeriodScope(targetReq, input.ypokatasthma, session);
+        const Period = require('../../models/apasxoliseisPeriodControl');
+        for (const scope of [ownerScope, targetScope]) {
+            const control = await query(Period.findOne(scope)).lean();
+            if (!control || control.status !== 'OPEN' || control.frozen_snapshot_id || control.active_calculation_id)
+                throw weeklyHrApiError('PERIOD_PROTECTED', 409, 'Η περίοδος δεν επιτρέπει αυτή την πράξη.');
+        }
+        const context = await loadWeeklyHrStage3DecisionContext({ req: targetReq, session,
+            input: { ...input, period_start: dateKeyUtc(targetScope.period_start), period_end: dateKeyUtc(targetScope.period_end) } });
+        // The view owns the pending weekly review; the calendar day owns the
+        // write. Keep its authoritative date set, daily facts and Stage-1 binding.
+        const evaluation = dateKeyUtc(ownerScope.period_start) === dateKeyUtc(targetScope.period_start)
+            ? context : await loadWeeklyHrStage3DecisionContext({ req, session,
+                input: { ...input, period_start: dateKeyUtc(ownerScope.period_start),
+                    period_end: dateKeyUtc(ownerScope.period_end) } });
+        const pending = evaluation.lifecycle.stages.stage3.pending_items || [];
+        const targetDates = context.lifecycle.employment_date_scope?.authoritative_date_set || [];
+        const evidenceService = require('../../services/ergazomenoi/apasxoliseisWeeklyRestEvidenceService');
+        const evidence = evidenceService.assessWeeklyRestEvidence({
+            rows: evaluation.weekRows, effectiveProfile: evaluation.simulation_inputs.effectiveProfile,
+            effectiveProfilesByDate: evaluation.simulation_inputs.effectiveProfilesByDate,
+            expectedDateKeys: evaluation.simulation_inputs.employmentDateScope?.employment_owned_dates,
+            companySettings: evaluation.simulation_inputs.companySettings });
+        const items = pending.map(item => {
+            if (!item.cross_period_rest || !targetDates.includes(item.date)) return item;
+            const row = context.weekRows.find(row => String(row._id) === String(item.row_id) &&
+                dateKeyUtc(row.hmeromhnia) === item.date);
+            if (!row || !evidenceService.isReviewPossibleLeave(row)) return item;
+            const semantic = resolveNoWorkDaySemanticFromWorkTerms(
+                context.simulation_inputs.effectiveProfilesByDate[item.date] || {});
+            const allowed = semantic.classification === 'REST_REPO'
+                ? ['LEAVE', 'SICKNESS', 'ABSENCE',
+                    ...(evidence.confirmable_dates.includes(item.date) ? ['REST_REPO'] : [])]
+                : semantic.classification === 'NON_WORK' ? ['LEAVE', 'SICKNESS', 'ABSENCE', 'NON_WORK'] : [];
+            return { ...item, allowed_classifications: allowed };
+        });
+        context.isResidual = evaluation.isResidual && targetDates.includes(date) &&
+            items.some(item => item.date === date && String(item.row_id) === String(context.row._id));
+        context.remaining_dates = [...evaluation.remaining_dates];
+        context.lifecycle = { ...context.lifecycle, stages: { ...context.lifecycle.stages,
+            stage2: evaluation.lifecycle.stages.stage2,
+            stage3: { ...evaluation.lifecycle.stages.stage3, pending_items: items } } };
+        // Explicit scope roles; reassessment periods are independently resolved
+        // from the actual written dates and persisted dependency windows.
+        context.viewPeriodScope = ownerScope;
+        context.evaluationPeriodScope = ownerScope;
+        context.writePeriodScope = targetScope;
+        if(input.correction === true) {
+            context.correction_requested=true;
+            const decision=await query(ApasxoliseisWeeklyHrWorkflowAuditModel.findOne({team:context.scope.team,company_kod:context.scope.company_kod,ypokatasthma:context.scope.ypokatasthma,prodhlomena_oraria_id:context.row._id,action:'STAGE3_DAILY_RESOLVED'}).sort({performed_at:-1})).lean();
+            const audits=await query(ProdhlomenaOrariaAuditModel.find({team:context.scope.team,company_kod:context.scope.company_kod,ypokatasthma:context.scope.ypokatasthma,prodhlomena_oraria_id:context.row._id})).lean();
+            let insufficient=false;
+            try{require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').planStage3RepoUndo({row:context.row,decision,audits});}
+            catch(error){insufficient=error.code==='STAGE3_UNDO_PRIOR_STATE_UNPROVEN';}
+            const current=context.row.repo_apologistika===true?'REST_REPO':require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService').positiveClassification(context.row);
+            const semantic=resolveNoWorkDaySemanticFromWorkTerms(context.dailyProfile);
+            const allowed=['LEAVE','SICKNESS','ABSENCE',...(['NON_WORK','REST_REPO'].includes(semantic.classification)?[semantic.classification]:[])].filter(c=>c!==current);
+            const noWork=context.actualFacts?.countsAsActualWorkDay!==true && !(Number(context.row.cards_ores_ergasias)>0) && ![1,2,3].some(n=>String(context.row['cards_apo_ora_0'+n]||'').trim()||String(context.row['cards_eos_ora_0'+n]||'').trim());
+            const protection=await loadAppliedRepoTransferProtectionContext({scopes:[{team:context.scope.team,company_kod:context.scope.company_kod,ypokatasthma:context.scope.ypokatasthma,loadedRowIds:[context.row._id]}],session});
+            const update=require('../../services/ergazomenoi/apasxoliseisCanonicalDailyClassificationWriterService').planCanonicalDailyClassification({row:context.row,classification:input.final_classification,leave_category:input.leave_category||req.body?.leave_category||''});
+            const protectedUpdate=sanitizeAppliedRepoTransferUpdate({rowId:context.row._id,currentRow:context.row,update,protectionContext:protection});
+            context.correction_eligible=insufficient && decision?.final_classification===current && targetDates.includes(date) && noWork && allowed.includes(input.final_classification) && !blocksInteractiveAppliedIdentityChange(protectedUpdate);
+            context.correction_options=context.correction_eligible?[{row_id:String(context.row._id),date,allowed_classifications:allowed}]:[];
+        }
+        return context;
+    };
+
+    static crossPeriodRestEnabled = () => process.env.NODE_ENV === 'development' && process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true';
+
+    // Aggregate backend validation is enabled only behind both development guards.
+    static bulkRestBackendValidated = process.env.NODE_ENV === 'development' &&
+        process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true';
+
+    static stage3CorrectionBackendValidated = process.env.NODE_ENV === 'development' &&
+        process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true';
+    // Validated by the isolated single-day recovery and new-leave scenario.
+    static stage3RestoreForDecisionBackendValidated = process.env.NODE_ENV === 'development' &&
+        process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true';
+    static runCrossPeriodRestWorkflow = async (req, res, action) => {
+        if (req.body?.restore_for_decision === true && (!erganhController.crossPeriodRestEnabled() ||
+            !erganhController.stage3RestoreForDecisionBackendValidated || action !== 'UNDO'))
+            return res.status(409).json({success:false,code:'RESTORE_FOR_DECISION_UNAVAILABLE',message:'Η επαναφορά προς απόφαση δεν είναι ακόμη διαθέσιμη επειδή δεν ολοκληρώθηκε ο έλεγχός της. Δεν αποθηκεύτηκε αλλαγή. 1. Διατηρήστε την τρέχουσα απόφαση. 2. Ζητήστε ολοκλήρωση του ελέγχου από την υποστήριξη. Αναφορά: RESTORE_FOR_DECISION_UNAVAILABLE.'});
+        if(req.body?.correction === true && (!erganhController.stage3CorrectionBackendValidated || action!=='CLASSIFY' || !Array.isArray(req.body.items) || req.body.items.length!==1))
+            return res.status(409).json({success:false,code:'SINGLE_CORRECTION_UNAVAILABLE',message:'Η διόρθωση επιτρέπεται μόνο ως ελεγμένη νέα απόφαση για μία ημέρα. Δεν αποθηκεύτηκε αλλαγή. 1. Ελέγξτε την επιλεγμένη ημέρα. 2. Ζητήστε έλεγχο από την υποστήριξη.'});
+        if ((req.body?.undo_repo === true || req.body?.action === 'UNDO' || action === 'UNDO') &&
+            ['items','dates','row_ids','employee_ids'].some(key => Object.hasOwn(req.body || {},key)))
+            return res.status(400).json({success:false,code:'BULK_UNDO_FORBIDDEN',message:'Η μαζική αναίρεση δεν επιτρέπεται σε κανέναν χρήστη. Δεν αποθηκεύτηκε αλλαγή. 1. Επιλέξτε μία συγκεκριμένη ημέρα εργαζομένου. 2. Πατήστε τη μεμονωμένη αναίρεση. Αναφορά: BULK_UNDO_FORBIDDEN.'});
+
+        const workflowStarted = Date.now();
+        try {
+            if (!erganhController.crossPeriodRestEnabled()) throw weeklyHrApiError('REST_WORKFLOW_DISABLED', 409, 'Η αυτόματη επανεκτίμηση δεν είναι ενεργή.');
+            assertCriticalEmploymentDecisionRole(req.session);
+            if (Array.isArray(req.body?.items) && req.body.commit === true && !erganhController.bulkRestBackendValidated)
+                throw weeklyHrApiError('STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE', 503,
+                    'Η μαζική αποθήκευση χαρακτηρισμών δεν είναι ακόμη διαθέσιμη. Δεν αποθηκεύτηκε αλλαγή. 1. Χρησιμοποιήστε τον μεμονωμένο χαρακτηρισμό. 2. Ζητήστε ενεργοποίηση μετά τον συνολικό έλεγχο της μαζικής ροής. Κωδικός αναφοράς: STAGE3_BULK_SAFE_COMMAND_UNAVAILABLE.');
+            const crypto = require('node:crypto');
+            const history = require('../../services/ergazomenoi/apasxoliseisHistoricalPeriodReconstructionService');
+            const Period = require('../../models/apasxoliseisPeriodControl');
+            const Audit = require('../../models/apasxoliseisPeriodLifecycleAudit');
+            const Execution = require('../../models/crossPeriodRestReassessmentExecution');
+            const { normalize, createCrossPeriodRestReassessmentExecutionStore } = require('../../services/ergazomenoi/crossPeriodRestReassessmentExecutionStore');
+            const { createCrossPeriodRestReassessmentEvidenceVerifier } = require('../../services/ergazomenoi/crossPeriodRestReassessmentEvidenceVerifier');
+            const secret = process.env.SESSION_SECRET || process.env.SECRET;
+            if (!secret || !req.sessionID) throw weeklyHrApiError('REST_APPROVAL_UNAVAILABLE', 409, 'Δεν επιβεβαιώθηκε η ασφαλής συνεδρία.');
+            const sign = value => crypto.createHmac('sha256', secret).update(req.sessionID + ':' + value).digest('hex');
+            const transaction = async work => {
+                const session = await mongoose.startSession();
+                try { let result; await session.withTransaction(async () => { result = await work(session); }); return result; }
+                finally { await session.endSession(); }
+            };
+            const models = { period: Period, daily: ProdhlomenaOrariaModel, dailyAudit: ProdhlomenaOrariaAuditModel,
+                stage3Audit: ApasxoliseisWeeklyHrWorkflowAuditModel, employee: ErgazomenoiModel,
+                privileges: UserPrivilegesModel, transferDecision: ApasxoliseisWeeklyRepoTransferDecisionModel,
+                transferExecution: ApasxoliseisWeeklyRepoTransferExecutionModel };
+            const compact = f => ({ source: f.source_fingerprint, dependency: f.dependency_fingerprint,
+                holiday: f.holiday_dependency_fingerprint, result: f.result_fingerprint });
+            const verifyEvidence = createCrossPeriodRestReassessmentEvidenceVerifier({ periodModel: Period,
+                lifecycleAuditModel: Audit, stage3AuditModel: models.stage3Audit, stage3StateModel: ApasxoliseisWeeklyHrWorkflowStateModel, employeeModel: models.employee,
+                dailyModel: models.daily, dailyAuditModel: models.dailyAudit, transferDecisionModel: models.transferDecision,
+                transferExecutionModel: models.transferExecution, fingerprintResolver: history.calculateHistoricalFingerprints, readTransaction: transaction });
+            let approved, recorder;
+            const store = createCrossPeriodRestReassessmentExecutionStore({ model: Execution,
+                evidenceModel: require('../../models/crossPeriodRestReassessmentEvidence'), enabled: true,
+                loadApproval: async () => approved, verifyEvidence,
+                verifyRecovery: async ({record,session}) => {
+                    const privilege = await models.privileges.findOne({userId:String(req.session.userId),form:'ElegxosApasxolhseonPeriodoy'}).session(session).lean();
+                    if (!(privilege?.privileges?.admin || privilege?.privileges?.read)) return false;
+                    for (const p of record.approval.periods) {
+                        const scope={...record.approval.scope,period_start:new Date(p.start),period_end:new Date(p.end)};
+                        const control=await Period.findOne(scope).session(session).lean();
+                        const witness=record.result?.recoveryFingerprints?.find(f=>f.key===p.key)?.fingerprints;
+                        if(!control||control.status!=='OPEN'||control.frozen_snapshot_id||control.active_calculation_id||!witness||
+                            !require('node:util').isDeepStrictEqual(compact(await history.calculateHistoricalFingerprints({scope,session})),witness))return false;
+                    }
+                    return true;
+                } });
+            const token = r => ({ _id: r._id, owner_id: r.owner_id, owner_epoch: r.owner_epoch, version: r.version });
+            const input = { ...req.body, action, confirmed: true, reason: req.body.reason || 'Προεπισκόπηση πράξης ΡΕΠΟ.',
+                decision_id: req.params.decisionId || req.body.decision_id };
+            if (!Array.isArray(input.items) && action !== 'TRANSFER' && !input.expected_input_fingerprint && input.commit !== true) {
+                const context = await erganhController.loadCrossPeriodRestDecisionContext({ req, input });
+                input.expected_input_fingerprint = require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService').buildStage3InputFingerprint(context).fingerprint;
+            }
+            for (const selection of Array.isArray(input.items) ? input.items : []) {
+                if (!['LEAVE','SICKNESS'].includes(String(selection.final_classification || input.final_classification || '').toUpperCase())) continue;
+                const category = await Models_A.KathgoriesAdeiasModel.findOne({ kodikos: String(selection.final_classification ? selection.leave_category || '' : input.leave_category || '').trim(),
+                    ...buildHrSelectableLeaveCategoryQuery() }).select('_id').lean();
+                if (!category) throw weeklyHrApiError('STAGE3_LEAVE_CATEGORY_INVALID', 400,
+                    'Η προεπισκόπηση σταμάτησε επειδή δεν βρέθηκε επιτρεπόμενη κατηγορία άδειας ή ασθένειας. Δεν αποθηκεύτηκε αλλαγή. 1. Επιλέξτε κατηγορία από τη λίστα. 2. Κάντε νέα προεπισκόπηση. Κωδικός αναφοράς: STAGE3_LEAVE_CATEGORY_INVALID.');
+            }
+            const dependencies = { executionStore: store,
+                calculationDependencies: erganhController.employmentPeriodCalculationDependencies(),
+                resolveActionCommit: async ({ executionToken }) => ({ saved: (await store.read(executionToken._id))?.phase1 === 'COMMITTED' ? true : null }),
+                authorizeReassessment: async ({ executionToken, period, requestId, plan, actorSession }) => {
+                    const r = await store.read(executionToken._id);
+                    const next = await transaction(session => store.beginPeriod(token(r), JSON.stringify([new Date(period.scope.period_start).toISOString(), new Date(period.scope.period_end).toISOString()]), session));
+                    recorder = await store.createChunkRecorder({ token: next, scope: period.scope, calculationId: crypto.randomUUID(),
+                        periodControlModel: Period, lifecycleAuditModel: Audit,
+                        fingerprintResolver: async args => compact(await history.calculateHistoricalFingerprints(args)) });
+                    await authorizeHistoricalReconstruction({ session: actorSession, scope: period.scope, reason: plan.reason,
+                        requestId, confirmation: true, transactionEvidence: recorder });
+                },
+                buildCalculationArguments: async ({ period, requestId, actorSession }) => ({
+                    input: { apo_hmeromhnia: dateKeyUtc(period.scope.period_start), eos_hmeromhnia: dateKeyUtc(period.scope.period_end),
+                        historical_reconstruction_request_id: requestId }, actorSession,
+                    accessScope: { effectiveTeam: period.scope.team, companyId: period.scope.company_kod, ypokatasthma: period.scope.ypokatasthma,
+                        dateRange: { startDate: new Date(period.scope.period_start), endDate: new Date(period.scope.period_end) } },
+                    resolvePeriodScope: async () => period.scope, transactionEvidence: recorder }),
+                verifyPeriod: async () => (await recorder.recover()).periodVerified,
+                verifyFinal: async ({ executionToken }) => transaction(async session => {
+                    const r = await store.read(executionToken._id, session);
+                    if (r.state !== 'COMPLETE' && r.periods.every(p => ['COMPLETE','NOT_REQUIRED'].includes(p.status))) {
+                        // finalize performs the complete verifier in this same transaction;
+                        // only execution metadata changes afterwards, never business data.
+                        await store.finalize(token(r), { outcome: r.periods.some(p => p.status === 'COMPLETE') ? 'SAVED_REASSESSED' : 'SAVED_NO_REASSESSMENT' }, session);
+                        return true;
+                    }
+                    return verifyEvidence({ record: r, final: true, session });
+                }),
+                audit: async ({ plan, phase, after, executionToken, errorCode }) => {
+                    await transaction(async session => {
+                        if (phase === 'ACTION_COMMITTED') {
+                            for (const p of after.affectedPeriods.filter(p => !p.needsReassessment)) {
+                                const r = await store.read(executionToken._id, session);
+                                const key = JSON.stringify([new Date(p.scope.period_start).toISOString(),new Date(p.scope.period_end).toISOString()]);
+                                const baseline = r.approval.periods.find(v => v.key === key);
+                                await store.noReassessment(token(r), { periodKey: key, referenceId: plan.requestId,
+                                    auditIds: [], before: baseline.fingerprints, after: p.fingerprints }, session);
+                            }
+                        }
+                        await Audit.create(plan.periods.map(p => ({ ...p.scope, event_type: 'HISTORICAL_RECONSTRUCTION_REASSESS',
+                            actor_user_id: plan.actor.id, actor_user_name: plan.actorName || String(plan.actor.id), actor_user_role: plan.actor.role,
+                            reason: plan.reason, reference_id: plan.requestId, details: { rest_workflow_phase: phase, action: plan.action, errorCode } })), { session, ordered: true });
+                    });
+                }
+            };
+            const adapters = erganhController.createCrossPeriodRestBusinessAdapters({ req, models, coordinatorDependencies: dependencies, readTransaction: transaction });
+            const checkEvidenceCapacity = async plan => {
+                const ranges=plan.periods.map(p=>({hmeromhnia:mongoose.trusted({$gte:startOfWeekMondayUtc(p.scope.period_start),$lte:endOfWeekSundayUtc(p.scope.period_end)})}));
+                const counts=await models.daily.aggregate([{$match:{...plan.scope,$or:ranges}},
+                    {$group:{_id:{employee:'$kodikos',year:{$isoWeekYear:'$hmeromhnia'},week:{$isoWeek:'$hmeromhnia'}},days:{$sum:1}}},
+                    {$group:{_id:null,weeks:{$sum:1},days:{$sum:'$days'}}}]);
+                const days=counts[0]?.days||0,weeks=counts[0]?.weeks||0;
+                const plannedReceipts=2+plan.periods.length*(2*Math.ceil(days/1000)+6)+
+                    (getWeeklyRepoTransferApplyRuntimeState().enabled?2*weeks:0);
+                return store.preflight({plannedReceipts});
+            };
+            const binding = plan => JSON.stringify({ action: plan.action, requestId: plan.requestId, scope: plan.scope,
+                employeeId: plan.employeeId, rowId: plan.rowId, actor: plan.actor, dates: plan.dates.map(d => new Date(d).toISOString()),
+                periods: normalize(plan).approval.periods, actionInputFingerprint: plan.actionInputFingerprint, actionBinding: plan.actionBinding, bulkItems: normalize(plan).approval.bulkItems });
+            const prepare = adapters.prepareApproval;
+            adapters.prepareApproval = async args => {
+                // Resolve the durable identity before asking whether the selected
+                // days are still pending. Replays must retain the original approval.
+                if (action === 'UNDO') {
+                    const scope={team:req.session.userTeam,company_kod:String(req.session.companyInUse),ypokatasthma:String(input.ypokatasthma).trim().padStart(4,'0')};
+                    const id=crypto.createHash('sha256').update(JSON.stringify([scope.team,scope.company_kod,scope.ypokatasthma,input.request_id])).digest('hex');
+                    const existing=await store.read(id);
+                    if(existing) {
+                        const [payload,signature]=String(input.approval||'').split('.'),expected=sign(payload||'');
+                        if(!signature||signature.length!==expected.length||!crypto.timingSafeEqual(Buffer.from(signature),Buffer.from(expected)))throw weeklyHrApiError('REST_APPROVAL_CHANGED',409,'Η επιβεβαίωση δεν επαληθεύτηκε.');
+                        const data=JSON.parse(Buffer.from(payload,'base64url').toString()),stored=existing.approval;
+                        const plan={...stored,scope,rowId:stored.actionBinding.sourceId,commandIdentity:existing.command_identity,
+                            periods:stored.periods.map(p=>({scope:{...scope,period_start:new Date(p.start),period_end:new Date(p.end)},version:p.version,reconstructed:p.reconstructed,fingerprints:p.fingerprints,historicalFingerprints:p.historicalFingerprints}))};
+                        const identity=crypto.createHash('sha256').update(JSON.stringify(['UNDO',stored.actionBinding,stored.actionInputFingerprint,String(req.session.userId),input.reason])).digest('hex');
+                        if(identity!==existing.command_identity||stored.action!=='UNDO'||stored.actor.id!==String(req.session.userId)||stored.actor.role!==req.session.userRole||
+                            String(input.employee_id)!==stored.employeeId||String(input.row_id)!==plan.rowId||new Date(input.decision_date).toISOString()!==stored.dates[0]||
+                            new Date(input.week_start).toISOString()!==stored.weekStart||new Date(input.week_end).toISOString()!==stored.weekEnd||
+                            (input.restore_for_decision===true)!==(stored.actionBinding.restoreForDecision===true)||input.expected_input_fingerprint!==stored.actionInputFingerprint||data.binding!==binding(plan)||normalize(plan).approval_fingerprint!==existing.approval_fingerprint)throw weeklyHrApiError('EXECUTION_IDENTITY_CONFLICT',409,'Η επιβεβαίωση δεν αφορά την ίδια ημέρα.');
+                        const privilege=await models.privileges.findOne({userId:String(req.session.userId),form:'ElegxosApasxolhseonPeriodoy'}).lean();
+                        if(!(privilege?.privileges?.admin||privilege?.privileges?.read)||!await models.employee.findOne({_id:stored.employeeId,...scope}).lean())throw weeklyHrApiError('NOT_AUTHORIZED',403,'Δεν επιτρέπεται η συγκεκριμένη ενέργεια.');
+                        approved=plan;return plan;
+                    }
+                }
+                if (Array.isArray(input.items)) {
+                    const scope={team:req.session.userTeam,company_kod:String(req.session.companyInUse),ypokatasthma:String(input.ypokatasthma).trim().padStart(4,'0')};
+                    const id=crypto.createHash('sha256').update(JSON.stringify([scope.team,scope.company_kod,scope.ypokatasthma,input.request_id])).digest('hex');
+                    const existing=await store.read(id);
+                    if(existing) {
+                        const approval=input.approval;
+                        if(typeof approval!=='string'||approval.length>100000)throw weeklyHrApiError('REST_APPROVAL_CHANGED',409,'Η επιβεβαίωση χρειάζεται νέα προεπισκόπηση.');
+                        const [payload,signature]=approval.split('.'),expected=sign(payload||'');
+                        if(!signature||signature.length!==expected.length||!crypto.timingSafeEqual(Buffer.from(signature),Buffer.from(expected)))throw weeklyHrApiError('REST_APPROVAL_CHANGED',409,'Η επιβεβαίωση δεν επαληθεύτηκε.');
+                        const data=JSON.parse(Buffer.from(payload,'base64url').toString()),stored=existing.approval;
+                        const bulk=require('../../services/ergazomenoi/apasxoliseisWeeklyHrWorkflowStage3BulkApplyService');
+                        const command=bulk.normalizeStage3BulkApplyCommand({ypokatasthma:input.ypokatasthma,period_start:input.period_start,period_end:input.period_end,
+                            final_classification:input.final_classification,leave_category:input.leave_category,items:input.items,bulk_request_id:input.request_id,
+                            reason_or_notes:input.reason,expected_preview_fingerprint:stored.actionInputFingerprint,...(input.correction===true?{correction:true}:{})});
+                        const identity=bulk.bulkCommandIdentity(command,scope,{user_id:req.session.userId,user_name:req.session.userName||req.session.username,role:req.session.userRole});
+                        const plan={...stored,scope,commandIdentity:existing.command_identity,actorName:req.session.userName||req.session.username,
+                            rowId:stored.bulkItems[0].row_id,...(stored.correction===true?{correction:true}:{}),classification:stored.classification,leaveCategory:stored.leaveCategory,bulkCommand:command,
+                            periods:stored.periods.map(p=>({scope:{...scope,period_start:new Date(p.start),period_end:new Date(p.end)},version:p.version,
+                                reconstructed:p.reconstructed,fingerprints:p.fingerprints,historicalFingerprints:p.historicalFingerprints}))};
+                        if(identity!==existing.command_identity||stored.actor.id!==String(req.session.userId)||stored.actor.role!==req.session.userRole||
+                            data.binding!==binding(plan)||normalize(plan).approval_fingerprint!==existing.approval_fingerprint)throw weeklyHrApiError('EXECUTION_IDENTITY_CONFLICT',409,'Η επιβεβαίωση δεν αφορά την ίδια εγκεκριμένη πράξη.');
+                        const privilege=await models.privileges.findOne({userId:String(req.session.userId),form:'ElegxosApasxolhseonPeriodoy'}).lean();
+                        if(!(privilege?.privileges?.admin||privilege?.privileges?.read))throw weeklyHrApiError('NOT_AUTHORIZED',403,'Δεν επιτρέπεται η συγκεκριμένη ενέργεια.');
+                        for(const item of stored.bulkItems)if(!await models.employee.findOne({_id:item.employee_id,...scope}).lean())throw weeklyHrApiError('NOT_AUTHORIZED',403,'Δεν επιτρέπεται η συγκεκριμένη ενέργεια.');
+                        approved=plan;return plan;
+                    }
+                }
+                const plan = await prepare(args);
+                await checkEvidenceCapacity(plan);
+                const approval = input.approval;
+                if (typeof approval !== 'string' || approval.length > 100000) throw weeklyHrApiError('REST_APPROVAL_CHANGED', 409, 'Η επιβεβαίωση χρειάζεται νέα προεπισκόπηση.');
+                const [payload, signature] = approval.split('.');
+                const expected = sign(payload || '');
+                if (!signature || signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))
+                    throw weeklyHrApiError('REST_APPROVAL_CHANGED', 409, 'Η επιβεβαίωση δεν επαληθεύτηκε.');
+                const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
+                if (data.expires < Date.now() || data.binding !== binding(plan)) throw weeklyHrApiError('REST_APPROVAL_CHANGED', 409, 'Οι περίοδοι ή οι προϋποθέσεις άλλαξαν μετά την προεπισκόπηση.');
+                plan.confirmedAt = new Date(data.confirmedAt); approved = plan; return plan;
+            };
+            if (input.commit !== true) {
+                const plan = await prepare({ input, actorSession: req.session });
+                await checkEvidenceCapacity(plan);
+                const payload = Buffer.from(JSON.stringify({ expires: Date.now() + 300000, confirmedAt: plan.confirmedAt, binding: binding(plan) })).toString('base64url');
+                return res.json({ success: true, approval: payload + '.' + sign(payload), input_fingerprint: input.expected_input_fingerprint,
+                    ...(plan.bulkItems ? {prepared_items:plan.bulkCommand.items} : {}),
+                    affectedPeriods: plan.periods.map(p => ({ ...p, needsReassessment: p.reconstructed })) });
+            }
+            await assertWeeklyHrWorkflowIndexesReady(); await assertPeriodControlIndexesReady();
+            const { createCrossPeriodRestReassessmentCoordinator } = require('../../services/ergazomenoi/crossPeriodRestReassessmentCoordinator');
+            const run = createCrossPeriodRestReassessmentCoordinator({ ...dependencies, ...adapters });
+            const result = await run({ input, actorSession: req.session });
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            // Preserve the internal rejection for diagnosis; never log session,
+            // approval tokens, request bodies or connection configuration.
+            try {
+                console.error('[crossPeriodRestWorkflowFailure]', {
+                    action, phase: req.body?.commit === true ? 'COMMIT' : 'PREVIEW',
+                    elapsedMs: Date.now() - workflowStarted,
+                    code: /^[A-Z][A-Z0-9_]{0,99}$/.test(error?.code || '')
+                        ? error.code : 'REST_WORKFLOW_FAILED',
+                    failureType: error?.name || 'Error',
+                    frames: String(error?.stack || '').split('\n').slice(1, 7)
+                        .filter(frame => /^\s*at /.test(frame))
+                });
+            } catch { /* Logging must not alter rejection handling. */ }
+            return res.status(error.statusCode || 409).json({ success: false, code: error.code || 'REST_WORKFLOW_FAILED',
+                message: error.code === 'STAGE3_UNDO_PRIOR_STATE_UNPROVEN' ? error.message : 'Η πράξη ΡΕΠΟ δεν ολοκληρώθηκε με επιβεβαιωμένο αποτέλεσμα. 1. Ανανεώστε την προεπισκόπηση των περιόδων. 2. Ελέγξτε το ιστορικό πριν επαναλάβετε. Η αποθήκευση χρειάζεται επιβεβαίωση. Κωδικός αναφοράς: ' + (error.code || 'REST_WORKFLOW_FAILED') });
+        }
+    };
+
+    // Server-only composition. It is intentionally absent from usersRoute.
+    static createCrossPeriodRestBusinessAdapters = ({ req, models, coordinatorDependencies, readTransaction }) => {
+        const create = require('../../services/ergazomenoi/crossPeriodRestBusinessAdapters').createCrossPeriodRestBusinessAdapters;
+        const load = ({ input, actorSession, session }) => {
+            if (actorSession !== req.session) throw Object.assign(new Error('ACTOR_SESSION_MISMATCH'), { code: 'ACTOR_SESSION_MISMATCH' });
+            return erganhController.loadCrossPeriodRestDecisionContext({ req, input, session });
+        };
+        const inputFor = plan => ({ row_id: plan.rowId, employee_id: plan.employeeId, decision_date: dateKeyUtc(plan.dates[0]),
+            week_start: dateKeyUtc(plan.weekStart), week_end: dateKeyUtc(plan.weekEnd), ypokatasthma: plan.scope.ypokatasthma,
+            period_start: dateKeyUtc(plan.periods.find(p => new Date(plan.dates[0]) >= new Date(p.scope.period_start) && new Date(plan.dates[0]) <= new Date(p.scope.period_end)).scope.period_start),
+            period_end: dateKeyUtc(plan.periods.find(p => new Date(plan.dates[0]) >= new Date(p.scope.period_start) && new Date(plan.dates[0]) <= new Date(p.scope.period_end)).scope.period_end) });
+        const transactionRunner = work => readTransaction(session => work({ session }));
+        const writerBuilders = {
+            BulkClassification: async ({ plan, actorSession }) => {
+                const loadContext = (item, command, { session } = {}) => load({ input: { ...item,
+                    ypokatasthma: command.ypokatasthma, period_start: command.period_start,
+                    period_end: command.period_end, final_classification: item.final_classification || command.final_classification,leave_category:item.final_classification ? item.leave_category : command.leave_category, ...(command.correction === true ? {correction:true} : {}) }, actorSession, session });
+                return { bulkArguments: { command: plan.bulkCommand, auditModel: models.stage3Audit,
+                    runAtomic: transactionRunner, loadAuthoritativeContext: loadContext,
+                    resolveOne: ({ item, command, current, actor, request_id, command_identity,
+                        expected_input_fingerprint, expected_stage3_version, envelope, phase1Execution }) => executeWeeklyHrStage3Day({
+                        initialContext: current, actor, request_id, command_identity, expected_input_fingerprint,
+                        expected_stage3_version, final_classification: command.final_classification, leave_category: command.leave_category, reason_or_notes: command.reason_or_notes,
+                        phase1Execution, transactionRunner: work => work(envelope),
+                        loadFreshContext: ({ session }) => loadContext(item, command, { session }),
+                        loadPostWriteContext: ({ session }) => loadContext(item, command, { session }) }) } };
+            },
+            Classification: async ({ plan, actorSession }) => {
+                const input = inputFor(plan), initialContext = await load({ input, actorSession });
+                return { writerArguments: { initialContext, expected_input_fingerprint: plan.actionInputFingerprint,
+                    expected_stage3_version: Number(initialContext.upstream.stage3_version || 0),
+                    loadFreshContext: ({ session }) => load({ input, actorSession, session }),
+                    loadPostWriteContext: ({ session }) => load({ input, actorSession, session }), transactionRunner } };
+            },
+            Undo: async ({ plan, actorSession }) => {
+                const input = inputFor(plan), context = await load({ input, actorSession });
+                const audit = await models.dailyAudit.findOne({ _id: plan.actionBinding.originalAuditId, ...plan.scope }).lean();
+                if (!audit) throw Object.assign(new Error('UNDO_AUDIT_MISSING'), { code: 'UNDO_AUDIT_MISSING' });
+                const priorAudits=await models.dailyAudit.find({...plan.scope,prodhlomena_oraria_id:context.row._id}).lean();
+                const snapshot = (plan.actionBinding.restoreForDecision ? require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').restoreForDecisionSnapshot : require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').undoSnapshot)(audit,{audits:priorAudits});
+                const requestedRestoreValues = snapshot.set, previouslyMissingKeys = snapshot.unset;
+                const assertAuditRepresentable = value => {
+                    if (value === undefined || (value && Object.getPrototypeOf(value) === Object.prototype && !Object.keys(value).length))
+                        throw Object.assign(new Error('REVIEW_AUDIT_UNREPRESENTABLE_VALUE'), { code: 'REVIEW_AUDIT_UNREPRESENTABLE_VALUE' });
+                    if (value && typeof value === 'object') Object.values(value).forEach(assertAuditRepresentable);
+                };
+                Object.values(requestedRestoreValues).forEach(assertAuditRepresentable);
+                const repoUndo = { restoreForDecision: plan.actionBinding.restoreForDecision === true, validate: async ({ fresh, session }) => {
+                    const current = await load({ input, actorSession, session });
+                    const decision = await models.stage3Audit.findOne({ _id: plan.actionBinding.decisionId, ...plan.scope }).session(session).lean();
+                    const audits = await models.dailyAudit.find({ ...plan.scope, prodhlomena_oraria_id: fresh._id }).session(session).lean();
+                    const undo = (plan.actionBinding.restoreForDecision ? require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').planRestoreForDecision : require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService').planStage3RepoUndo)({ row: fresh, decision, audits });
+                    if (undo.audit_id !== plan.actionBinding.originalAuditId || require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService').buildStage3InputFingerprint(current).fingerprint !== plan.actionInputFingerprint)
+                        throw Object.assign(new Error('STAGE3_INPUT_CHANGED'), { code: 'STAGE3_INPUT_CHANGED' });
+                }, afterWrite: ({ session }) => reopenCrossPeriodRepoUndo({ load: ({ session }) => load({ input, actorSession, session }), session }) };
+                return { writerArguments: { req: { ...req, repoUndo }, id: String(context.row._id), auditId: String(audit._id),
+                    sessionTeam: plan.scope.team, companyId: plan.scope.company_kod, oldRecord: context.row, changedBy: plan.actorName,
+                    requestedRestoreValues, previouslyMissingKeys, unsetProtectionInput: Object.fromEntries(previouslyMissingKeys.map(k => [k,undefined])),
+                    assertAuditRepresentable, ProdhlomenaOrariaModel: {
+                        findOne: (...args) => ProdhlomenaOrariaModel.findOne(...args),
+                        updateOne: (filter,update,options) => ProdhlomenaOrariaModel.collection.updateOne({...filter,_id:new mongoose.Types.ObjectId(filter._id)},{...update,$set:{...update.$set,updatedAt:new Date()}},options)
+                    }, ProdhlomenaOrariaAuditModel,
+                    loadAppliedRepoTransferProtectionContext, sanitizeAppliedRepoTransferUpdate, blocksInteractiveAppliedIdentityChange, transactionRunner } };
+            },
+            Transfer: async ({ plan, actorSession }) => {
+                const result = await require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferApplyPreflightService').preflightWeeklyRepoTransferApply({
+                    session: actorSession, payload: { decision_id: plan.actionBinding.decisionId, request_id: plan.requestId },
+                    decisionModel: models.transferDecision, executionModel: models.transferExecution });
+                if (result.idempotent) throw Object.assign(new Error('EXECUTION_ACTION_ALREADY_EXISTS'), { code: 'EXECUTION_ACTION_ALREADY_EXISTS' });
+                const runtime = getWeeklyRepoTransferApplyRuntimeState();
+                if (!runtime.enabled) throw Object.assign(new Error(runtime.code), { code: runtime.code });
+                await assertWeeklyRepoTransferApplyIndexesReady(); await assertPeriodControlIndexesReady();
+                return { writerArguments: { plan: result.plan } };
+            }
+        };
+        return create({ models, loadStage3Context: load, writerBuilders, readTransaction, coordinatorDependencies });
+    };
+
+    static resolveCrossPeriodRestDay = async (req, res) => {
+        if (!erganhController.crossPeriodRestEnabled()) {
+            return res.status(409).json({ success: false, code: 'REST_WORKFLOW_DISABLED',
+                message: 'Η διαμηνιακή αλλαγή ΡΕΠΟ σταμάτησε επειδή η λειτουργία επιτρέπεται μόνο στο περιβάλλον ανάπτυξης και δεν είναι ενεργή. ' +
+                    '1. Χρησιμοποιήστε το εγκεκριμένο περιβάλλον ανάπτυξης. ' +
+                    '2. Ζητήστε από τον διαχειριστή να επιβεβαιώσει την ενεργοποίηση της λειτουργίας. ' +
+                    'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: REST_WORKFLOW_DISABLED.' });
+        }
+        if ((req.body?.undo_repo === true || req.body?.action === 'UNDO' || false) &&
+            ['items','dates','row_ids','employee_ids'].some(key => Object.hasOwn(req.body || {},key)))
+            return res.status(400).json({success:false,code:'BULK_UNDO_FORBIDDEN',message:'Η μαζική αναίρεση δεν επιτρέπεται σε κανέναν χρήστη. Δεν αποθηκεύτηκε αλλαγή. 1. Επιλέξτε μία συγκεκριμένη ημέρα εργαζομένου. 2. Πατήστε τη μεμονωμένη αναίρεση. Αναφορά: BULK_UNDO_FORBIDDEN.'});
+
+        if (req.body?.rest_workflow === true) return erganhController.runCrossPeriodRestWorkflow(req, res, (req.body.undo_repo === true || req.body.action === 'UNDO') ? 'UNDO' : 'CLASSIFY');
+        try {
+            const input = req.body || {};
+            const indexState = input.commit === true
+                ? await assertWeeklyHrWorkflowIndexesReady()
+                : await getWeeklyHrWorkflowIndexState();
+            const ownerScope = await activeEmploymentReviewPeriodScope(req, input.ypokatasthma);
+            const week = normalizeNaturalWeek(input.week_start, input.week_end);
+            const date = dateKeyUtc(input.decision_date);
+            if (!date || date < week.startKey || date > week.endKey ||
+                (date < dateKeyUtc(ownerScope.period_start) &&
+                    (week.endKey < dateKeyUtc(ownerScope.period_start) || week.endKey > dateKeyUtc(ownerScope.period_end))) ||
+                date > dateKeyUtc(ownerScope.period_end)) throw weeklyHrApiError('CROSS_PERIOD_REST_SCOPE', 409,
+                'Η επιλεγμένη ημέρα δεν ανήκει στο επιτρεπτό εβδομαδιαίο πλαίσιο.');
+            const targetPeriod = await PeriodsModel.findOne({ xrhsh: Number(date.slice(0, 4)),
+                apo: mongoose.trusted({ $lte: new Date(date) }), eos: mongoose.trusted({ $gte: new Date(date) }) }).lean();
+            if (!targetPeriod) throw weeklyHrApiError('CROSS_PERIOD_REST_PERIOD_MISSING', 409, 'Δεν βρέθηκε η περίοδος της επιλεγμένης ημέρας.');
+            const targetInput = { ...input, period_start: dateKeyUtc(targetPeriod.apo), period_end: dateKeyUtc(targetPeriod.eos) };
+            const targetReq = { ...req, session: { ...req.session,
+                yearInUse: Number(date.slice(0, 4)), periodInUse: targetPeriod.kodikos } };
+            const samePeriod = dateKeyUtc(ownerScope.period_start) === targetInput.period_start &&
+                dateKeyUtc(ownerScope.period_end) === targetInput.period_end;
+            const targetScope = samePeriod ? ownerScope :
+                await activeEmploymentReviewPeriodScope(targetReq, input.ypokatasthma);
+            const guards = require('../../services/ergazomenoi/apasxoliseisPeriodControlService');
+            const ownerAccess = await guards.assertNormalPeriod({ scope: ownerScope });
+            const targetAccess = samePeriod ? ownerAccess : await guards.assertNormalPeriod({ scope: targetScope });
+            const load = async ({ session = null } = {}) => {
+                const context = await loadWeeklyHrStage3DecisionContext({ req: targetReq, input: targetInput, session });
+                const evidence = require('../../services/ergazomenoi/apasxoliseisWeeklyRestEvidenceService').assessWeeklyRestEvidence({
+                    rows: context.weekRows, effectiveProfile: context.simulation_inputs.effectiveProfile,
+                    effectiveProfilesByDate: context.simulation_inputs.effectiveProfilesByDate,
+                    expectedDateKeys: context.simulation_inputs.employmentDateScope?.employment_owned_dates,
+                    companySettings: context.simulation_inputs.companySettings });
+                const possible = require('../../services/ergazomenoi/apasxoliseisWeeklyRestEvidenceService').isReviewPossibleLeave;
+                context.isResidual = evidence.confirmable_dates.includes(date);
+                context.remaining_dates = context.weekRows.filter(possible).map(row => dateKeyUtc(row.hmeromhnia));
+                context.lifecycle = { ...context.lifecycle, stages: { ...context.lifecycle.stages,
+                    stage2: { ...context.lifecycle.stages.stage2, resolution_route: 'STAGE3_HUMAN_DECISION' } } };
+                return context;
+            };
+            const initial = await load();
+            if (input.undo_repo === true) {
+                const readUndo = async (context, session = null) => {
+                    const query = modelQuery => session ? modelQuery.session(session) : modelQuery;
+                    const decision = await query(ApasxoliseisWeeklyHrWorkflowAuditModel.findOne({
+                        team: context.scope.team, company_kod: context.scope.company_kod,
+                        prodhlomena_oraria_id: context.row._id,
+                        action: 'STAGE3_DAILY_RESOLVED'
+                    }).sort({ performed_at: -1, _id: -1 })).lean();
+                    const audits = await query(ProdhlomenaOrariaAuditModel.find({
+                        team: context.scope.team, company_kod: context.scope.company_kod,
+                        prodhlomena_oraria_id: context.row._id
+                    })).lean();
+                    return require('../../services/ergazomenoi/apasxoliseisStage3RepoUndoService')
+                        .planStage3RepoUndo({ row: context.row, decision, audits });
+                };
+                const plan = await readUndo(initial);
+                const fingerprint = require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService')
+                    .buildStage3InputFingerprint(initial).fingerprint;
+                if (input.commit !== true) return res.json({ success: true, undo_available: true,
+                    input_fingerprint: fingerprint, audit_id: plan.audit_id,
+                    target_period_start: targetInput.period_start, target_period_end: targetInput.period_end });
+                if (input.expected_input_fingerprint !== fingerprint || input.audit_id !== plan.audit_id)
+                    throw weeklyHrApiError('STAGE3_REPO_UNDO_CONFLICT', 409, 'Τα στοιχεία της απόφασης άλλαξαν.');
+                targetReq.params = { id: String(initial.row._id), auditId: plan.audit_id };
+                targetReq.repoUndo = {
+                    validate: async ({ fresh, session }) => {
+                        if (dateKeyUtc(ownerScope.period_start) !== dateKeyUtc(targetScope.period_start))
+                            await guards.fencePeriodForWrite({ scope: ownerScope, expectedToken: ownerAccess.token, session });
+                        const context = await load({ session });
+                        const currentPlan = await readUndo({ ...context, row: fresh }, session);
+                        if (currentPlan.audit_id !== plan.audit_id ||
+                            require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService')
+                                .buildStage3InputFingerprint(context).fingerprint !== fingerprint)
+                            throw weeklyHrApiError('STAGE3_REPO_UNDO_CONFLICT', 409, 'Τα στοιχεία της απόφασης άλλαξαν.');
+                    },
+                    afterWrite: async ({ session }) => {
+                        return reopenCrossPeriodRepoUndo({ load, session });
+                    }
+                };
+                return erganhController.restoreProdhlomenaOrariaReviewRecord(targetReq, res);
+            }
+            if (!initial.isResidual) throw weeklyHrApiError('WEEKLY_REST_DECISION_NOT_ALLOWED', 409,
+                'Η επιλεγμένη ημέρα δεν αποτελεί επιτρεπτή εβδομαδιαία ανάπαυση.');
+            const fingerprint = require('../../services/ergazomenoi/apasxoliseisStage3FingerprintService')
+                .buildStage3InputFingerprint(initial).fingerprint;
+            if (input.commit !== true) return res.json({ success: true,
+                can_save: indexState.ready === true,
+                save_blockers: indexState.ready === true ? [] : [{ code: indexState.code,
+                    message: 'Η αποθήκευση δεν είναι διαθέσιμη επειδή δεν επιβεβαιώθηκαν οι τεχνικές προστασίες αποφυγής διπλών εγγραφών. 1. Ζητήστε έλεγχο από τον διαχειριστή. 2. Μετά τον έλεγχο, εκτελέστε νέα Αναζήτηση. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: WEEKLY_HR_WORKFLOW_INDEXES_NOT_READY.' }],
+                current_classification: 'ΠΙΘ. ΑΔΕΙΑ', proposed_classification: 'ΡΕΠΟ',
+                affected_periods: [targetScope, ...(dateKeyUtc(ownerScope.period_start) === dateKeyUtc(targetScope.period_start) ? [] : [ownerScope])],
+                input_fingerprint: fingerprint,
+                stage3_version: Number(initial.upstream.stage3_version || 0), target_date: date,
+                target_period_start: targetInput.period_start, target_period_end: targetInput.period_end });
+            const result = await executeWeeklyHrStage3Day({ initialContext: initial,
+                expected_input_fingerprint: input.expected_input_fingerprint,
+                expected_stage3_version: input.expected_stage3_version, final_classification: 'REST_REPO',
+                reason_or_notes: input.reason_or_notes, request_id: input.request_id,
+                actor: { user_id: req.session.userId, user_name: req.session.userName || req.session.username || String(req.session.userId), role: req.session.userRole },
+                loadFreshContext: load, loadPostWriteContext: load,
+                transactionRunner: async work => (await guards.runWithPeriodWriteFence({ scope: targetScope,
+                    expectedToken: targetAccess.token, work: async ({ session }) => {
+                        if (dateKeyUtc(ownerScope.period_start) !== dateKeyUtc(targetScope.period_start)) {
+                            await guards.fencePeriodForWrite({ scope: ownerScope, expectedToken: ownerAccess.token, session });
+                        }
+                        return work({ session });
+                    } })).result });
+            return res.json({ success: true, ...result });
+        } catch (error) {
+            return res.status(error.statusCode || 500).json({ success: false, code: error.code || 'CROSS_PERIOD_REST_FAILED',
+                message: 'Ο χαρακτηρισμός ως ΡΕΠΟ σταμάτησε. ' + (error.statusCode ? error.message : 'Δεν επιβεβαιώθηκε η ασφαλής αποθήκευση.') +
+                    (error.code === 'WEEKLY_HR_WORKFLOW_INDEXES_NOT_READY' ? ' 1. Ζητήστε από τον διαχειριστή την ελεγχόμενη ενεργοποίηση του ασφαλούς μηχανισμού εγγραφής HR στη βάση. 2. Μετά την ενεργοποίηση, εκτελέστε νέα Αναζήτηση και επιλέξτε ξανά την ημέρα.' : ' 1. Ελέγξτε την ανακατασκευή και την κατάσταση και των δύο περιόδων. 2. Εκτελέστε νέα Αναζήτηση και επιλέξτε ξανά την ημέρα.') + ' Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: ' + (error.code || 'CROSS_PERIOD_REST_FAILED') });
         }
     };
 
@@ -14287,50 +14614,7 @@ class erganhController {
                 scope: periodAccess.scope,
                 expectedToken: periodAccess.token,
                 work: async ({ session }) => {
-                    const fresh = await ProdhlomenaOrariaModel.findOne({
-                        _id: id, team: sessionTeam, company_kod: companyId
-                    }).session(session).lean();
-                    if (!fresh) throw Object.assign(new Error('Η εγγραφή δεν βρέθηκε.'), { statusCode: 409 });
-                    const freshProtectionContext = await loadAppliedRepoTransferProtectionContext({
-                        scopes: [{ team: fresh.team, company_kod: fresh.company_kod,
-                            ypokatasthma: fresh.ypokatasthma, loadedRowIds: [fresh._id] }],
-                        session
-                    });
-                    const freshProtection = sanitizeAppliedRepoTransferUpdate({
-                        rowId: fresh._id, currentRow: fresh,
-                        update: { ...requestedRestoreValues, ...unsetProtectionInput },
-                        protectionContext: freshProtectionContext
-                    });
-                    if (blocksInteractiveAppliedIdentityChange(freshProtection)) {
-                        throw Object.assign(new Error('Η επαναφορά συγκρούεται με προστατευμένη μεταφορά ρεπό.'),
-                            { statusCode: 409 });
-                    }
-                    const restoreValues = Object.fromEntries(Object.entries(freshProtection.sanitizedUpdate)
-                        .filter(([key]) => Object.hasOwn(requestedRestoreValues, key)));
-                    restoreValues.is_locked = true;
-                    restoreValues.locked_by = changedBy;
-                    restoreValues.locked_at = new Date();
-                    // Restore keeps its historical row-locking behavior. Lock
-                    // metadata must not appear in both $set and $unset.
-                    const unsetFields = previouslyMissingKeys.filter((key) => !Object.hasOwn(restoreValues, key));
-                    const restoreUpdate = { $set: restoreValues };
-                    if (unsetFields.length) restoreUpdate.$unset = Object.fromEntries(unsetFields.map((key) => [key, '']));
-                    const affectedFields = [...new Set([...Object.keys(restoreValues), ...unsetFields])];
-                    const beforeRestore = Object.fromEntries(affectedFields
-                        .filter((key) => Object.hasOwn(fresh, key)).map((key) => [key, fresh[key]]));
-                    Object.values(beforeRestore).forEach(assertAuditRepresentable);
-                    const result = await ProdhlomenaOrariaModel.updateOne(
-                        { _id: id, team: sessionTeam, company_kod: companyId },
-                        restoreUpdate, { session }
-                    );
-                    if (result.matchedCount !== 1) throw Object.assign(new Error('Η εγγραφή άλλαξε.'), { statusCode: 409 });
-                    await ProdhlomenaOrariaAuditModel.create([{
-                        team: sessionTeam, company_kod: companyId,
-                        prodhlomena_oraria_id: oldRecord._id, kodikos: oldRecord.kodikos,
-                        ypokatasthma: oldRecord.ypokatasthma, hmeromhnia: oldRecord.hmeromhnia,
-                        changedBy, reason: `RESTORE FROM AUDIT ${auditId}`,
-                        oldValues: beforeRestore, newValues: restoreValues
-                    }], { session });
+                    return require('../../services/ergazomenoi/apasxoliseisReviewRestoreWriter').writeReviewRestore({ session, req, id, sessionTeam, companyId, requestedRestoreValues, unsetProtectionInput, previouslyMissingKeys, oldRecord, changedBy, auditId, assertAuditRepresentable, ProdhlomenaOrariaModel, ProdhlomenaOrariaAuditModel, loadAppliedRepoTransferProtectionContext, sanitizeAppliedRepoTransferUpdate, blocksInteractiveAppliedIdentityChange });
                 }
             });
 
@@ -14343,7 +14627,7 @@ class erganhController {
             return res.status(error.statusCode || 500).json({
                 success: false,
                 code: error.code || undefined,
-                message: error.statusCode ? error.message : 'Σφάλμα κατά την επαναφορά.',
+                message: req.repoUndo ? 'Η αναίρεση δεν ολοκληρώθηκε. ' + (error.statusCode ? error.message : 'Η αποθήκευση δεν επιβεβαιώθηκε.') + ' 1. Ελέγξτε το ιστορικό της ημέρας. 2. Ζητήστε έλεγχο από την υποστήριξη πριν επαναλάβετε. Η κατάσταση αποθήκευσης χρειάζεται επιβεβαίωση. Κωδικός αναφοράς: ' + (error.code || 'STAGE3_REPO_UNDO_FAILED') : error.statusCode ? error.message : 'Σφάλμα κατά την επαναφορά.',
                 error: error.message
             });
         }
@@ -19628,45 +19912,10 @@ async function downloadKartesXlsxToBuffer(
         }
 
         // ============================================================
-        // 4α) Υπολογισμός: Κυριακή της εβδομάδας του apoHmeromhnia
+        // 4) Ημερομηνίες αναζήτησης όπως επιλέχθηκαν από τον χρήστη
         // ============================================================
-        const [apoDay, apoMonth, apoYear] = apoHmeromhnia.split('/').map(Number);
-        const apoDate = new Date(Date.UTC(apoYear, apoMonth - 1, apoDay));
-
-        const dayOfWeek = apoDate.getUTCDay(); // 0=Κυρ, 1=Δευ, ..., 6=Σαβ
-        let daysToSubtract;
-        if (dayOfWeek === 0 && apoDay === 1) {
-            daysToSubtract = 1; // Κυριακή ΚΑΙ 1η μήνα → Σάββατο προηγ. μήνα
-        } else {
-            daysToSubtract = dayOfWeek;
-        }
-
-        const proigoumenesHmeresPrevWeekDate = new Date(apoDate);
-        proigoumenesHmeresPrevWeekDate.setUTCDate(apoDate.getUTCDate() - daysToSubtract);
-
-        const fromDateForSearch =
-            String(proigoumenesHmeresPrevWeekDate.getUTCDate()).padStart(2, '0') +
-            '/' +
-            String(proigoumenesHmeresPrevWeekDate.getUTCMonth() + 1).padStart(2, '0') +
-            '/' +
-            proigoumenesHmeresPrevWeekDate.getUTCFullYear();
-
-        // ============================================================
-        // 4β) Υπολογισμός: eosHmeromhnia + 1 ημέρα
-        // ============================================================
-        const [eosDay, eosMonth, eosYear] = eosHmeromhnia.split('/').map(Number);
-        const eosDate = new Date(Date.UTC(eosYear, eosMonth - 1, eosDay));
-        eosDate.setUTCDate(eosDate.getUTCDate() + 1);
-
-        const epomeniEosDate =
-            String(eosDate.getUTCDate()).padStart(2, '0') +
-            '/' +
-            String(eosDate.getUTCMonth() + 1).padStart(2, '0') +
-            '/' +
-            eosDate.getUTCFullYear();
-
-        const fromDateFormatted = fromDateForSearch.replace(/\//g, '');
-        const toDateFormatted = epomeniEosDate.replace(/\//g, '');
+        const fromDateFormatted = apoHmeromhnia.replace(/\//g, '');
+        const toDateFormatted = eosHmeromhnia.replace(/\//g, '');
 
         await page.click(
             '#igtxtctl00_ctl00_ContentHolder_ContentHolder_DailyWorkTimesSearchControl_DateFromEdit'

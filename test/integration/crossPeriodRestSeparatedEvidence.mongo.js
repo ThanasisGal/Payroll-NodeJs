@@ -1,0 +1,31 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),assert=require('node:assert/strict'),{randomUUID,createHash}=require('node:crypto');
+const fixtureFile=path.resolve(__dirname,'crossPeriodRestIsolatedTransactions.mongo.js');
+const fixtureModule=new Module(fixtureFile,module);fixtureModule.filename=fixtureFile;fixtureModule.paths=Module._nodeModulePaths(path.dirname(fixtureFile));
+const source=fs.readFileSync(fixtureFile,'utf8');fixtureModule._compile(source.slice(0,source.indexOf("if (process.argv.includes('--worker'))"))+'\nmodule.exports={connect,models,transaction};',fixtureFile);
+const {connect,models,transaction}=fixtureModule.exports;
+const {createCrossPeriodRestReassessmentExecutionStore:create,normalize}=require('../../server/services/ergazomenoi/crossPeriodRestReassessmentExecutionStore');
+const {childRequestId}=require('../../server/services/ergazomenoi/crossPeriodRestReassessmentCoordinator');
+(async()=>{const c=await connect();try{
+ const run=randomUUID().replaceAll('-',''),m=models(c,run),Evidence=c.model('SeparatedCapacityEvidence',require('../../server/models/crossPeriodRestReassessmentEvidence').schema,'Cross_Period_Rest_Reassessment_Evidence');
+ for(const model of [m.execution,m.period,m.probe,Evidence])if(!(await c.db.listCollections({name:model.collection.name}).toArray()).length)await c.db.createCollection(model.collection.name);
+ await Evidence.collection.createIndex({parent_id:1,sequence:1},{unique:true,name:'rest_evidence_parent_sequence'});
+ const scope={team:'capacity_'+run,company_kod:'synthetic',ypokatasthma:'0000',period_start:new Date('2026-10-01'),period_end:new Date('2026-10-31')};
+ const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+ const fp={source:digest(0),dependency:digest(0),holiday:digest(0),result:digest(0)};
+ const plan={scope,requestId:'capacity:'+run,commandIdentity:digest(run),action:'CLASSIFY',employeeId:'synthetic',reason:'Capacity only',confirmed:true,actor:{id:'synthetic',role:'HR',authorization:'isolated'},confirmedAt:new Date(),weekStart:'2026-09-28',weekEnd:'2026-10-04',dates:['2026-09-29'],periods:[{scope,version:1,fingerprints:fp}]};
+ const store=create({model:m.execution,evidenceModel:Evidence,loadApproval:async()=>plan,verifyEvidence:async()=>false,enabled:true});await store.preflight();
+ const claim=await store.claim(plan),key=JSON.stringify([scope.period_start.toISOString(),scope.period_end.toISOString()]),calculationId='capacity:'+run;
+ // Isolated fixture begins immediately after a synthetic phase-one commit.
+ await m.execution.updateOne({_id:claim.token._id},{$set:{phase1:'COMMITTED',state:'PHASE2_RUNNING',periods:[{key,status:'RUNNING'}]}});
+ await m.period.create({...scope,status:'OPEN',version:1,write_fence_version:1,active_calculation_id:calculationId,last_historical_reconstruction_request_id:childRequestId(plan.requestId,scope)});
+ await m.probe.create({_id:run,counter:0});
+ const recorder=await store.createChunkRecorder({token:claim.token,scope,calculationId,periodControlModel:m.period,fingerprintResolver:async({session})=>{const row=await m.probe.findById(run).session(session).lean();const h=digest(row.counter);return {source:h,dependency:h,holiday:h,result:h};}});
+ let fullRetrievals=0;const find=Evidence.find.bind(Evidence);Evidence.find=(...args)=>{fullRetrievals++;return find(...args);};
+ const started=Date.now();
+ for(let i=0;i<2000;i++)await recorder.run({chunkId:'capacity:'+i,calculationId,planFingerprint:digest(i),runTransaction:work=>transaction(c,session=>work({session})),work:({session})=>m.probe.updateOne({_id:run},{$inc:{counter:1}},{session})});
+ const record=await store.read(claim.token._id),parent=await m.execution.findById(claim.token._id).lean();
+ assert.equal(record.evidence.length,2000);assert.equal(parent.evidence.length,0);assert.equal(parent.evidence_count,2000);assert.equal((await m.probe.findById(run).lean()).counter,2000);
+ const scan=await Evidence.find({parent_id:claim.token._id}).sort({sequence:1}).explain('executionStats');assert.equal(scan.executionStats.totalDocsExamined,2000);assert.ok(scan.executionStats.totalKeysExamined>=2000);
+ console.log(JSON.stringify({capacityReceipts:2000,actualTransactions:2000,parentBytes:Buffer.byteLength(JSON.stringify(parent)),embeddedReceipts:parent.evidence.length,elapsedMs:Date.now()-started,fullRetrievals,indexedRead:true}));
+ }finally{await c.close();}})().catch(e=>{console.error(e.stack);process.exitCode=1;});

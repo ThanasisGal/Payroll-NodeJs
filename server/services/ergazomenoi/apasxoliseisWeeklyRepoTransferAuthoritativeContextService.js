@@ -124,7 +124,7 @@ function resolveCurrentApologistikaDisplayCategory(row = {}, context = {}) {
     const storedCategory = String(row.kathgoria_ergasias_apologistika || '').trim();
     return storedCategory || resolveNoCardsDisplayStatus(row, context);
 }
-async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, periodEnd, companiesModel = CompaniesModel, argiesModel = ArgiesModel }) {
+async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, periodEnd, companiesModel = CompaniesModel, argiesModel = ArgiesModel, requestReadCache = null }) {
     const sessionTeam = String(team || '').trim();
     const id = String(companyId || '').trim();
     if (!sessionTeam || !id) {
@@ -135,7 +135,15 @@ async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, 
     const companyQuery = mongoose.Types.ObjectId.isValid(id)
         ? { _id: new mongoose.Types.ObjectId(id), team: sessionTeam }
         : { kod: id, team: sessionTeam };
-    const company = id ? await companiesModel.findOne(companyQuery).select('team kod apasxolhsh_kata_tis_argies leitoyrgia_stis_mh_ypoxreotikes_argies').lean() : null;
+    const read = async (model, kind, filter, load) => {
+        if (!requestReadCache || !model.collection?.name) return load();
+        const key = JSON.stringify(['holiday_raw_read', model.collection.name, kind, filter]);
+        const packed = await requestReadCache.getOrLoad(key,
+            async () => mongoose.mongo.BSON.serialize({ value: await load() }));
+        return mongoose.mongo.BSON.deserialize(packed).value;
+    };
+    const company = id ? await read(companiesModel, 'company', companyQuery,
+        () => companiesModel.findOne(companyQuery).select('team kod apasxolhsh_kata_tis_argies leitoyrgia_stis_mh_ypoxreotikes_argies').lean()) : null;
     const resolvedCompanyKodikos = String(company?.kod || '').trim();
     if (!company || String(company.team || '').trim() !== sessionTeam || !resolvedCompanyKodikos) { const error = new Error('Δεν ήταν δυνατή η επίλυση του πλαισίου αργιών.'); error.statusCode = 409; throw error; }
     const startYear = new Date(periodStart).getUTCFullYear();
@@ -149,7 +157,10 @@ async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, 
     const yearFilter = resolvedYears.length === 1
         ? resolvedYears[0]
         : mongoose.trusted({ $in: resolvedYears });
-    const argies = await argiesModel.find({ team: sessionTeam, company_kod: resolvedCompanyKodikos, etos: yearFilter, hmeromhnia: mongoose.trusted({ $gte: periodStart, $lte: periodEnd }) }).select('hmeromhnia ypoxreotikh_argia leitoyrgia_etaireias perigrafh perigrafh_argias').lean();
+    const holidayFilter = { team: sessionTeam, company_kod: resolvedCompanyKodikos, etos: yearFilter,
+        hmeromhnia: mongoose.trusted({ $gte: periodStart, $lte: periodEnd }) };
+    const argies = await read(argiesModel, 'calendar', holidayFilter,
+        () => argiesModel.find(holidayFilter).select('hmeromhnia ypoxreotikh_argia leitoyrgia_etaireias perigrafh perigrafh_argias').lean());
     const companyFlags = getCompanyHolidayFlags(company);
     return { companyFlags, company_kodikos: resolvedCompanyKodikos, argiesByDateKey: buildArgiesByDateKey(argies, companyFlags) };
 }

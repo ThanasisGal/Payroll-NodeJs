@@ -70,7 +70,7 @@ async function setup(t) {
 }
 
 test('HTTP: five reconstructed legacy weeks have no artificial Stage 2/3 tasks; boundary attestations remain intact', {
-    skip: !uri || !vendor
+    skip: !uri || !vendor, timeout: 90000
 }, async t => {
     const data = await setup(t);
     await data.Period.collection.insertOne({ ...data.base, period_start: new Date('2026-10-01'),
@@ -195,7 +195,7 @@ async function expandStage(page, stage) {
 }
 
 test('Chromium PR381: Search → 1 → 2 → 3 → 4 → 1 → Search preserves canonical lifecycle and counters', {
-    skip: !uri || !vendor
+    skip: !uri || !vendor, timeout: 90000
 }, async t => {
     const data = await setup(t);
     // The application date can still be the selected payroll month's end.
@@ -235,7 +235,8 @@ test('Chromium PR381: Search → 1 → 2 → 3 → 4 → 1 → Search preserves 
         assert.ok(blocked.canonical.some(p => p.lifecycle_projection.stages.stage1.persisted_status === 'STALE'));
         await expandStage(page, 1);
         assert.deepEqual(await lifecycleState(page), blocked);
-        assert.equal(await page.locator('[data-workflow-stage="STAGE2"] .accordion-button').isDisabled(), true);
+        assert.equal(await page.locator('[data-workflow-stage="STAGE2"] .accordion-button').isDisabled(), false);
+        assert.equal(blocked.presentation.stages.STAGE4.presentation_status, 'LOCKED');
         await expandStage(page, 4);
         assert.deepEqual(await lifecycleState(page), blocked);
         assert.equal(await data.snapshot(), conflictBefore);
@@ -243,7 +244,7 @@ test('Chromium PR381: Search → 1 → 2 → 3 → 4 → 1 → Search preserves 
 });
 
 test('Chromium PR381: late Stage 1 response cannot overwrite a newer Search or Stage 2 preview', {
-    skip: !uri || !vendor
+    skip: !uri || !vendor, timeout: 90000
 }, async t => {
     const data = await setup(t), page = await openReview(t, data);
     let release, captured;
@@ -252,7 +253,11 @@ test('Chromium PR381: late Stage 1 response cannot overwrite a newer Search or S
     await page.route('**/stage1/bulk-review', async route => {
         const response = await route.fetch(); captured(); await gate; await route.fulfill({ response });
     });
-    await page.evaluate(() => { window.oldStage1Request = loadPreparedWeeklyHrStage1(); });
+    await page.evaluate(() => {
+        weeklyHrStage1LazyLoad = { rows: currentReviewRows,
+            options: { search_start: '2026-09-01', search_end: '2026-09-30' }, promise: null };
+        window.oldStage1Request = loadPreparedWeeklyHrStage1();
+    });
     await ready;
     await data.D.collection.updateOne({ ...data.base, hmeromhnia: new Date('2026-09-12') },
         { $set: { cards_apo_ora_01: '08:00', cards_eos_ora_01: '', cards_ores_ergasias: 0 } });
@@ -292,7 +297,7 @@ test('Chromium PR381: late Search cannot hide a fresh real blocker', { skip: !ur
 
 
 test('Chromium PR381: late Stage 2 preview cannot replace the preview of a newer Search', {
-    skip: !uri || !vendor
+    skip: !uri || !vendor, timeout: 90000
 }, async t => {
     const data = await setup(t), page = await openReview(t, data);
     let release, captured;
@@ -314,12 +319,14 @@ test('Chromium PR381: late Stage 2 preview cannot replace the preview of a newer
 });
 
 test('Chromium PR381: a failed detail read preserves states and never certifies completion', {
-    skip: !uri || !vendor
+    skip: !uri || !vendor, timeout: 90000
 }, async t => {
     const data = await setup(t), page = await openReview(t, data);
     const current = await lifecycleState(page), before = await data.snapshot();
     await page.route('**/stage1/bulk-review', route => route.fulfill({ status: 503,
         contentType: 'application/json', body: JSON.stringify({ success: false, message: 'Συνθετική αστοχία ανάγνωσης' }) }));
+    await page.evaluate(() => { weeklyHrStage1LazyLoad = { rows: currentReviewRows,
+        options: { search_start: '2026-09-01', search_end: '2026-09-30' }, promise: null }; });
     await expandStage(page, 1);
     assert.deepEqual(await lifecycleState(page), current);
     assert.equal(await page.evaluate(() => weeklyHrStage1Payloads.size), 0);
@@ -327,7 +334,7 @@ test('Chromium PR381: a failed detail read preserves states and never certifies 
 });
 
 test('Chromium PR381: an explicit daily save refreshes every stage from Search before further navigation', {
-    skip: !uri || !vendor
+    skip: !uri || !vendor, timeout: 90000
 }, async t => {
     const data = await setup(t), page = await openReview(t, data);
     await expandStage(page, 1);

@@ -2,6 +2,8 @@
 
 const assert = require('assert');
 const { loadWtoLeaveDataset } = require('./wtoLeaveDatasetService');
+const { wtoLeaveSubmissionWindow } = require('./wtoLeaveDeadlineService');
+const { createWtoLeaveController } = require('../../controllers/ergazomenoi/wtoLeaveController').__testHooks;
 
 function sortedLean(value) { return { sort: () => ({ lean: async () => value }) }; }
 function selectedLean(value) { return { select: () => ({ lean: async () => value }) }; }
@@ -26,7 +28,7 @@ const models = {
 (async () => {
     const result = await loadWtoLeaveDataset({ scope: { effectiveTeam: 'TEAM1',
         companyId: '507f1f77bcf86cd799439011' }, input: { ypokatasthma: '1',
-        from_date: '2026-08-01', to_date: '2026-08-31' }, models });
+        from_date: '2026-08-01', to_date: '2026-08-31' }, models, now: new Date('2026-09-10T12:00:00Z') });
     const scheduleQuery = queries.find(([kind]) => kind === 'schedule')[1];
     assert.equal(scheduleQuery.team, 'TEAM1');
     assert.equal(scheduleQuery.company_kod, '507f1f77bcf86cd799439011');
@@ -52,5 +54,27 @@ const models = {
     assert.equal(empty.response.employee_day_count, 0);
     assert.equal(empty.response.payload, null);
     assert.equal(empty.response.submission_eligible, false);
-    console.log('PASS WTOLeave authoritative search scope, actual payload dates and empty preview');
+    const overdue = await loadWtoLeaveDataset({ scope: { effectiveTeam: 'TEAM1',
+        companyId: '507f1f77bcf86cd799439011' }, input: { ypokatasthma: '1',
+        from_date: '2026-08-01', to_date: '2026-08-31' }, models,
+        requireCurrentResults: false, now: new Date('2026-10-01T12:00:00Z') });
+    assert.equal(overdue.response.employee_day_count, 2);
+    assert.equal(overdue.response.parity.exact, true);
+    assert.ok(overdue.payload);
+    assert.equal(overdue.response.submission_eligible, false);
+    assert.equal(overdue.response.submission_past_deadline, true);
+    assert.equal(overdue.response.submission_deadline, '2026-09-30');
+    assert.equal(empty.response.submission_past_deadline, true);
+    assert.equal(wtoLeaveSubmissionWindow('2026-08-01', new Date('2026-09-30T20:59:59Z')).submission_past_deadline, false);
+    assert.equal(wtoLeaveSubmissionWindow('2026-08-01', new Date('2026-09-30T21:00:00Z')).submission_past_deadline, true);
+    let externalCalls = 0;
+    const controller = createWtoLeaveController({ loadWtoLeaveDataset: async () => overdue,
+        uploadJsonDocumentToErgani: async () => { externalCalls++; throw new Error('FORBIDDEN'); } });
+    const response = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+    await controller.submit({ body: { ypokatasthma: '0001', from_date: '2026-08-01',
+        to_date: '2026-08-31', request_id: 'synthetic-overdue-test' } }, response);
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.body.code, 'WTOLEAVE_SUBMISSION_DEADLINE_EXPIRED');
+    assert.equal(externalCalls, 0);
+    console.log('PASS WTOLeave timely and overdue preview with data, empty overdue preview, Athens deadline, server rejection before external calls');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

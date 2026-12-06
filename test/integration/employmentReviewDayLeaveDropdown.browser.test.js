@@ -21,6 +21,7 @@ const fn = name => {
     const next = rest.slice(1).search(/\n(?:async )?function /);
     return next < 0 ? rest : rest.slice(0, next + 1);
 };
+const { frontendSyntheticFunctions } = require('../fixtures/frontendSyntheticFunctions');
 const strip = html => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/<link\b[^>]*>/gi, '');
 const selectId = '#weeklyHrStage1DrawerLeaveCategory', menuId = '#weekly-hr-day-leave-options';
@@ -42,7 +43,7 @@ async function mount(page) {
     assert.equal(dropdownAsset, '/static/js/ergazomenoi/genika/employeeHistoryProposalDropdowns.js');
     await page.addScriptTag({ path: path.join(root, 'public', dropdownAsset.slice('/static/'.length)) });
     await page.addScriptTag({ content: `
-        const weeklyHrStage1RowsById=new Map(), weeklyHrStage1Payloads=new Map(), weeklyHrStage1DayDrafts=new Map();
+        const currentStage2DailyResolutionByKey=new Map(), weeklyHrStage1RowsById=new Map(), weeklyHrStage1Payloads=new Map(), weeklyHrStage1DayDrafts=new Map();
         let weeklyHrStage1EditorRowId=null,weeklyHrLeaveCategories=[];
         const csrfToken='synthetic', stage1DateKey=value=>String(value).slice(0,10), formatStage1DateKey=value=>String(value);
         const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -65,6 +66,7 @@ async function mount(page) {
         ${fn('formatStage1LeaveCategoryLabel')}
         ${between('async function loadWeeklyHrLeaveCategories()', 'function isWeeklyHrStage1Selectable')}
         ${fn('stage1RowForDate')}
+        ${frontendSyntheticFunctions(source, ['stage1ReadOnlyDayLabel'], ['stage1ClassificationForRow', 'stage1RowForDate', 'stage1DateKey', 'formatStage1DateKey', 'currentStage2DailyResolutionByKey', 'weeklyHrStage1RowsById', 'weeklyHrStage1Payloads', 'weeklyHrStage1DayDrafts'])}
         ${fn('stage1DayTileState')}
         ${fn('stage1PayloadForRowId')}
         ${fn('weeklyHrStage1PendingRowIds')}

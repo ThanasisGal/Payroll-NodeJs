@@ -12,7 +12,7 @@ function methodSource(name, nextName) {
     const end = controller.indexOf(endMarker, start);
     assert.notEqual(start, -1, `Missing controller method ${name}`);
     assert.notEqual(end, -1, `Missing following controller method ${nextName}`);
-    return controller.slice(start, end);
+    return controller.slice(start, end) + fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'), 'utf8');
 }
 
 test('calcApasxolhseisPeriodoy contains no Excel row references', () => {

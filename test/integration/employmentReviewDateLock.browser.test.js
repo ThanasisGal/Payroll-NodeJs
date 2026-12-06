@@ -25,26 +25,30 @@ test('employment dates stay blank and locked in Chromium and reject forged write
     // Compile only the two command bodies; writes to valid dates are covered by the existing workflow suite.
     const source = fs.readFileSync(require.resolve('../../server/controllers/ergazomenoi/erganhController'), 'utf8');
     const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+    const { completeControllerDependencies } = require('../fixtures/erganhControllerSyntheticDependencies');
     const deps = { mongoose, ...period, ...cycles, finalizedEmployeeFilter,
         require: require('node:module').createRequire(require.resolve('../../server/controllers/ergazomenoi/erganhController')),
         ErgazomenoiModel: data.E, IstorikoProslhpseonAllagonModel: data.H,
         ProdhlomenaOrariaModel: data.D, REVIEW_SELECT_FIELDS: '',
-        orphanResolutionBoundaryTestOverrides: null, canReviewEdit: () => true,
+        orphanResolutionBoundaryTestOverrides: null, canReviewEdit: req => require('../../server/services/ergazomenoi/apasxoliseisCriticalActionAuthorizationService').isCriticalEmploymentDecisionRoleAllowed(req.session.userRole),
         buildEmploymentReviewUpdateErrorResponse, removeClientRawCardUpdates, saveStage1DailyClassificationsBulk,
         reviewErrorResponse, dateKeyUtc,
-        activeEmploymentReviewPeriodScope: async () => ({ ypokatasthma: '0000',
+        activeEmploymentReviewPeriodScope: async () => ({ ...data.base, ypokatasthma: '0000',
             period_start: '2026-09-01', period_end: '2026-09-30' }),
-        console: { error() {} } };
-    const api = Function(...Object.keys(deps), `
+        console };
+    const body = `
         ${section('async function applyEmploymentDepartureScopeToFilters(', 'const REVIEW_SELECT_FIELDS =')}
         class Commands {
             ${section('    static updateProdhlomenaOrariaReviewRecord =', '    static unlockProdhlomenaOrariaReviewRecord =')}
             ${section('    static saveWeeklyHrStage1DailyClassificationsBulk =', '    static previewWeeklyHrStage3Bulk =')}
         }
+        const erganhController = Commands;
         return { patch: Commands.updateProdhlomenaOrariaReviewRecord,
             bulk: Commands.saveWeeklyHrStage1DailyClassificationsBulk,
             assertDate: assertReviewRowEmploymentDate };
-    `)(...Object.values(deps));
+    `;
+    const composed = completeControllerDependencies(body, deps);
+    const api = Function(...Object.keys(composed), body)(...Object.values(composed));
     data.app.patch('/api/prodhlomena-oraria/review/:id', requireCriticalEmploymentDecisionRole, api.patch);
     data.app.post('/api/prodhlomena-oraria/review/weekly-hr-workflow/stage1/bulk-classify-days', requireCriticalEmploymentDecisionRole, api.bulk);
     const snapshot = async () => JSON.stringify({ workflow: await data.snapshot(),
@@ -164,7 +168,7 @@ test('employment dates stay blank and locked in Chromium and reject forged write
         return { cells: [...body.querySelectorAll('td')].map(cell => cell.textContent),
             empty: body.querySelectorAll('.employment-review-outside-employment:empty').length };
     });
-    assert.deepEqual(stage3.cells, ['16/09/2026', 'Τετάρτη', '', '', '', '']);
+    assert.deepEqual(stage3.cells, ['16/09/2026', 'ΤΕΤ', '', '', '', '']);
     assert.equal(stage3.empty, 4);
     for (const [code, dates] of [['0032',['2026-09-01','2026-09-29','2026-09-30']], ['0033',['2026-09-16','2026-09-17']]]) {
         for (const date of dates) {

@@ -167,6 +167,45 @@ test('all supported reference shapes resolve to employee-scoped history targets'
     assert.deepEqual(repoTransfer.map(target => String(target.historyId)), [second, first]);
 });
 
+test('metadata-preserving fence includes retained provenance rows and restores the original metadata', async () => {
+    for (const originalFence of [undefined, 7]) {
+        const row = { ...base, _id: first,
+            employment_history_canonical_status: 'REDUNDANT_REFERENCED',
+            ...(originalFence === undefined ? {} : { history_reference_fence: originalFence }) };
+        const before = structuredClone(row), updates = [], session = { inTransaction: () => true };
+        let includesProvenance = false;
+        const historyModel = {
+            findOne(filter) {
+                assert.equal(String(filter._id), first);
+                assert.equal(filter.team, base.team);
+                assert.equal(filter.company_kod, base.company_kod);
+                assert.equal(filter.kodikos, base.kodikos);
+                return { mongooseOptions(options) { includesProvenance = options.includeRedundantHistoryArtifacts === true; return this; },
+                    select() { return this; }, session(value) { assert.equal(value, session); return this; },
+                    lean: async () => includesProvenance ? structuredClone(row) : null };
+            },
+            async updateOne(filter, update, options) {
+                assert.equal(options.session, session);
+                assert.equal(options.timestamps, false);
+                updates.push(update);
+                if (update.$inc) row.history_reference_fence = (row.history_reference_fence || 0) + 1;
+                if (update.$set) Object.assign(row, update.$set);
+                if (update.$unset) delete row.history_reference_fence;
+                return { matchedCount: 1 };
+            }
+        };
+        assert.deepEqual(await fenceEmployeeHistoryReferences({
+            collectionName: 'Prodhlomena_Oraria_Deviations',
+            documents: [{ ...base, effective_profile_istoriko_id: first }],
+            session, historyModel, preserveMetadata: true
+        }), { fenced: 1 });
+        assert.equal(includesProvenance, true);
+        assert.equal(updates.length, 2);
+        assert.deepEqual(updates[0], { $inc: { history_reference_fence: 1 } });
+        assert.deepEqual(row, before);
+    }
+});
+
 test('reference creation requires a transaction and atomically fences every target', async () => {
     const documents = [{ ...base, effective_profile_istoriko_id: first,
         previous_profile_istoriko_id: second }];

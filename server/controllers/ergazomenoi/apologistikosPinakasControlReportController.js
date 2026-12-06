@@ -49,7 +49,7 @@ async function pdf(req, res, next) {
                 frozenSnapshot: frozen.frozen_snapshot, session: req.session });
             const prepared = prepareWtoDailyControlReport({ frozenSnapshot: frozen.frozen_snapshot,
                 ...boundaryContext, periodStart: criteria.startIso, periodEnd: criteria.endIso });
-            report = { ...reportService.buildReportFromCanonical({ canonicalRows: prepared.canonicalRows, criteria }),
+            report = { ...reportService.buildReportFromCanonical({ canonicalRows: prepared.canonicalRows, criteria, controlReport: true }),
                 pendingInstructions: prepared.pendingInstructions || [], controlOnly: prepared.controlOnly === true };
         } else {
             report = await reportService.buildReport({ ...scope, input });

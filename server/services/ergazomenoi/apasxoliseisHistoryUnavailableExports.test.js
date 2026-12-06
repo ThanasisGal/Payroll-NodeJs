@@ -29,12 +29,12 @@ test('actual XLSX bytes explicitly label unknown daily values and period totals'
  const bytes=await service.buildEmploymentReviewWorkbook(report).xlsx.writeBuffer();
  const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(bytes);
  assert.equal(workbook.getWorksheet('ΗΜΕΡΗΣΙΑ ΣΤΟΙΧΕΙΑ').getRow(2).getCell(7).value,'Μη διαθέσιμο');
- const summary=workbook.getWorksheet('ΣΥΝΟΨΗ');let found=false;summary.eachRow(row=>{if(row.getCell(1).text==='Σύνολο — Ώρες εργασίας'){assert.equal(row.getCell(2).text,'Μη διαθέσιμο');found=true;}});assert.equal(found,true);
+ const summary=workbook.getWorksheet('ΣΥΝΟΨΗ');let found=false;summary.eachRow(row=>{if(row.getCell(1).text==='Σύνολο — Πληρωτέες ώρες'){assert.equal(row.getCell(2).text,'Μη διαθέσιμο');found=true;}});assert.equal(found,true);
 });
-for(const dossier of [false,true])test('actual '+(dossier?'dossier':'simple')+' PDF bytes print missing numbers as zero, preserving source cards',async()=>{
+for(const dossier of [false,true])test('actual '+(dossier?'dossier':'simple')+' PDF bytes explicitly label unavailable historical values, preserving source cards',async()=>{
  const report=service.buildEmploymentReviewReportProjection(data()),before=structuredClone(report);const doc=service.buildEmploymentReviewPdf(report,{dossier});const chunks=[];doc.on('data',chunk=>chunks.push(chunk));const done=new Promise((resolve,reject)=>{doc.on('end',resolve);doc.on('error',reject);});doc.end();await done;
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'payroll-closure-pdf-')),file=path.join(dir,dossier?'dossier.pdf':'simple.pdf');fs.writeFileSync(file,Buffer.concat(chunks));
- const text=execFileSync('pdftotext',['-layout',file,'-'],{encoding:'utf8'});assert.doesNotMatch(text,/Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE|Απολογιστικά:/);assert.match(text,/0\.00/);assert.match(text,/Συνθετικός/);assert.match(text,/08:00.?16:00/);assert.deepEqual(report,before);
+ const text=execFileSync('pdftotext',['-layout',file,'-'],{encoding:'utf8'});assert.match(text,/Μη\s+διαθέσιμο/);assert.match(text,/Πληρωτέες ώρες/);assert.match(text,/Απολογιστικά:/);assert.doesNotMatch(text,/FINALIZED_HISTORY_VALUES_UNAVAILABLE/);assert.match(text,/Συνθετικός/);assert.match(text,/08:00.?16:00/);assert.deepEqual(report,before);
 });
 test('a later employee wage never completes missing financial terms of the chosen historical observation',()=>{
  const f=require('../../../test/fixtures/employeeActiveHistoryFixture').employeeActiveHistoryFixture('SYNTHETIC');

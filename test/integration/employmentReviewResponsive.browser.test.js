@@ -411,6 +411,10 @@ test('responsive employment review in Chromium: seven resolutions, sidebar, smal
             check(metrics.headers.every(h=>h.overflow<=1), `clipped headers ${JSON.stringify(metrics.headers.filter(h=>h.overflow>1))}`);
             check(metrics.controlsOutside.length === 0, `controls outside ${metrics.controlsOutside}`);
             for (const table of metrics.tables) check(table.width <= table.parentWidth + 1 || ['auto','scroll'].includes(table.overflow), `uncontained table ${table.id}`);
+            if (stage === 3) {
+                await page.locator('.stage3-open-week').first().click();
+                await page.locator('.stage3-week-modal').waitFor();
+            }
             if ([1,3,4].includes(stage)) {
                 const tableRegion = page.locator(stage === 1 ? '.weekly-hr-stage1-table-shell' : stage === 3 ? '.stage3-decisions-table-wrapper' : '.results-table-wrapper').first();
                 const horizontal = await tableRegion.evaluate(n => {
@@ -435,6 +439,7 @@ test('responsive employment review in Chromium: seven resolutions, sidebar, smal
                 await action.hover();
                 await page.waitForFunction(color=>getComputedStyle(document.querySelector('.weekly-hr-stage3-resolve')).backgroundColor!==color,normal);
                 await page.mouse.move(1,1);
+                await page.locator('.swal2-close').click();
             }
         }
         await page.evaluate(() => {

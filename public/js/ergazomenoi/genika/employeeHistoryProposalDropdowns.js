@@ -21,6 +21,10 @@
             if (!select.isConnected) { if (opened?.select === select) close(); controls.delete(select); continue; }
             const text = select.selectedOptions[0]?.textContent || '';
             if (label.textContent !== text) label.textContent = text;
+            if (panelClass === 'weekly-hr-day-leave-options') {
+                select.title = text;
+                select.parentElement.title = text;
+            }
             if (opened?.select === select && select.disabled) close();
         }
     }

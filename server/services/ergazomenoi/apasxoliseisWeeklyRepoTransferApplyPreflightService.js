@@ -101,25 +101,27 @@ function preflightWeeklyRepoTransferApplyPrepared({ session, payload, requestExe
         command_identity: identity }) };
 }
 
-async function preflightWeeklyRepoTransferApply({ session, payload, executionModel, decisionModel, reconstruct = reconstructWeeklyRepoTransferDecision, fingerprint = fingerprintSnapshot }) {
+async function preflightWeeklyRepoTransferApply({ session, payload, executionModel, decisionModel, reconstruct = reconstructWeeklyRepoTransferDecision, fingerprint = fingerprintSnapshot, dbSession = null }) {
+    if (dbSession && !dbSession.inTransaction?.()) throw applyError('TRANSACTIONS_UNAVAILABLE', 503);
+    const read = query => lean(dbSession ? query.session(dbSession) : query);
     const command = validateApplyCommand(payload); const scope = validateApplySession(session);
-    const requestExecution = await lean(executionModel.findOne({ team: scope.team,
+    const requestExecution = await read(executionModel.findOne({ team: scope.team,
         company_kod: scope.company_kod, request_id: command.request_id }));
     if (requestExecution) return preflightWeeklyRepoTransferApplyPrepared({ session,
         payload: command, requestExecution, fingerprint });
-    const decision = await lean(decisionModel.findOne({ _id: command.decision_id,
+    const decision = await read(decisionModel.findOne({ _id: command.decision_id,
         team: scope.team, company_kod: scope.company_kod }));
     if (decision && ![PROPOSAL_VERSION, PROPOSAL_VERSION_V2].includes(
         decision.canonical_snapshot?.proposal_version)) {
         return preflightWeeklyRepoTransferApplyPrepared({ session, payload: command,
             decision, fingerprint });
     }
-    const decisionExecution = decision ? await lean(executionModel.findOne({ team: scope.team,
+    const decisionExecution = decision ? await read(executionModel.findOne({ team: scope.team,
         company_kod: scope.company_kod, decision_id: command.decision_id })) : null;
     let rebuilt = null;
     if (decision?.canonical_snapshot) {
         const snapshot = decision.canonical_snapshot;
-        rebuilt = await reconstruct({ scope, command: { proposal_id: snapshot.proposal_id,
+        rebuilt = await reconstruct({ scope, session: dbSession, command: { proposal_id: snapshot.proposal_id,
             expected_source_id: snapshot.source.prodhlomena_oraria_id,
             expected_target_id: snapshot.target.prodhlomena_oraria_id,
             expected_proposal_version: snapshot.proposal_version,

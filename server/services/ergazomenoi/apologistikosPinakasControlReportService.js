@@ -1,4 +1,7 @@
 'use strict';
+const accountingControlResult = require('../../../public/js/ergazomenoi/programmata/accountingControlResult');
+const { projectSavedBoundaryRepoDecisions } = require('./savedBoundaryRepoProjectionService');
+const RepoDecision = require('../../models/apasxoliseisWeeklyRepoTransferDecision');
 const { normalizedAccountingRowUpdate } = require('./accountingIntervalValidationService');
 const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalizedEmployeeFilter');
 
@@ -103,9 +106,9 @@ function filterEligibleApologistikosSource({ rows = [], employees = [],
         employees: Object.freeze(filteredEmployees) });
 }
 
-function buildCanonicalApologistikosRows({ rows = [], employees = [], normalizeAdjacent = true } = {}) {
+function buildCanonicalApologistikosRows({ rows = [], employees = [], normalizeAdjacent = true, controlReport = false } = {}) {
     const employeesByCode = new Map(employees.map((employee) => [clean(employee.kodikos), employee]));
-    const canonicalRows = rows.filter(belongsToCanonicalApologistikoBook).map((row) => {
+    const canonicalRows = rows.filter(controlReport ? row => Boolean(accountingControlResult(row).text) : belongsToCanonicalApologistikoBook).map((row) => {
         if (normalizeAdjacent) row = { ...row, ...normalizedAccountingRowUpdate(row) };
         const employeeCode = clean(row.kodikos);
         const employee = employeesByCode.get(employeeCode) || {};
@@ -121,9 +124,9 @@ function buildCanonicalApologistikosRows({ rows = [], employees = [], normalizeA
             employee_code: employeeCode, afm: clean(employee.afm ?? row.afm),
             eponymo: clean(employee.eponymo ?? row.eponymo).toUpperCase(),
             onoma: clean(employee.onoma ?? row.onoma).toUpperCase(), date: dateKey(row.hmeromhnia),
-            category: firstNonBlank(row.kathgoria_ergasias_apologistika,
+            category: controlReport ? accountingControlResult(row).category : firstNonBlank(row.kathgoria_ergasias_apologistika,
                 row.kathgoria_ergasias).toUpperCase(),
-            intervals: Object.freeze(intervals), apologistiko_biblio: true
+            intervals: Object.freeze(controlReport ? accountingControlResult(row).intervals : intervals), apologistiko_biblio: true
         });
     }).sort(compareCanonicalRows);
     return Object.freeze(canonicalRows);
@@ -153,7 +156,17 @@ function compareCanonicalRows(left, right) {
     }
     return clean(left.date).localeCompare(clean(right.date));
 }
-function buildReportFromCanonical({ canonicalRows = [], criteria } = {}) {
+function buildReportFromCanonical({ canonicalRows = [], criteria, controlReport = false } = {}) {
+    if (controlReport) canonicalRows = canonicalRows.map(row => {
+        const source = { apologistiko_biblio: true, kathgoria_ergasias_apologistika: row.category };
+        (row.intervals || []).forEach((item, index) => {
+            const suffix = String(index + 1).padStart(2, '0');
+            source[`apo_ora_${suffix}_apologistika`] = item.from;
+            source[`eos_ora_${suffix}_apologistika`] = item.to;
+        });
+        const result = accountingControlResult(source);
+        return { ...row, category: result.category, intervals: result.intervals };
+    }).filter(row => row.category);
     return { criteria, columns: REPORT_COLUMNS, canonicalRows,
         rows: canonicalRows.map(projectCanonicalReportRow) };
 }
@@ -165,17 +178,23 @@ async function buildReport({ team, company_kod, input, models = {} }) {
     const prodhlomenaModel = models.ProdhlomenaOrariaModel || ProdhlomenaOrariaModel;
     const employeeModel = models.ErgazomenoiModel || ErgazomenoiModel;
     const query = { team: scopeTeam, company_kod: scopeCompany, ypokatasthma: criteria.ypokatasthma,
-        apologistiko_biblio: true,
         hmeromhnia: mongoose.trusted({ $gte: criteria.startDate, $lte: criteria.endDate }) };
-    await require('./erganiResultFreshnessService').assertErganiScopeCurrent(prodhlomenaModel, query);
+    // Control printing reads stored results and does not prepare a submission.
     const storedRows = await prodhlomenaModel.find(query).select(PRODHLomena_PROJECTION.join(' ')).lean();
+    const decisions = await (models.RepoDecisionModel || RepoDecision).find({
+        team: scopeTeam, company_kod: scopeCompany, ypokatasthma: criteria.ypokatasthma,
+        resolution_kind: 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION', resolution_status: 'RESOLVED',
+        week_start: mongoose.trusted({ $lte: criteria.endDate }),
+        week_end: mongoose.trusted({ $gte: criteria.startDate })
+    }).lean();
+    projectSavedBoundaryRepoDecisions([storedRows], decisions);
     const employeeCodes = [...new Set(storedRows.map((row) => clean(row.kodikos)).filter(Boolean))];
     const employeeQuery = { team: scopeTeam, company_kod: scopeCompany,
         kodikos: mongoose.trusted({ $in: employeeCodes }) };
     const employees = employeeCodes.length
         ? await employeeModel.find(finalizedEmployeeFilter(employeeQuery)).select(`${EMPLOYEE_PROJECTION.join(' ')} -_id`).lean() : [];
     const eligibleSource = filterEligibleApologistikosSource({ rows: storedRows, employees });
-    const canonicalRows = buildCanonicalApologistikosRows(eligibleSource);
+    const canonicalRows = buildCanonicalApologistikosRows({ ...eligibleSource, normalizeAdjacent: false, controlReport: true });
     return { ...buildReportFromCanonical({ canonicalRows, criteria }), query, employeeQuery };
 }
 

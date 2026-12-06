@@ -68,15 +68,10 @@ function completionFingerprint(context = {}) {
     })).digest('hex');
 }
 function assertDecisionAllowed(context, finalClassification) {
-    if (!context?.isResidual) fail('STAGE3_DATE_NOT_RESIDUAL',
+    if (!(context?.correction_requested === true ? context.correction_eligible === true : context?.isResidual)) fail('STAGE3_DATE_NOT_RESIDUAL',
         'Η ημέρα δεν αποτελεί πλέον εκκρεμότητα του Stage 3.', 409);
     if (context.actualFacts?.countsAsActualWorkDay === true) fail('STAGE3_ACTUAL_WORK_PRESENT',
         'Υπάρχει πραγματική εργασία και η ημέρα δεν μπορεί να επιλυθεί ως πιθανή άδεια.', 409);
-    const stage2 = context.lifecycle?.stages?.stage2;
-    if (finalClassification === 'REST_REPO' && stage2 &&
-        stage2.business_status !== 'COMPLETED' &&
-        stage2.resolution_route !== 'STAGE3_HUMAN_DECISION') fail('STAGE3_UPSTREAM_NOT_COMPLETED',
-        'Εκκρεμεί απόφαση μεταφοράς ρεπό ή έλεγχος αντικρουόμενων στοιχείων.', 409);
     const employmentType = normalizeEmploymentType(
         context.dailyProfile?.kathestos_apasxolhshs ??
         context.dailyProfile?.typos_apasxolhshs
@@ -99,7 +94,9 @@ function assertDecisionAllowed(context, finalClassification) {
             expectedDateKeys: inputs.employmentDateScope?.employment_owned_dates || null,
             actionableDates: inputs.employmentDateScope?.authoritative_date_set || null,
             companySettings: inputs.companySettings });
-        if (!evidence.confirmable_dates.includes(dateKeyUtc(context.row.hmeromhnia))) {
+        if (!(context.correction_requested === true
+            ? evidence.decision_allowed === true && semantic.classification === 'REST_REPO'
+            : evidence.confirmable_dates.includes(dateKeyUtc(context.row.hmeromhnia)))) {
             fail('WEEKLY_REST_DECISION_NOT_ALLOWED',
                 'Η ημέρα δεν μπορεί πλέον να επιβεβαιωθεί ως ελλείπουσα εβδομαδιαία ανάπαυση.', 409);
         }
@@ -116,7 +113,7 @@ async function resolveWeeklyHrStage3Day({
     leave_category = '', reason_or_notes, request_id, actor: rawActor,
     command_identity = '',
     loadFreshContext, loadPostWriteContext, transactionRunner,
-    writeDaily = writeCanonicalDailyClassification,
+    writeDaily = writeCanonicalDailyClassification, phase1Execution = null,
     stateModel = StateModel, auditModel = AuditModel, now = () => new Date()
 } = {}) {
     if (!initialContext?.scope || !initialContext?.row) fail('INVALID_STAGE3_SCOPE',
@@ -154,13 +151,22 @@ async function resolveWeeklyHrStage3Day({
         const priorQuery = auditModel.findOne(requestFilter);
         const prior = await (session && priorQuery?.session ? priorQuery.session(session) : priorQuery).lean();
         if (prior) {
+            if (phase1Execution) fail('EXECUTION_ACTION_ALREADY_EXISTS', 'Η πράξη έχει ήδη καταγραφεί και χρειάζεται επιβεβαίωση της αποθηκευμένης εκτέλεσης.', 409);
             if (prior.command_identity !== identity) fail('STAGE3_REQUEST_ID_CONFLICT',
                 'Το request_id έχει ήδη χρησιμοποιηθεί για διαφορετική εντολή.', 409);
             return { resolved: true, idempotent: true,
                 stage3_status: prior.after_stage.status,
                 completion_fingerprint: prior.new_completion_fingerprint || '' };
         }
+        const executionBinding = phase1Execution ? await phase1Execution.begin(session) : null;
+        if (executionBinding) {
+            envelope.period_control_version = executionBinding.period_control_version;
+            envelope.period_write_fence_version = executionBinding.period_write_fence_version;
+        }
         const fresh = await loadFreshContext({ session });
+        if (finalClassification === 'REST_REPO' && !phase1Execution)
+            await require('./apasxoliseisHistoricalPeriodReconstructionService').assertLegacyRestWriteAllowed({
+                scope: fresh.row, dates: [fresh.row.hmeromhnia], session });
         assertDecisionAllowed(fresh, finalClassification);
         const freshFingerprint = buildStage3InputFingerprint(fresh).fingerprint;
         if (freshFingerprint !== initialFingerprint) fail('STAGE3_INPUT_CHANGED',
@@ -174,24 +180,20 @@ async function resolveWeeklyHrStage3Day({
             ypokatasthma: fresh.scope.ypokatasthma, employee_id: fresh.scope.employee_id,
             week_start: fresh.scope.week_start, week_end: fresh.scope.week_end };
         const stateQuery = stateModel.findOne(stateFilter);
-        const current = await (session && stateQuery?.session ? stateQuery.session(session) : stateQuery).lean();
+        const stored = await (session && stateQuery?.session ? stateQuery.session(session) : stateQuery).lean();
+        const current = stored || { ...stateFilter, stage1: { status: 'OPEN',
+            completion_fingerprint: '', effective_fingerprint: '', version: 1 } };
         const sliceAttestation = fresh.upstream?.stage1_attestation_scope === 'PERIOD_SLICE';
         const currentSlice = sliceAttestation ? findStage1PeriodSlice(current?.stage1,
             fresh.upstream?.stage1_period_start, fresh.upstream?.stage1_period_end) : null;
-        if (!current || (sliceAttestation ? currentSlice?.status !== 'COMPLETED'
-            : current.stage1?.status !== 'COMPLETED')) fail('STAGE3_UPSTREAM_NOT_COMPLETED',
-            'Το Στάδιο 1 δεν είναι ολοκληρωμένο για το εφαρμοστέο πλαίσιο.', 409);
-        const previousStage1Effective = text(sliceAttestation
-            ? currentSlice.effective_fingerprint || currentSlice.completion_fingerprint
-            : current.stage1.effective_fingerprint || current.stage1.completion_fingerprint);
         const currentAuthoritativeStage1Fingerprint = text(
-            fresh.upstream?.stage1_current_fingerprint || fresh.upstream?.stage1_fingerprint
-        );
-        if (!previousStage1Effective ||
-            previousStage1Effective !== currentAuthoritativeStage1Fingerprint) {
-            fail('STAGE3_UPSTREAM_STAGE1_STALE',
-                'Τα δεδομένα του Stage 1 έχουν αλλάξει και απαιτείται νέα εξέταση.', 409);
-        }
+            fresh.upstream?.stage1_current_fingerprint || fresh.upstream?.stage1_fingerprint);
+        const attested = sliceAttestation ? currentSlice : current.stage1;
+        const canRebaseStage1 = attested?.status === 'COMPLETED' &&
+            text(attested.effective_fingerprint || attested.completion_fingerprint) ===
+                currentAuthoritativeStage1Fingerprint;
+        const previousStage1Effective = text(attested?.effective_fingerprint ||
+            attested?.completion_fingerprint) || currentAuthoritativeStage1Fingerprint;
         const previousStage = current.stage3 || { status: 'OPEN', completion_fingerprint: '', version: 0 };
         if (Number(previousStage.version || 0) !== expectedStage3Version) {
             fail('STAGE3_VERSION_CONFLICT',
@@ -220,13 +222,15 @@ async function resolveWeeklyHrStage3Day({
             reason_or_notes: completed ? reason : '', version: nextVersion,
             depends_on_stage2_fingerprint: text(post.upstream?.stage2_fingerprint) };
         const previousStage1Version = Number(sliceAttestation
-            ? currentSlice.version || 0 : current.stage1.version || 0);
+            ? currentSlice?.version || current.stage1.version || 1 : current.stage1.version || 1);
         const newStage1Effective = text(post.upstream?.stage1_current_fingerprint ||
             post.upstream?.stage1_fingerprint);
         if (!newStage1Effective) fail('STAGE3_POST_WRITE_FINGERPRINT_MISSING',
             'Δεν υπολογίστηκε το νέο authoritative Stage-1 fingerprint.', 409);
         let rebasedStage1;
-        if (sliceAttestation) {
+        if (!canRebaseStage1) {
+            rebasedStage1 = { ...current.stage1, version: Number(current.stage1.version || 0) + 1 };
+        } else if (sliceAttestation) {
             const newStage1Context = text(post.upstream?.stage1_context_fingerprint);
             if (!/^[a-f0-9]{64}$/.test(newStage1Context)) fail(
                 'STAGE3_POST_WRITE_CONTEXT_FINGERPRINT_MISSING',
@@ -252,12 +256,14 @@ async function resolveWeeklyHrStage3Day({
             ? { 'stage3.version': expectedStage3Version }
             : { 'stage3.version': { $exists: false } };
         const finalFilter = { ...stateFilter,
-            'stage1.version': Number(current.stage1.version || 0),
+            'stage1.version': stored ? Number(current.stage1.version || 0) : { $exists: false },
             ...stage3VersionFilter
         };
         const update = await stateModel.collection.updateOne(finalFilter,
-            { $set: { stage1: rebasedStage1, stage3: nextStage } }, { session });
-        if (Number(update?.matchedCount ?? update?.n ?? 0) !== 1) {
+            { $set: { stage1: rebasedStage1, stage3: nextStage },
+                ...(!stored ? { $setOnInsert: { employee_kodikos: fresh.scope.employee_kodikos,
+                    workflow_version: WORKFLOW_VERSION } } : {}) }, { session, upsert: !stored });
+        if (Number(update?.matchedCount ?? update?.n ?? 0) + Number(update?.upsertedCount || 0) !== 1) {
             fail('STAGE3_VERSION_CONFLICT',
                 'Η έκδοση του Stage 3 άλλαξε πριν από την αποθήκευση.', 409);
         }
@@ -285,10 +291,11 @@ async function resolveWeeklyHrStage3Day({
             new_stage1_effective_fingerprint: newStage1Effective,
             previous_stage1_version: previousStage1Version,
             new_stage1_version: previousStage1Version + 1,
-            ...(sliceAttestation ? { period_start: currentSlice.period_start,
-                period_end: currentSlice.period_end } : {}) };
+            ...(sliceAttestation ? { period_start: currentSlice?.period_start || fresh.upstream.stage1_period_start,
+                period_end: currentSlice?.period_end || fresh.upstream.stage1_period_end } : {}) };
         try {
-            await auditModel.create([auditDocument], { session });
+            const created = await auditModel.create([auditDocument], { session });
+            if (phase1Execution) await phase1Execution.committed(executionBinding, session, created?.[0]);
         } catch (error) {
             if (error?.code === 11000) fail('STAGE3_REQUEST_RACE_CONFLICT',
                 'Το request_id καταχωρίστηκε ταυτόχρονα. Επαναλάβετε την ανάγνωση.', 409);

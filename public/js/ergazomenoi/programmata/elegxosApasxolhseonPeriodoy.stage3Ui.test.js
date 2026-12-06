@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { frontendSyntheticFunctions } = require('../../../../test/fixtures/frontendSyntheticFunctions');
 const source = fs.readFileSync(path.join(__dirname, 'elegxosApasxolhseonPeriodoy.js'), 'utf8');
 const guidanceHelpers = ['employmentReviewGuidanceAttributes', 'employmentReviewGuidanceInfo']
     .map(name => source.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n}'))?.[0]).join('\n');
@@ -12,7 +13,7 @@ const css = fs.readFileSync(path.join(__dirname, '../../../../public/css/main.cs
 const defaultReason = 'Μετά από έλεγχο του προδηλωμένου ωραρίου, των πραγματικών στοιχείων απασχόλησης και του καθεστώτος μερικής/εκ περιτροπής απασχόλησης, η ημέρα χαρακτηρίζεται ως ΜΗ ΕΡΓΑΣΙΑ. Δεν προέκυψε άδεια, ασθένεια ή απουσία.';
 assert.ok(source.includes(defaultReason));
 assert.match(source, /input:\s*'textarea'/);
-assert.match(source, /inputValue:\s*selection === 'NON_WORK'\s*\? STAGE3_NON_WORK_DEFAULT_REASON/);
+assert.match(source, /inputValue:\s*selection === 'REST_REPO'\s*\? 'Χαρακτηρισμός ως ημέρας εβδομαδιαίας ανάπαυσης\.'\s*:\s*selection === 'NON_WORK'\s*\? STAGE3_NON_WORK_DEFAULT_REASON/);
 assert.match(source, /inputValidator:[\s\S]*String\(value \|\| ''\)\.trim\(\)/);
 assert.match(source, /weekly-hr-stage3-classification/);
 assert.match(source, /weekly-hr-stage3-leave-category/);
@@ -74,8 +75,9 @@ assert.doesNotMatch(focusSource, /weeklyHrStage1Selected\.add|completeWeeklyHrSt
 const helperSource = source.slice(source.indexOf('function stage3DecisionClassificationLabel'),
     source.indexOf('function findStage3PendingItem'));
 const sandbox = {
-    currentCanonicalLifecyclePayloads: [],
-    currentReviewRows: [],
+    currentCanonicalLifecyclePayloads: [], currentEmploymentReviewLifecyclePresentation: null,
+    currentReviewRows: [], currentStage2DailyResolutionByKey: new Map(), weeklyHrStage1Payloads: new Map(),
+    EmploymentReviewNumbers: require('./employmentReviewNumbers'),
     isEmploymentReviewDateOwned: (payload, date) => !Array.isArray(payload?.employment_date_scope?.employment_owned_dates) ||
         payload.employment_date_scope.employment_owned_dates.includes(date),
     currentReviewOwnershipPeriod: () => ({ period_start: '2026-05-01', period_end: '2026-05-31' }),
@@ -99,13 +101,26 @@ const sandbox = {
     pruneWeeklyHrStage3BulkSelection: () => {},
     renderWeeklyHrStage3BulkToolbar: () => '<div class="weekly-hr-stage3-bulk-toolbar"></div>',
     document: { getElementById: () => sandbox.container },
-    container: { innerHTML: '' }
+    container: { innerHTML: '', querySelectorAll: () => [] },
+    window: {}, canRecordCanonicalEmploymentDecision: () => false,
+    currentEmploymentPeriodControl: {},
+    employmentReviewSwal: options => { sandbox.container.innerHTML += options.html; return Promise.resolve({ isConfirmed: false }); }
 };
-vm.runInNewContext(`${guidanceHelpers}\n${helperSource}\nthis.helpers = { groupStage3PendingItems, renderWeeklyHrStage3,
+const presentationHelpers = frontendSyntheticFunctions(source, [], [...Object.keys(sandbox), ...[...helperSource.matchAll(/function (\w+)\(/g)].map(match => match[1])], helperSource);
+vm.runInNewContext(`${presentationHelpers}
+${guidanceHelpers}\n${helperSource}\nthis.helpers = { groupStage3PendingItems, renderWeeklyHrStage3,
     buildStage3EmployeeNameLookup, stage3EmployeeDisplayName,
     stage3DeclaredPresentation, stage3DecisionExplanation, stage3PayloadForItem,
     stage3DailyPresentation, stage3ApologistikoClassification,
-    stage3DecisionClassificationLabel, stage3DecisionExplanationHtml, stage3WeekKey };`, sandbox);
+    stage3DecisionClassificationLabel, stage3DecisionExplanationHtml, stage3WeekKey, openStage3WeekDetails };`, sandbox);
+
+const renderStage3Summary = sandbox.helpers.renderWeeklyHrStage3;
+sandbox.helpers.renderWeeklyHrStage3 = lifecycle => {
+    sandbox.currentEmploymentReviewLifecyclePresentation = lifecycle;
+    renderStage3Summary(lifecycle);
+    for (const group of sandbox.helpers.groupStage3PendingItems(lifecycle.stages.STAGE3.pending_items))
+        sandbox.helpers.openStage3WeekDetails(group.key);
+};
 
 function weekRows(start, pendingDates = []) {
     return sandbox.enumerateStage1DateKeys(start,
@@ -261,7 +276,7 @@ assert.doesNotMatch(sandbox.container.innerHTML, /stage3-week-context-toggle/);
 assert.doesNotMatch(sandbox.container.innerHTML, /weekly-hr-stage3-table/);
 
 const renderSection = source.slice(source.indexOf('function renderWeeklyHrStage3'),
-    source.indexOf('function findStage3PendingItem'));
+    source.indexOf('function openStage3WeekDetails'));
 assert.doesNotMatch(renderSection, /fetch\(|axios|XMLHttpRequest/,
     'η παρουσίαση δεν προσθέτει HTTP N+1');
 assert.match(source, /final_classification:\s*selection/);
@@ -309,7 +324,7 @@ async function verifyStage3PreviewContract() {
     };
     const previewSandbox = {
         findStage3PendingItem: () => previewItem,
-        document: { querySelector: () => previewRow }, CSS: { escape: String },
+        document: { querySelector: () => previewRow, getElementById: () => null }, CSS: { escape: String },
         stage3DecisionPreviewHtml: (_item, decision) => {
             assert.equal(decision.selection, 'LEAVE');
             assert.equal(decision.leaveCategoryLabel, 'Κανονική άδεια <δοκιμή>');
@@ -318,7 +333,8 @@ async function verifyStage3PreviewContract() {
         employmentReviewSwal: async (options) => { previewCalls.push(options); return { isConfirmed: false }; },
         submitWeeklyHrStage3Decision: async () => { submitCalls += 1; }
     };
-    vm.runInNewContext(`${extractFunction('previewWeeklyHrStage3Decision')};
+    vm.runInNewContext(`${extractFunction('crossPeriodRestWorkflowEnabled')};
+        ${extractFunction('previewWeeklyHrStage3Decision')};
         this.preview = previewWeeklyHrStage3Decision;`, previewSandbox);
     await previewSandbox.preview(previewItem.row_id);
     assert.equal(submitCalls, 0, 'επιστροφή από την προεπισκόπηση δεν υποβάλλει απόφαση');
@@ -463,10 +479,11 @@ async function verifyStage3LeaveCategoriesWithoutStage1() {
     const loadResultsStart = source.indexOf('async function loadResults(');
     const loadResultsSource = source.slice(loadResultsStart,
         source.indexOf('function pairNo(', loadResultsStart));
-    const categoryLoadAt = loadResultsSource.indexOf('await loadWeeklyHrLeaveCategories()');
+    const categoryLoadAt = loadResultsSource.indexOf('const leaveCategoriesPromise = loadWeeklyHrLeaveCategories()');
     assert.ok(categoryLoadAt >= 0);
-    assert.ok(categoryLoadAt < loadResultsSource.lastIndexOf(
-        'updateEmploymentReviewWorkflowPresentation();'),
+    assert.ok(categoryLoadAt < loadResultsSource.indexOf('await leaveCategoriesPromise'));
+    assert.ok(loadResultsSource.indexOf('await leaveCategoriesPromise') < loadResultsSource.lastIndexOf(
+        'updateEmploymentReviewWorkflowPresentation()'),
     'η κοινή λίστα φορτώνεται πριν αποδοθεί το Stage 3, χωρίς να ανοιχτεί το Stage 1');
     assert.doesNotMatch(extractFunction('updateStage3LeaveCategoryVisibility'),
         /fetch|submit|POST|loadPreparedWeeklyHrStage1/);

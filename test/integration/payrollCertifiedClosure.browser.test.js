@@ -213,7 +213,9 @@ test('Ενιαίο τελικό κριτήριο: πιστοποιημένο Ι�
         assert.equal(await db.auditModel.countDocuments({ 'employeeScope.employee_id': f.employee._id }), 0);
         assert.equal((await baseService.apply(f.req, approved(f.proposal, preview))).selectedCaseStatus, 'APPROVED_RESOLVED');
     });
-    await t.test('B/C: πραγματικός Υπολογισμός τριών ενεργών εργαζομένων, τέσσερα στάδια και 31 αμετάβλητες ημερήσιες εγγραφές αποχωρήσαντος', async () => {
+    await t.test('B/C: πραγματικός Υπολογισμός τριών ενεργών εργαζομένων, τέσσερα στάδια και 31 αμετάβλητες ημερήσιες εγγραφές αποχωρήσαντος', async context => {
+        context.mock.timers.enable({ apis: ['Date'], now: date('2026-11-17') });
+        context.after(() => context.mock.timers.reset());
         const vendor = process.env.PAYROLL_PERIOD_EMPLOYEES_TOM_VENDOR_DIR;
         assert.ok(vendor, 'Chromium acceptance requires the real local Tom Select assets');
         const data = await require('../fixtures/payrollCertifiedClosureReview').startClosureReview(db, vendor);

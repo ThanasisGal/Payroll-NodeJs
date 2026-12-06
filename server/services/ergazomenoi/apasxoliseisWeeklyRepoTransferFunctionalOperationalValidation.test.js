@@ -4,6 +4,7 @@ const http = require('http');
 const https = require('https');
 const net = require('net');
 const mongoose = require('mongoose');
+const { loadSyntheticAtomicWriter } = require('../../../test/fixtures/weeklyRepoTransferSyntheticAtomicWriter');
 
 const forbidden = (operation) => () => {
     throw new Error(`FORBIDDEN_OPERATION:${operation}`);
@@ -47,7 +48,9 @@ const {
 } = require('./apasxoliseisWeeklyRepoTransferSinglePairService');
 const {
     writeWeeklyRepoTransferAtomically
-} = require('./apasxoliseisWeeklyRepoTransferAtomicWriterService');
+} = loadSyntheticAtomicWriter();
+
+
 const {
     applyWeeklyRepoTransfer
 } = require('./apasxoliseisWeeklyRepoTransferApplyService');
