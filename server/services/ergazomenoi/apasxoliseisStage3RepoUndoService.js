@@ -70,17 +70,37 @@ module.exports = { planStage3RepoUndo, undoSnapshot };
 // Read-only compatibility with earlier undo audits which retained the row lock.
 // A later explicit lock/classification change invalidates this exact evidence.
 function annotateReopenedRepoUndoRows(rows, audits, decisions) {
+    const pendingIds = new Set(rows.filter(row => row.is_locked === true &&
+        row.repo_apologistika !== true && row.kathgoria_adeias_apologistika === 'POSSIBLE_LEAVE')
+        .map(row => String(row._id)));
+    if (!pendingIds.size) return rows;
+    // Group this invocation's already scoped evidence once. Keep each group's
+    // input order so the existing stable timestamp sorts retain their tie rules.
+    const historyByRow = new Map(), decisionsByRow = new Map();
+    for (const audit of audits) {
+        const id = String(audit.prodhlomena_oraria_id);
+        if (!pendingIds.has(id)) continue;
+        if (!historyByRow.has(id)) historyByRow.set(id, []);
+        historyByRow.get(id).push(audit);
+    }
+    for (const decision of decisions || []) {
+        if (decision.action !== 'STAGE3_DAILY_RESOLVED') continue;
+        const id = String(decision.prodhlomena_oraria_id);
+        if (!pendingIds.has(id)) continue;
+        if (!decisionsByRow.has(id)) decisionsByRow.set(id, []);
+        decisionsByRow.get(id).push(decision);
+    }
     for (const row of rows) {
         if (row.is_locked !== true || row.repo_apologistika === true ||
             row.kathgoria_adeias_apologistika !== 'POSSIBLE_LEAVE') continue;
-        const history = audits.filter(a => String(a.prodhlomena_oraria_id) === String(row._id))
+        const history = (historyByRow.get(String(row._id)) || []).slice()
             .sort((a, b) => new Date(b.changedAt) - new Date(a.changedAt));
         const undo = history.find(a => Object.hasOwn(a.newValues || {}, 'is_locked') ||
             Object.hasOwn(a.newValues || {}, 'repo_apologistika'));
         const match = /^RESTORE FROM AUDIT ([a-f0-9]{24})$/.exec(undo?.reason || '');
         const original = match && history.find(a => String(a._id) === match[1]);
-        const decision = (decisions || []).filter(d => String(d.prodhlomena_oraria_id) === String(row._id) &&
-            d.action === 'STAGE3_DAILY_RESOLVED').sort((a, b) => new Date(b.performed_at) - new Date(a.performed_at))[0];
+        const decision = (decisionsByRow.get(String(row._id)) || []).slice()
+            .sort((a, b) => new Date(b.performed_at) - new Date(a.performed_at))[0];
         if (original && decision?.final_classification === 'REST_REPO' &&
             original.newValues?.repo_apologistika === true &&
             original.oldValues?.kathgoria_adeias_apologistika === 'POSSIBLE_LEAVE' &&

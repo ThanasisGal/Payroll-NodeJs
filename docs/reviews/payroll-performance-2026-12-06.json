@@ -1,0 +1,235 @@
+{
+  "baseline": "1.11.0",
+  "baselineCommit": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+  "branch": "perf/payroll-performance-optimization",
+  "pullRequest": "https://github.com/ThanasisGal/Payroll-NodeJs/pull/447",
+  "date": "2026-12-06",
+  "scope": "Measured local CPU/service execution against pinned baseline source. Existing fixture shapes expanded in memory. No Atlas, HTTP or end-to-end speedup claim. All before/after outputs compared with deepStrictEqual; input data checked unchanged.",
+  "target": {
+    "endToEnd90Percent": "NOT VERIFIED",
+    "scaling1000": "Verified for the three measured paths only"
+  },
+  "personalTrial": {
+    "url": null,
+    "status": "BLOCKED",
+    "reason": "No confirmed read-only Atlas connection was found. Existing isolated preflight requires readWrite@payroll_test_isolated; it was not run and no Atlas connection or application server was started.",
+    "atlasPendingVerifications": "NOT VERIFIED"
+  },
+  "cycles": [
+    {
+      "baseline": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+      "scope": "local CPU; in-memory existing legacy evidence shape",
+      "results": [
+        {
+          "operation": "reopened_repo_undo_evidence",
+          "employees": 55,
+          "beforeMs": 0.22417899999999946,
+          "afterMs": 0.09535599999999889,
+          "gainPercent": 57.46434768644739,
+          "queriesBefore": 0,
+          "queriesAfter": 0,
+          "samples": 7,
+          "identicalResults": true
+        },
+        {
+          "operation": "reopened_repo_undo_evidence",
+          "employees": 1000,
+          "beforeMs": 27.107478000000015,
+          "afterMs": 1.2775880000000086,
+          "gainPercent": 95.28695365906039,
+          "queriesBefore": 0,
+          "queriesAfter": 0,
+          "samples": 7,
+          "identicalResults": true
+        }
+      ]
+    },
+    {
+      "baseline": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+      "scope": "local CPU; five classifications, two decisions per day, in memory",
+      "results": [
+        {
+          "operation": "stage3_undo_availability_all_weeks",
+          "employees": 55,
+          "beforeMs": 5.058077999999995,
+          "afterMs": 3.5011750000000035,
+          "gainPercent": 30.780525725384088,
+          "queriesBefore": 0,
+          "queriesAfter": 0,
+          "samples": 3,
+          "identicalResults": true
+        },
+        {
+          "operation": "stage3_undo_availability_all_weeks",
+          "employees": 1000,
+          "beforeMs": 929.5236849999997,
+          "afterMs": 132.73440200000005,
+          "gainPercent": 85.72017000298383,
+          "queriesBefore": 0,
+          "queriesAfter": 0,
+          "samples": 3,
+          "identicalResults": true
+        }
+      ]
+    },
+    {
+      "baseline": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+      "scope": "local service CPU; in-memory query adapters without network latency",
+      "results": [
+        {
+          "operation": "boundary_employee_lookup_context",
+          "employees": 55,
+          "beforeMs": 5.632181000000003,
+          "afterMs": 4.847515000000016,
+          "gainPercent": 13.931832091333474,
+          "queriesBefore": 2,
+          "queriesAfter": 2,
+          "samples": 5,
+          "identicalResults": true
+        },
+        {
+          "operation": "boundary_employee_lookup_context",
+          "employees": 1000,
+          "beforeMs": 114.59744599999999,
+          "afterMs": 81.1925940000001,
+          "gainPercent": 29.149735152038115,
+          "queriesBefore": 2,
+          "queriesAfter": 2,
+          "samples": 5,
+          "identicalResults": true
+        }
+      ]
+    }
+  ],
+  "queryMeasurement": "Cycles 1 and 2 perform no database queries. Cycle 3 counts two calls to in-memory read adapters per complete context, unchanged before/after; these are not measured MongoDB commands or network latency.",
+  "protections": {
+    "protectedFiles": 11,
+    "protectedFunctions": 58,
+    "excludedFiles": 15,
+    "additionalGuardedFiles": 47,
+    "changedBytes": 0
+  },
+  "invariants": {
+    "businessFormulaChanges": 0,
+    "uiChanges": 0,
+    "realBusinessWrites": 0,
+    "externalServiceCalls": 0,
+    "productionChanges": 0,
+    "newCaches": 0,
+    "schemaChanges": 0,
+    "indexChanges": 0,
+    "dependencyChanges": 0,
+    "envChanges": 0,
+    "ciWorkflowChanges": 0,
+    "merge": false,
+    "autoMerge": false
+  },
+  "verification": {
+    "unitTestsPassed": 25,
+    "httpTestsPassed": 35,
+    "httpRequestsPerRun": 131,
+    "scenarioScriptsPassed": [
+      "erganhController.crossPeriodSearchLifecycle.regression.test.js",
+      "boundaryDayEnvelope.equivalence.test.js",
+      "wtoDailyDeferredBoundaryContextService.test.js",
+      "wtoDailyBoundarySubmissionReadiness.functional.test.js"
+    ],
+    "syntax": "PASS",
+    "diffCheck": "PASS",
+    "preExistingFailures": [
+      {
+        "file": "test/integration/stage3SingleUndoButtons.browser.test.js",
+        "current": "FAIL",
+        "baseline": "FAIL, same assertion",
+        "reason": "Expected /παλαιότερη/ but unchanged message starts with Η προηγούμενη κατάσταση; fails before Chromium launch."
+      },
+      {
+        "file": "server/controllers/ergazomenoi/erganhController.stage3FreshSearchBulkPreview.regression.test.js",
+        "current": "FAIL",
+        "baseline": "FAIL, same assertion",
+        "reason": "Expected empty pending dates, actual 2026-05-06 and 2026-05-08."
+      },
+      {
+        "file": "server/services/ergazomenoi/boundarySharedReads.equivalence.test.js",
+        "current": "FAIL",
+        "baseline": "FAIL, same assertion",
+        "reason": "Expected 2 daily read calls, actual 1."
+      },
+      {
+        "file": "server/services/ergazomenoi/wtoDailyBoundaryAssessmentReadCache.test.js",
+        "current": "FAIL",
+        "baseline": "FAIL, same assertion",
+        "reason": "Expected 2 distinct row reads, actual 1."
+      },
+      {
+        "file": "server/services/ergazomenoi/wtoDailyDeferredBoundaryIntegrationService.test.js",
+        "current": "FAIL",
+        "baseline": "FAIL, same assertion",
+        "reason": "Missing expected boundary-readiness exception for April."
+      }
+    ],
+    "note": "No existing tests, assertions, UI text or business behavior were changed to resolve baseline failures. No tests were skipped. Restricted-environment EPERM listen failures were resolved by rerunning the existing in-memory HTTP tests with permission to bind loopback."
+  },
+  "changedFiles": [
+    {
+      "file": "server/services/ergazomenoi/apasxoliseisStage3RepoUndoService.js",
+      "purpose": "Group scoped audit evidence once per invocation, preserving first-match and stable-sort behavior."
+    },
+    {
+      "file": "server/controllers/ergazomenoi/erganhController.js",
+      "purpose": "Limit latest undo-decision processing to the requested row identities; 58 protected routines remain byte-identical."
+    },
+    {
+      "file": "server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService.js",
+      "purpose": "Replace repeated employee scans with invocation-local lookup maps, preserving first-match, branch fallback and explicit profile identity."
+    },
+    {
+      "file": "server/services/ergazomenoi/apasxoliseisReopenedRepoUndoEvidence.test.js",
+      "purpose": "Evidence isolation and refusal cases."
+    },
+    {
+      "file": "server/controllers/ergazomenoi/stage3UndoAvailability.equivalence.test.js",
+      "purpose": "All classifications, latest decision, audit conflicts and legacy correction eligibility."
+    },
+    {
+      "file": "server/services/ergazomenoi/boundaryEmployeeLookups.equivalence.test.js",
+      "purpose": "1000 scopes, unchanged input/query counts and duplicate/explicit identity behavior."
+    },
+    {
+      "file": "test/fixtures/reopenedRepoUndoEvidence.js",
+      "purpose": "Existing legacy undo evidence shape expanded in memory."
+    },
+    {
+      "file": "test/fixtures/reopenedRepoUndoBenchmark.js",
+      "purpose": "Pinned-source differential measurement for cycle 1."
+    },
+    {
+      "file": "test/fixtures/stage3UndoAvailabilityEvidence.js",
+      "purpose": "Existing five-classification evidence shape and isolated helper loader."
+    },
+    {
+      "file": "test/fixtures/stage3UndoAvailabilityBenchmark.js",
+      "purpose": "Pinned-source differential measurement for cycle 2."
+    },
+    {
+      "file": "test/fixtures/boundaryEmployeeLookups.js",
+      "purpose": "Existing employee/boundary shapes and in-memory read adapters."
+    },
+    {
+      "file": "test/fixtures/boundaryEmployeeLookupsBenchmark.js",
+      "purpose": "Pinned-source differential measurement for cycle 3, including duplicate/branch/explicit/workflow cases."
+    },
+    {
+      "file": "docs/reviews/payroll-performance-2026-12-06.json",
+      "purpose": "Measurements, limits, protections and validation report."
+    }
+  ],
+  "reproduction": [
+    "git show 1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2:server/services/ergazomenoi/apasxoliseisStage3RepoUndoService.js > /tmp/payroll-performance-repo-baseline.js",
+    "node test/fixtures/reopenedRepoUndoBenchmark.js /tmp/payroll-performance-repo-baseline.js",
+    "git show 1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2:server/controllers/ergazomenoi/erganhController.js > /tmp/payroll-performance-controller-baseline.js",
+    "node test/fixtures/stage3UndoAvailabilityBenchmark.js /tmp/payroll-performance-controller-baseline.js",
+    "git show 1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2:server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService.js > /tmp/payroll-performance-boundary-baseline.js",
+    "node test/fixtures/boundaryEmployeeLookupsBenchmark.js /tmp/payroll-performance-boundary-baseline.js"
+  ]
+}

@@ -1,0 +1,212 @@
+{
+  "date": "2026-12-06",
+  "pullRequest": 447,
+  "scope": [
+    "Αναζήτηση Ελέγχου Απασχολήσεων",
+    "Υπολογισμός Απασχολήσεων βάσει Καρτών"
+  ],
+  "evidence": "Στατική αντιπαραβολή πραγματικών φίλτρων/ταξινομήσεων με schema.indexes(). Δεν αποτελεί απαρίθμηση εγκατεστημένων ευρετηρίων.",
+  "runtimeIndexesVerified": false,
+  "executionStats": null,
+  "winningPlans": null,
+  "COLLSCAN": "ΜΗ ΕΠΑΛΗΘΕΥΜΕΝΟ",
+  "IXSCAN": "ΜΗ ΕΠΑΛΗΘΕΥΜΕΝΟ",
+  "databaseAccess": 0,
+  "explainCalls": 0,
+  "createdIndexes": 0,
+  "schemaChanges": 0,
+  "automaticSchemaConfigurationChanged": false,
+  "offlineMongooseConfiguration": {
+    "autoIndex": false,
+    "autoCreate": false
+  },
+  "declaredSchemaIndexes": {
+    "ErgazomenoiModel": {
+      "collection": "Ergazomenoi",
+      "indexes": [
+        [
+          {
+            "e3_xml_path": 1
+          },
+          {}
+        ],
+        [
+          {
+            "team": 1,
+            "company_kod": 1,
+            "ypokatasthma": 1,
+            "kodikos": 1
+          },
+          {
+            "partialFilterExpression": {
+              "archived": false,
+              "energos": true
+            }
+          }
+        ],
+        [
+          {
+            "team": 1,
+            "company_kod": 1,
+            "kodikos": 1
+          },
+          {
+            "partialFilterExpression": {
+              "archived": true
+            }
+          }
+        ]
+      ]
+    },
+    "IstorikoProslhpseonAllagonModel": {
+      "collection": "Istoriko_Proslhpseon_Allagon",
+      "indexes": []
+    },
+    "ProdhlomenaOrariaModel": {
+      "collection": "Prodhlomena_Oraria",
+      "indexes": [
+        [
+          {
+            "team": 1,
+            "company_kod": 1,
+            "ypokatasthma": 1,
+            "kodikos": 1,
+            "hmeromhnia": 1
+          },
+          {}
+        ],
+        [
+          {
+            "team": 1,
+            "company_kod": 1,
+            "hmeromhnia": 1,
+            "kodikos": 1
+          },
+          {}
+        ]
+      ]
+    },
+    "ProdhlomenaOrariaAuditModel": {
+      "collection": "Prodhlomena_Oraria_Audit",
+      "indexes": [
+        [
+          {
+            "team": 1,
+            "company_kod": 1,
+            "prodhlomena_oraria_id": 1,
+            "changedAt": -1
+          },
+          {}
+        ]
+      ]
+    }
+  },
+  "findings": [
+    {
+      "collection": "Ergazomenoi",
+      "sources": [
+        "server/models/ergazomenoi.js:350",
+        "server/utils/ergazomenoi/finalizedEmployeeFilter.js:6",
+        "server/services/ergazomenoi/employmentPeriodCalculationService.js:139",
+        "server/controllers/ergazomenoi/erganhController.js:8180"
+      ],
+      "filter": "team + company_kod + προαιρετικό ypokatasthma/kodikos + oristikh_enhmerosh: {$ne:false}",
+      "compatibility": "Τα δύο σύνθετα δηλωμένα ευρετήρια είναι μερικά: archived:false/energos:true και archived:true. Τα φίλτρα των δύο λειτουργιών δεν συνεπάγονται καμία από αυτές τις συνθήκες. Δεν επιτρέπεται η προσθήκη τέτοιων συνθηκών απλώς για χρήση ευρετηρίου, επειδή θα άλλαζε τους επιλέξιμους εργαζομένους.",
+      "runtimeQualification": "Ενδέχεται να υπάρχουν άλλα εγκατεστημένα ευρετήρια που δεν δηλώνονται στο σχήμα. Δεν ελέγχθηκαν."
+    },
+    {
+      "collection": "Istoriko_Proslhpseon_Allagon",
+      "sources": [
+        "server/models/ergazomenoi.js:833",
+        "server/models/ergazomenoi.js:994",
+        "server/controllers/ergazomenoi/erganhController.js:8241",
+        "server/services/ergazomenoi/employmentPeriodCalculationService.js:261"
+      ],
+      "filter": "team + company_kod + kodikos ($in ή ισότητα), διακλαδώσεις ημερομηνιών και canonical status $nin",
+      "compatibility": "Δεν δηλώνεται σύνθετο ευρετήριο στο τρέχον σχήμα. Η επιλογή ομάδας/εταιρείας/κωδικού είναι κοινή στις μαζικές αναγνώσεις, στην προφόρτωση κύκλων και στις οριακές αξιολογήσεις. Οι πολλαπλές διακλαδώσεις ημερομηνιών δεν καλύπτονται από ένα απλό ευρετήριο μόνο στην αρχή των νέων όρων.",
+      "runtimeQualification": "Απουσία δήλωσης δεν αποδεικνύει απουσία εγκατεστημένου ευρετηρίου ή COLLSCAN."
+    },
+    {
+      "collection": "Prodhlomena_Oraria",
+      "sources": [
+        "server/models/ergazomenoi.js:536",
+        "server/controllers/ergazomenoi/erganhController.js:8131",
+        "server/services/ergazomenoi/employmentPeriodCalculationService.js:316"
+      ],
+      "existingFirst": "{team:1, company_kod:1, ypokatasthma:1, kodikos:1, hmeromhnia:1}",
+      "existingSecond": "{team:1, company_kod:1, hmeromhnia:1, kodikos:1}",
+      "reusePriority": "Το πρώτο ταιριάζει στην ανάγνωση εργαζομένου/υποκαταστήματος και στη σειρά kodikos/hmeromhnia. Το δεύτερο περιορίζει εύρος ημερομηνιών με κοινό πρόθεμα ομάδας/εταιρείας. Δεν προστέθηκε hint και δεν άλλαξαν φίλτρα.",
+      "tradeoff": "Με όλους τους εργαζομένους ενός υποκαταστήματος, η ημερομηνία βρίσκεται μετά τον μη δεσμευμένο kodikos στο πρώτο ευρετήριο. Το δεύτερο περιορίζει πρώτα τις ημερομηνίες, αλλά μπορεί να απαιτεί επιπλέον έλεγχο υποκαταστήματος και ταξινόμηση. Χρειάζονται πραγματικά executionStats για επιλογή.",
+      "scaling": "Ο υπολογισμός διαβάζει ομάδες έως 300 κωδικών διαδοχικά: μία αρχική ανάγνωση για 11 εργαζομένους και τέσσερις για 1000. Πρόκειται για O(ceil(N/300)) και όχι μία ανάγνωση ανά ημέρα."
+    },
+    {
+      "collection": "Employee_History_Repair_Audit",
+      "sources": [
+        "server/services/ergazomenoi/employeeHistoryOperationalReadService.js:106",
+        "server/constants/employeeHistoryRepairAudit.js:5"
+      ],
+      "compatibility": "Υπάρχει δηλωμένο πρόθεμα employeeScope.team/company_kod/kodikos και repairedAt:-1. Η πραγματική ανάγνωση διορθωμένου ιστορικού προηγείται του κύριου find με ανάγνωση ελεγκτικών στοιχείων και, όταν υπάρχουν σχετικές εγκρίσεις, ακολουθούν επιπλέον επαληθευτικές αναγνώσεις/aggregate. Οι απλοί προσαρμογείς δοκιμών παρακάμπτουν ολόκληρη αυτή τη διαδρομή.",
+      "reusePriority": "Πρώτα έλεγχος του υπάρχοντος ευρετηρίου, της επιλεκτικότητας και του πλήθους ελεγκτικών στοιχείων. Δεν προτείνεται νέο πλατύ ευρετήριο χωρίς τεκμήρια."
+    }
+  ],
+  "candidatesPendingUserApproval": [
+    {
+      "priority": 1,
+      "collection": "Istoriko_Proslhpseon_Allagon",
+      "proposedName": "history_team_company_employee",
+      "key": {
+        "team": 1,
+        "company_kod": 1,
+        "kodikos": 1
+      },
+      "unique": false,
+      "condition": "Μόνο αν η εγκεκριμένη απαρίθμηση ευρετηρίων δεν βρει ισοδύναμο πρόθεμα και τα executionStats επιβεβαιώσουν ευρεία σάρωση.",
+      "expectedBenefit": "Περιορισμός αναγνώσεων από το σύνολο D της συλλογής στα H ιστορικά έγγραφα των ζητούμενων κωδικών. Θεωρητική μείωση εξεταζόμενων εγγράφων περίπου 1-H/D. Δεν αποτελεί μετρημένο ποσοστό ή υπόσχεση συνολικής επιτάχυνσης. Οι χρονικές διακλαδώσεις και η ταξινόμηση παραμένουν επιπλέον κριτήρια."
+    },
+    {
+      "priority": 2,
+      "collection": "Ergazomenoi",
+      "proposedName": "employee_team_company_code",
+      "key": {
+        "team": 1,
+        "company_kod": 1,
+        "kodikos": 1
+      },
+      "unique": false,
+      "condition": "Μόνο εφόσον δεν υπάρχει ήδη κατάλληλο μη μερικό ευρετήριο. Δεν μεταβάλλονται ή αφαιρούνται τα δύο υπάρχοντα μερικά ευρετήρια.",
+      "expectedBenefit": "Επιλογή των εγγράφων εταιρείας/κωδικών ανεξάρτητα από ενεργή ή αρχειοθετημένη κατάσταση. Μείωση της υποψήφιας περιοχής σάρωσης από ολόκληρη τη συλλογή στον αντίστοιχο εταιρικό πληθυσμό/κωδικούς. Άγνωστος πραγματικός χρόνος."
+    },
+    {
+      "priority": 3,
+      "collection": "Prodhlomena_Oraria",
+      "proposedName": "daily_team_company_branch_date_code",
+      "key": {
+        "team": 1,
+        "company_kod": 1,
+        "ypokatasthma": 1,
+        "hmeromhnia": 1,
+        "kodikos": 1
+      },
+      "unique": false,
+      "condition": "Μόνο αν τα δύο υπάρχοντα ευρετήρια εξετάζουν δυσανάλογα πολλά κλειδιά/έγγραφα για αναζήτηση υποκαταστήματος χωρίς συγκεκριμένο εργαζόμενο.",
+      "expectedBenefit": "Στενότερη σάρωση υποκαταστήματος/περιόδου. Δεν καλύπτει κατ’ ανάγκη την ταξινόμηση kodikos/hmeromhnia λόγω προτεραιότητας του εύρους ημερομηνιών. Αξιολόγηση μαζί με κόστος SORT και επιβάρυνση εγγραφών/χώρου πριν από οποιαδήποτε δημιουργία."
+    }
+  ],
+  "approvedEnvironmentMeasurementPlan": {
+    "status": "ΔΕΝ ΕΚΤΕΛΕΣΤΗΚΕ — δεν επιβεβαιώθηκε ήδη εγκεκριμένη πλήρως απομονωμένη βάση στο τρέχον πλαίσιο",
+    "operations": [
+      "listIndexes μόνο για τις παραπάνω συλλογές",
+      "explain(\"executionStats\") στα ακριβή φίλτρα, προβολές, ταξινομήσεις και όρια των πραγματικών χειριστών, αποκλειστικά στο εγκεκριμένο ασφαλές περιβάλλον"
+    ],
+    "metrics": [
+      "winningPlan",
+      "nReturned",
+      "totalKeysExamined",
+      "totalDocsExamined",
+      "executionTimeMillis",
+      "SORT",
+      "COLLSCAN/IXSCAN"
+    ],
+    "comparison": "Πρώτα υπάρχοντα ευρετήρια χωρίς hint. Καμία νέα δομή, αλλαγή επιχειρησιακού φίλτρου ή πραγματική εγγραφή."
+  }
+}

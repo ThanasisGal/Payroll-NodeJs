@@ -27,9 +27,21 @@ function profileSelect(extra = '') {
 function day(value) {
     if (value === null || value === undefined || value === '') return null;
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? null : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    if (Number.isNaN(date.getTime())) return null;
+    // Keep Date.UTC's legacy treatment of years 0..99, while ordinary payroll
+    // dates need only one independent Date allocation.
+    const year = date.getUTCFullYear();
+    if (year < 0 || year > 99) { date.setUTCHours(0, 0, 0, 0); return date; }
+    return new Date(Date.UTC(year, date.getUTCMonth(), date.getUTCDate()));
 }
-const complete = row => C.readEmploymentProfile(row || {}).recorded;
+// Match readEmploymentProfile().recorded without allocating unused facts and
+// defaults for every date/field examined by the temporal resolvers.
+const complete = row => {
+    const source = row || {};
+    return source[C.SCHEMA_VERSION] === C.EMPLOYMENT_PROFILE_SCHEMA_VERSION &&
+        C.FACT_FIELDS.every(field => Object.prototype.hasOwnProperty.call(source, field) &&
+            source[field] !== undefined);
+};
 const start = row => day(row?.[START] || row?.hmeromhnia_allaghs_orarioy_apo);
 function end(row = {}) {
     return complete(row) ? day(row[END]) : day(row[END]) || day(row.hmeromhnia_allaghs_orarioy_eos);

@@ -250,22 +250,27 @@ function getOrarioTermsForDate(date, istorikoRows = [], ergazomenos = {}) {
         require('./employmentHistoryCoverage').assertVerifiedHistoryCoverageForDate(date, istorikoRows, ergazomenos);
     }
     istorikoRows = semanticHistoryRows(istorikoRows);
+    const versioned = T.versioned(ergazomenos, istorikoRows);
     const targetDate = normalizeDateOnly(date);
     const temporal = T.fallback(date, ergazomenos, istorikoRows);
     const originalEmployee = ergazomenos;
     ergazomenos = temporal.facts;
-    const breakConfig = T.versioned(originalEmployee, istorikoRows)
+    const breakConfig = versioned
         ? resolveBreakConfigurationForDate(date, istorikoRows, originalEmployee) : null;
     const breakFacts = breakConfig ? { dialleima_se_lepta: breakConfig.break_minutes,
         dialleima_entos_ektos_orarioy: breakConfig.break_inside_schedule,
         ...Object.fromEntries(C.BREAK_PAIRS.flat().map(field => [field, breakConfig[field]])) } : {};
-    const additionalFacts = (record = {}) => T.versioned(originalEmployee, istorikoRows)
+    const additionalFacts = (record = {}) => versioned
         ? Object.fromEntries(T.ANCHOR_FIELDS.map(field => [field, record[field] ?? ergazomenos[field] ?? null])) : {};
-    const arrangementFacts = (record = {}) => T.versioned(originalEmployee, istorikoRows)
-        ? Object.fromEntries(C.ARRANGEMENT_FIELDS.map(field => [field,
-            T.complete(record) ? record[field] : C.readEmploymentProfile().facts[field]])) : {};
+    const arrangementFacts = (record = {}) => {
+        if (!versioned) return {};
+        // Completeness describes the whole record, independently of the field.
+        // Build defaults once per result; their mutable arrays remain private.
+        const facts = T.complete(record) ? record : C.readEmploymentProfile().facts;
+        return Object.fromEntries(C.ARRANGEMENT_FIELDS.map(field => [field, facts[field]]));
+    };
     const fallbackTerms = () => ({ ...arrangementFacts(), ...additionalFacts(), ...breakFacts, ...buildFallbackTerms(ergazomenos),
-        ...(T.versioned(originalEmployee, istorikoRows) ? { source: temporal.source } : {}) });
+        ...(versioned ? { source: temporal.source } : {}) });
 
     if (!targetDate) {
         return fallbackTerms();
@@ -291,7 +296,7 @@ function getOrarioTermsForDate(date, istorikoRows = [], ergazomenos = {}) {
     });
 
     return { ...arrangementFacts(matchingRows[0]), ...additionalFacts(matchingRows[0]), ...breakFacts, ...buildTermsFromHistoryRecord(
-        T.versioned(originalEmployee, istorikoRows) ? { ...ergazomenos, ...matchingRows[0] } : matchingRows[0],
+        versioned ? { ...ergazomenos, ...matchingRows[0] } : matchingRows[0],
         ergazomenos, matchingRows.slice(1)) };
 }
 

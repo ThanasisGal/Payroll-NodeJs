@@ -1,0 +1,948 @@
+{
+  "date": "2026-12-06",
+  "pullRequest": "https://github.com/ThanasisGal/Payroll-NodeJs/pull/447",
+  "initialHead": "ceb97870de5de41734e32552512ced33459a4554",
+  "fixedOverallBaseline": {
+    "version": "1.11.0",
+    "commit": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2"
+  },
+  "userRealBaseline": {
+    "employees": 11,
+    "searchSecondsApproximately": 50,
+    "targetSeconds": [
+      2,
+      5
+    ],
+    "afterRealSearchMeasured": false,
+    "targetVerified": false
+  },
+  "result": "Μετρήσιμη τοπική βελτίωση και διαγνωστικά για την πραγματική διαδρομή. Ο συνολικός πραγματικός στόχος 90–96% δεν έχει επαληθευτεί.",
+  "scope": "Πλήρεις κύριοι χειριστές υπολογισμού και αναζήτησης με σειριοποίηση JSON και υπάρχουσα αποθήκευση στη μνήμη. Ενεργή κανονική cache αιτήματος. Τα βοηθητικά HTTP αιτήματα, οι έλεγχοι πραγματικής βάσης, το δίκτυο και ο περιηγητής δεν περιλαμβάνονται στους χρόνους αυτούς.",
+  "diagnosis": [
+    "Η προηγούμενη συνθετική δοκιμή απενεργοποιεί batchReads και επειδή χρησιμοποιεί αντικείμενα αντί Mongoose.Query παρακάμπτει readOperationalHistory. Επίσης αποτυγχάνει στις οριακές αναγνώσεις εταιρείας/αργιών· τα σφάλματα μετατρέπονται σε εκκρεμότητες από τον πραγματικό χειριστή. Συνεπώς δεν μετρά πλήρη επιτυχή διαδρομή.",
+    "Στην παλιά καταγραφή CPU των 1000 εργαζομένων περίπου 10 δευτερόλεπτα περιλαμβάνουν τετραγωνικές σαρώσεις των συνθετικών προσαρμογέων. Δεν αποτελούν κόστος πραγματικών ερωτημάτων MongoDB.",
+    "Το loadResults περιμένει τον κύριο χειριστή, ομαδοποίηση πολιτικών, εγκρίσεις, προεπισκόπηση εφαρμογής, αποφάσεις μεταφοράς ρεπό, προαιρετικό έλεγχο ορφανών καρτών και τελική απόδοση. Ο παλιός χρόνος χειριστή δεν αποτελεί συνολικό χρόνο Αναζήτησης του χρήστη.",
+    "Η πραγματική οριακή διαδρομή χρησιμοποιεί ήδη $facet ανά έως 32 διαφορετικές αναγνώσεις. Η δοκιμή πραγματικού επιπέδου Mongoose επιβεβαιώνει 11 αιτήματα σε ένα aggregate, χωρίς να αποτελεί μέτρηση εκτέλεσης πραγματικού διακομιστή MongoDB.",
+    "Το πραγματικό readOperationalHistory διαβάζει πρώτα ελεγκτικά στοιχεία. Με σχετικές εγκρίσεις μπορεί να εκτελέσει επιπλέον επαληθεύσεις και aggregate. Δεν παρακάμφθηκε ή μεταβλήθηκε η λογική επαλήθευσης.",
+    "Τα δηλωμένα μερικά ευρετήρια εργαζομένων δεν ταιριάζουν εγγυημένα στα επιχειρησιακά φίλτρα. Δεν δηλώνεται σύνθετο ευρετήριο ιστορικού. Η κατάσταση εγκατεστημένων ευρετηρίων και τα σχέδια COLLSCAN/IXSCAN παραμένουν άγνωστα.",
+    "Τα μεγάλα πακέτα της cache αντιγράφονταν μέσω V8 ακόμη και όταν απορρίπτονταν αμέσως λόγω του αμετάβλητου ορίου 8 MiB. Ο νέος έλεγχος αποφεύγει αυτό το συγκεκριμένο επιπλέον αντίγραφο."
+  ],
+  "smallPopulationBaselineComparison": [
+    {
+      "operation": "search",
+      "employees": 11,
+      "referenceCommit": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+      "beforeMedianMs": 777.1334479999999,
+      "afterMedianMs": 591.4558690000001,
+      "reductionPercent": 23.892624809529472,
+      "beforeSamples": [
+        {
+          "operation": "search",
+          "employees": 11,
+          "milliseconds": 964.52366,
+          "cpuUserMs": 1264.11,
+          "cpuSystemMs": 49.019,
+          "cpuPercent": 136.14274635834232,
+          "processPeakRssKiB": 378888,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 91,
+          "responseRows": 341,
+          "totalRows": 341
+        },
+        {
+          "operation": "search",
+          "employees": 11,
+          "milliseconds": 777.1334479999999,
+          "cpuUserMs": 1078.964,
+          "cpuSystemMs": 32.702,
+          "cpuPercent": 143.04698927332748,
+          "processPeakRssKiB": 379312,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 91,
+          "responseRows": 341,
+          "totalRows": 341
+        },
+        {
+          "operation": "search",
+          "employees": 11,
+          "milliseconds": 732.3878850000001,
+          "cpuUserMs": 1012.461,
+          "cpuSystemMs": 45.249,
+          "cpuPercent": 144.41937416810217,
+          "processPeakRssKiB": 378180,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 91,
+          "responseRows": 341,
+          "totalRows": 341
+        }
+      ],
+      "afterSamples": [
+        {
+          "operation": "search",
+          "employees": 11,
+          "milliseconds": 585.3014000000001,
+          "cpuUserMs": 832.952,
+          "cpuSystemMs": 34.739,
+          "cpuPercent": 148.2468690490062,
+          "processPeakRssKiB": 377856,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 91,
+          "responseRows": 341,
+          "totalRows": 341
+        },
+        {
+          "operation": "search",
+          "employees": 11,
+          "milliseconds": 591.4558690000001,
+          "cpuUserMs": 872.917,
+          "cpuSystemMs": 30.999,
+          "cpuPercent": 152.8289847775608,
+          "processPeakRssKiB": 377488,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 91,
+          "responseRows": 341,
+          "totalRows": 341
+        },
+        {
+          "operation": "search",
+          "employees": 11,
+          "milliseconds": 593.077343,
+          "cpuUserMs": 865.963,
+          "cpuSystemMs": 27.577,
+          "cpuPercent": 150.6616313279059,
+          "processPeakRssKiB": 377780,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 91,
+          "responseRows": 341,
+          "totalRows": 341
+        }
+      ]
+    },
+    {
+      "operation": "calculation",
+      "employees": 11,
+      "referenceCommit": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+      "beforeMedianMs": 295.57004299999994,
+      "afterMedianMs": 264.326508,
+      "reductionPercent": 10.570602718354639,
+      "beforeSamples": [
+        {
+          "operation": "calculation",
+          "employees": 11,
+          "milliseconds": 311.377575,
+          "cpuUserMs": 441.539,
+          "cpuSystemMs": 36.325,
+          "cpuPercent": 153.46769914307413,
+          "processPeakRssKiB": 333160,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 11
+        },
+        {
+          "operation": "calculation",
+          "employees": 11,
+          "milliseconds": 295.57004299999994,
+          "cpuUserMs": 426.344,
+          "cpuSystemMs": 34.204,
+          "cpuPercent": 155.81687349823883,
+          "processPeakRssKiB": 333100,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 11
+        },
+        {
+          "operation": "calculation",
+          "employees": 11,
+          "milliseconds": 283.52905899999996,
+          "cpuUserMs": 402.73,
+          "cpuSystemMs": 39.453,
+          "cpuPercent": 155.95685379113118,
+          "processPeakRssKiB": 332816,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 11
+        }
+      ],
+      "afterSamples": [
+        {
+          "operation": "calculation",
+          "employees": 11,
+          "milliseconds": 260.29253399999993,
+          "cpuUserMs": 380.485,
+          "cpuSystemMs": 45.345,
+          "cpuPercent": 163.59670154811283,
+          "processPeakRssKiB": 328520,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 11
+        },
+        {
+          "operation": "calculation",
+          "employees": 11,
+          "milliseconds": 264.85218299999997,
+          "cpuUserMs": 378.539,
+          "cpuSystemMs": 42.982,
+          "cpuPercent": 159.1533040148663,
+          "processPeakRssKiB": 331552,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 11
+        },
+        {
+          "operation": "calculation",
+          "employees": 11,
+          "milliseconds": 264.326508,
+          "cpuUserMs": 381.531,
+          "cpuSystemMs": 43.159,
+          "cpuPercent": 160.66871355936803,
+          "processPeakRssKiB": 333016,
+          "boundaryAssessmentErrors": 0,
+          "completeBoundaryReads": true,
+          "readAdapterCalls": 11
+        }
+      ]
+    }
+  ],
+  "independentScaling1000": [
+    {
+      "operation": "calculation",
+      "employees": 1000,
+      "referenceCommit": "ceb97870de5de41734e32552512ced33459a4554",
+      "before": {
+        "operation": "calculation",
+        "employees": 1000,
+        "milliseconds": 16024.100068999998,
+        "cpuUserMs": 17537.134,
+        "cpuSystemMs": 846.705,
+        "cpuPercent": 114.72618693617072,
+        "processPeakRssKiB": 730788,
+        "boundaryAssessmentErrors": 0,
+        "completeBoundaryReads": true,
+        "serverTiming": null,
+        "readAdapterCalls": 14,
+        "result": {
+          "success": true,
+          "calculation_executed": true,
+          "pendingStages": [
+            "REVIEW"
+          ],
+          "pipelineComplete": false,
+          "all_results_documented": true,
+          "unavailable_results": [],
+          "message": "Ο υπολογισμός ολοκληρώθηκε. Εκκρεμεί ο Έλεγχος των αποτελεσμάτων.",
+          "employeesCount": 1000,
+          "recordsChecked": 35000,
+          "recordsUpdated": 31000,
+          "weeklyRepoPostCheck": {
+            "recordsChecked": 31000,
+            "recordsUpdated": 31000,
+            "deviationsCount": 0,
+            "automaticRepoTransfer": {
+              "enabled": false,
+              "approvalQueries": 0,
+              "executionQueries": 0,
+              "applied": 0,
+              "results": []
+            },
+            "deviationsSaved": 0,
+            "compensationBreakdowns": {
+              "ready": 31000,
+              "needsHrDecision": 0,
+              "daysWithRejectedCompanyRule": 0
+            },
+            "deviations": []
+          }
+        }
+      },
+      "after": {
+        "operation": "calculation",
+        "employees": 1000,
+        "milliseconds": 15585.128274,
+        "cpuUserMs": 17119.288,
+        "cpuSystemMs": 868.131,
+        "cpuPercent": 115.41399392912048,
+        "processPeakRssKiB": 745308,
+        "boundaryAssessmentErrors": 0,
+        "completeBoundaryReads": true,
+        "serverTiming": null,
+        "readAdapterCalls": 14,
+        "result": {
+          "success": true,
+          "calculation_executed": true,
+          "pendingStages": [
+            "REVIEW"
+          ],
+          "pipelineComplete": false,
+          "all_results_documented": true,
+          "unavailable_results": [],
+          "message": "Ο υπολογισμός ολοκληρώθηκε. Εκκρεμεί ο Έλεγχος των αποτελεσμάτων.",
+          "employeesCount": 1000,
+          "recordsChecked": 35000,
+          "recordsUpdated": 31000,
+          "weeklyRepoPostCheck": {
+            "recordsChecked": 31000,
+            "recordsUpdated": 31000,
+            "deviationsCount": 0,
+            "automaticRepoTransfer": {
+              "enabled": false,
+              "approvalQueries": 0,
+              "executionQueries": 0,
+              "applied": 0,
+              "results": []
+            },
+            "deviationsSaved": 0,
+            "compensationBreakdowns": {
+              "ready": 31000,
+              "needsHrDecision": 0,
+              "daysWithRejectedCompanyRule": 0
+            },
+            "deviations": []
+          }
+        }
+      },
+      "reductionPercent": 2.739447414268381,
+      "cpuReductionPercent": 2.15635047717726,
+      "peakRssChangePercent": 1.9868963365572423
+    },
+    {
+      "operation": "search",
+      "employees": 1000,
+      "referenceCommit": "ceb97870de5de41734e32552512ced33459a4554",
+      "before": {
+        "operation": "search",
+        "employees": 1000,
+        "milliseconds": 41723.838406999996,
+        "cpuUserMs": 45297.914,
+        "cpuSystemMs": 2416.949,
+        "cpuPercent": 114.35875706007646,
+        "processPeakRssKiB": 2488700,
+        "boundaryAssessmentErrors": 0,
+        "completeBoundaryReads": true,
+        "serverTiming": "review_read;dur=40262.6, period_control;dur=0.5, request_context;desc=\"enabled\", period_ram_hits;desc=\"0\", period_ram_misses;desc=\"1\", period_ram_coalesced;desc=\"0\", request_ram_hits;desc=\"0\", request_ram_misses;desc=\"3004\", request_ram_coalesced;desc=\"0\", review_initial_period_gate;dur=0.9;desc=\"calls=1; nested or parallel span\", review_freshness;dur=82.2;desc=\"calls=1; nested or parallel span\", review_daily_reads;dur=1072.0;desc=\"calls=1; nested or parallel span\", review_employees;dur=119.8;desc=\"calls=1; nested or parallel span\", review_history;dur=250.8;desc=\"calls=1; nested or parallel span\", review_boundary_live_reads;dur=4809.6;desc=\"calls=1; nested or parallel span\", review_boundary_history;dur=80.9;desc=\"calls=1; nested or parallel span\", review_weekly;dur=12075.9;desc=\"calls=1; nested or parallel span\", review_boundary_assessments;dur=30451.2;desc=\"calls=1; nested or parallel span\", review_boundary;dur=37465.5;desc=\"calls=1; nested or parallel span\"",
+        "readAdapterCalls": 8023,
+        "responseRows": 5000,
+        "totalRows": 31000
+      },
+      "after": {
+        "operation": "search",
+        "employees": 1000,
+        "milliseconds": 38738.665836,
+        "cpuUserMs": 42005.303,
+        "cpuSystemMs": 2190.447,
+        "cpuPercent": 114.08691818944551,
+        "processPeakRssKiB": 2541408,
+        "boundaryAssessmentErrors": 0,
+        "completeBoundaryReads": true,
+        "serverTiming": "review_read;dur=37252.4, period_control;dur=0.5, request_context;desc=\"enabled\", period_ram_hits;desc=\"0\", period_ram_misses;desc=\"1\", period_ram_coalesced;desc=\"0\", request_ram_hits;desc=\"0\", request_ram_misses;desc=\"3004\", request_ram_coalesced;desc=\"0\", review_initial_period_gate;dur=0.9;desc=\"calls=1; nested or parallel span\", review_freshness;dur=74.3;desc=\"calls=1; nested or parallel span\", review_daily_reads;dur=1106.5;desc=\"calls=1; nested or parallel span\", review_employees;dur=123.3;desc=\"calls=1; nested or parallel span\", review_history;dur=217.7;desc=\"calls=1; nested or parallel span\", review_boundary_live_reads;dur=4587.2;desc=\"calls=1; nested or parallel span\", review_boundary_history;dur=95.1;desc=\"calls=1; nested or parallel span\", review_weekly;dur=11925.5;desc=\"calls=1; nested or parallel span\", review_boundary_assessments;dur=27431.6;desc=\"calls=1; nested or parallel span\", review_boundary;dur=34198.9;desc=\"calls=1; nested or parallel span\"",
+        "readAdapterCalls": 8023,
+        "responseRows": 5000,
+        "totalRows": 31000
+      },
+      "reductionPercent": 7.154597191851774,
+      "cpuReductionPercent": 7.375297294681527,
+      "peakRssChangePercent": 2.1178928757985993
+    }
+  ],
+  "original1000NormalConfiguration": {
+    "calculationMs": 19086.282439,
+    "search": "FAILED",
+    "failure": {
+      "sourceCommit": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+      "employees": 1000,
+      "code": "ERR_ASSERTION",
+      "message": "EMPLOYMENT_REVIEW_SEARCH_FAILED [getProdhlomenaOrariaForReview] ❌ The value of \"offset\" is out of range. It must be >= 0 && <= 17825792. Received 17825796\n\n500 !== 200\n",
+      "processPeakRssKiB": 1130244,
+      "cpuUsage": {
+        "user": 59583622,
+        "system": 1844254
+      }
+    },
+    "interpretation": "Η αρχική 1.11.0 υπερβαίνει το όριο BSON με ενεργή cache και δεν ολοκληρώνει τη μεγάλη Αναζήτηση. Δεν απενεργοποιήθηκε η cache για να εξαχθεί τεχνητό συνολικό ποσοστό και δεν δηλώνεται συνολική μείωση χρόνου αναζήτησης έναντι 1.11.0 για αυτόν τον πληθυσμό."
+  },
+  "cacheAdmissionOnly": {
+    "before": {
+      "samples": 10,
+      "bufferBytes": 33554432,
+      "milliseconds": 119.17067300000002,
+      "cpuMs": 133.623,
+      "peakRssKiB": 209084,
+      "accepted": 0,
+      "maxBytes": 8388608,
+      "entries": 0
+    },
+    "after": {
+      "samples": 10,
+      "bufferBytes": 33554432,
+      "milliseconds": 0.21995799999999832,
+      "cpuMs": 0.208,
+      "peakRssKiB": 77536,
+      "accepted": 0,
+      "maxBytes": 8388608,
+      "entries": 0
+    },
+    "scope": "Δέκα απορρίψεις ίδιων πακέτων 32 MiB σε ανεξάρτητες διεργασίες. Η κατασκευή πακέτου είναι εκτός χρόνου. Μόνο έλεγχος εισαγωγής στην υπάρχουσα cache, όχι χρόνος Αναζήτησης ή πλήρους BSON/JSON μεταφοράς."
+  },
+  "profiles": {
+    "before": {
+      "self": [
+        {
+          "function": "dateKeyUtc",
+          "file": "mondaySundayWeek.js",
+          "line": 3,
+          "sampledMs": 2902.32
+        },
+        {
+          "function": "discoverPairNumbers",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 81,
+          "sampledMs": 2466.65
+        },
+        {
+          "function": "internalModuleStat",
+          "file": "",
+          "line": 0,
+          "sampledMs": 1955.606
+        },
+        {
+          "function": "complete",
+          "file": "employmentProfileTemporal.js",
+          "line": 39,
+          "sampledMs": 1895.282
+        },
+        {
+          "function": "calendarDate",
+          "file": "employmentProfileContract.js",
+          "line": 36,
+          "sampledMs": 1821.881
+        },
+        {
+          "function": "",
+          "file": "employmentProfileTemporal.js",
+          "line": 42,
+          "sampledMs": 1764.762
+        },
+        {
+          "function": "resolveCardPairVerification",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 90,
+          "sampledMs": 1705.55
+        },
+        {
+          "function": "day",
+          "file": "employmentProfileTemporal.js",
+          "line": 27,
+          "sampledMs": 1608.3
+        },
+        {
+          "function": "buildResolvedPair",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 33,
+          "sampledMs": 1365.937
+        },
+        {
+          "function": "json",
+          "file": "payrollWholeOperationBenchmark.js",
+          "line": 74,
+          "sampledMs": 1200.798
+        },
+        {
+          "function": "key",
+          "file": "employmentHistoryCoverage.js",
+          "line": 9,
+          "sampledMs": 1110.544
+        },
+        {
+          "function": "(garbage collector)",
+          "file": "",
+          "line": 0,
+          "sampledMs": 1067.266
+        }
+      ],
+      "inclusive": [
+        {
+          "function": "resolveEffectiveEmploymentProfileForReviewDate",
+          "file": "apasxoliseisBorrowedEmploymentProfileResolverService.js",
+          "line": 192,
+          "sampledMs": 13672.236
+        },
+        {
+          "function": "resolveErganiHistoryProfile",
+          "file": "apasxoliseisLegacyHistoryCompatibilityService.js",
+          "line": 42,
+          "sampledMs": 13584.631
+        },
+        {
+          "function": "resolveReviewProfile",
+          "file": "",
+          "line": 399,
+          "sampledMs": 10530.476
+        },
+        {
+          "function": "resolveProfileForStoredRead",
+          "file": "apasxoliseisStoredReviewReadService.js",
+          "line": 18,
+          "sampledMs": 10340.772
+        },
+        {
+          "function": "buildPreparedReviewLifecycleContext",
+          "file": "",
+          "line": 3,
+          "sampledMs": 10194.901
+        },
+        {
+          "function": "buildWeeklyHrLifecycleProjection",
+          "file": "apasxoliseisWeeklyHrLifecycleProjectionService.js",
+          "line": 285,
+          "sampledMs": 9948.71
+        },
+        {
+          "function": "getOrarioTermsForDate",
+          "file": "getOrarioTermsForDate.js",
+          "line": 248,
+          "sampledMs": 9107.651
+        },
+        {
+          "function": "resolveCardPairVerification",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 90,
+          "sampledMs": 7284.605
+        },
+        {
+          "function": "resolveDailyActualWorkFacts",
+          "file": "apasxoliseisDailyActualWorkFactsService.js",
+          "line": 63,
+          "sampledMs": 6985.885
+        },
+        {
+          "function": "loadAuthoritativeWeekContext",
+          "file": "deferredCrossPeriodRepoAuthoritativeService.js",
+          "line": 72,
+          "sampledMs": 4448.421
+        }
+      ]
+    },
+    "after": {
+      "self": [
+        {
+          "function": "dateKeyUtc",
+          "file": "mondaySundayWeek.js",
+          "line": 3,
+          "sampledMs": 2937.402
+        },
+        {
+          "function": "discoverPairNumbers",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 81,
+          "sampledMs": 2505.078
+        },
+        {
+          "function": "resolveCardPairVerification",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 90,
+          "sampledMs": 1859.848
+        },
+        {
+          "function": "internalModuleStat",
+          "file": "",
+          "line": 0,
+          "sampledMs": 1649.614
+        },
+        {
+          "function": "calendarDate",
+          "file": "employmentProfileContract.js",
+          "line": 36,
+          "sampledMs": 1601.303
+        },
+        {
+          "function": "day",
+          "file": "employmentProfileTemporal.js",
+          "line": 27,
+          "sampledMs": 1373.37
+        },
+        {
+          "function": "json",
+          "file": "payrollWholeOperationBenchmark.js",
+          "line": 74,
+          "sampledMs": 1249.944
+        },
+        {
+          "function": "buildResolvedPair",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 33,
+          "sampledMs": 1229.543
+        },
+        {
+          "function": "(garbage collector)",
+          "file": "",
+          "line": 0,
+          "sampledMs": 1074.172
+        },
+        {
+          "function": "complete",
+          "file": "employmentProfileTemporal.js",
+          "line": 39,
+          "sampledMs": 1009.44
+        },
+        {
+          "function": "normalizeTimeValue",
+          "file": "apasxoliseisScenarioFactsService.js",
+          "line": 47,
+          "sampledMs": 995.875
+        },
+        {
+          "function": "key",
+          "file": "employmentHistoryCoverage.js",
+          "line": 9,
+          "sampledMs": 993.821
+        }
+      ],
+      "inclusive": [
+        {
+          "function": "resolveEffectiveEmploymentProfileForReviewDate",
+          "file": "apasxoliseisBorrowedEmploymentProfileResolverService.js",
+          "line": 192,
+          "sampledMs": 10568.818
+        },
+        {
+          "function": "resolveErganiHistoryProfile",
+          "file": "apasxoliseisLegacyHistoryCompatibilityService.js",
+          "line": 42,
+          "sampledMs": 10489.134
+        },
+        {
+          "function": "buildPreparedReviewLifecycleContext",
+          "file": "",
+          "line": 3,
+          "sampledMs": 10154.697
+        },
+        {
+          "function": "buildWeeklyHrLifecycleProjection",
+          "file": "apasxoliseisWeeklyHrLifecycleProjectionService.js",
+          "line": 285,
+          "sampledMs": 9893.727
+        },
+        {
+          "function": "resolveReviewProfile",
+          "file": "",
+          "line": 399,
+          "sampledMs": 9495.867
+        },
+        {
+          "function": "resolveProfileForStoredRead",
+          "file": "apasxoliseisStoredReviewReadService.js",
+          "line": 18,
+          "sampledMs": 9323.517
+        },
+        {
+          "function": "resolveCardPairVerification",
+          "file": "apasxoliseisCardPairResolverService.js",
+          "line": 90,
+          "sampledMs": 7363.107
+        },
+        {
+          "function": "resolveDailyActualWorkFacts",
+          "file": "apasxoliseisDailyActualWorkFactsService.js",
+          "line": 63,
+          "sampledMs": 7070.637
+        },
+        {
+          "function": "getOrarioTermsForDate",
+          "file": "getOrarioTermsForDate.js",
+          "line": 248,
+          "sampledMs": 6680.913
+        }
+      ]
+    },
+    "interpretation": "Δειγματοληψία κύριου νήματος σε πλήρεις χειριστές με επιτυχείς οριακές αξιολογήσεις. Οι περιεκτικοί χρόνοι επικαλύπτονται και δεν αθροίζονται."
+  },
+  "equivalence": {
+    "comparisons": [
+      {
+        "employees": 11,
+        "sample": 1,
+        "artifact": "source",
+        "byteEqual": true,
+        "sha256": "e75dcd52d2470c2fbf053f8433fe46e1ea3cf1d2c6ba167cd08cb75088cfb512"
+      },
+      {
+        "employees": 11,
+        "sample": 1,
+        "artifact": "rows",
+        "byteEqual": true,
+        "sha256": "838a4a0b4c135068e6020f053ab33034c70808ddf5ace35f92ac64d5814148f9"
+      },
+      {
+        "employees": 11,
+        "sample": 1,
+        "artifact": "writes",
+        "byteEqual": true,
+        "sha256": "f941169dcf2106e4952eb9fa4665e042faf1af139f74a386ceab76c1eb61c168"
+      },
+      {
+        "employees": 11,
+        "sample": 1,
+        "artifact": "calculation-response",
+        "byteEqual": true,
+        "sha256": "ee93543bf0aae2356973a834b634a171e59ffeb80df3d915d87c044b59405c5b"
+      },
+      {
+        "employees": 11,
+        "sample": 1,
+        "artifact": "search-response",
+        "byteEqual": true,
+        "sha256": "ebd701cc493d9d807bbce166b19b958046b6e600a452d2e92d44e4c5679140d1"
+      },
+      {
+        "employees": 11,
+        "sample": 2,
+        "artifact": "source",
+        "byteEqual": true,
+        "sha256": "e75dcd52d2470c2fbf053f8433fe46e1ea3cf1d2c6ba167cd08cb75088cfb512"
+      },
+      {
+        "employees": 11,
+        "sample": 2,
+        "artifact": "rows",
+        "byteEqual": true,
+        "sha256": "838a4a0b4c135068e6020f053ab33034c70808ddf5ace35f92ac64d5814148f9"
+      },
+      {
+        "employees": 11,
+        "sample": 2,
+        "artifact": "writes",
+        "byteEqual": true,
+        "sha256": "f941169dcf2106e4952eb9fa4665e042faf1af139f74a386ceab76c1eb61c168"
+      },
+      {
+        "employees": 11,
+        "sample": 2,
+        "artifact": "calculation-response",
+        "byteEqual": true,
+        "sha256": "ee93543bf0aae2356973a834b634a171e59ffeb80df3d915d87c044b59405c5b"
+      },
+      {
+        "employees": 11,
+        "sample": 2,
+        "artifact": "search-response",
+        "byteEqual": true,
+        "sha256": "ebd701cc493d9d807bbce166b19b958046b6e600a452d2e92d44e4c5679140d1"
+      },
+      {
+        "employees": 11,
+        "sample": 3,
+        "artifact": "source",
+        "byteEqual": true,
+        "sha256": "e75dcd52d2470c2fbf053f8433fe46e1ea3cf1d2c6ba167cd08cb75088cfb512"
+      },
+      {
+        "employees": 11,
+        "sample": 3,
+        "artifact": "rows",
+        "byteEqual": true,
+        "sha256": "838a4a0b4c135068e6020f053ab33034c70808ddf5ace35f92ac64d5814148f9"
+      },
+      {
+        "employees": 11,
+        "sample": 3,
+        "artifact": "writes",
+        "byteEqual": true,
+        "sha256": "f941169dcf2106e4952eb9fa4665e042faf1af139f74a386ceab76c1eb61c168"
+      },
+      {
+        "employees": 11,
+        "sample": 3,
+        "artifact": "calculation-response",
+        "byteEqual": true,
+        "sha256": "ee93543bf0aae2356973a834b634a171e59ffeb80df3d915d87c044b59405c5b"
+      },
+      {
+        "employees": 11,
+        "sample": 3,
+        "artifact": "search-response",
+        "byteEqual": true,
+        "sha256": "ebd701cc493d9d807bbce166b19b958046b6e600a452d2e92d44e4c5679140d1"
+      },
+      {
+        "employees": 1000,
+        "artifact": "source",
+        "byteEqual": true,
+        "sha256": [
+          "98434338d6a527adec2f75534b87f60cbbdf4d16af532edb597b1063633d7ba3",
+          "98434338d6a527adec2f75534b87f60cbbdf4d16af532edb597b1063633d7ba3"
+        ]
+      },
+      {
+        "employees": 1000,
+        "artifact": "rows",
+        "byteEqual": true,
+        "sha256": [
+          "bff1bd9c00c1bb6f4b491cb838f17fc9f834d2edfefe8549ec7191eacb7ae5d9",
+          "bff1bd9c00c1bb6f4b491cb838f17fc9f834d2edfefe8549ec7191eacb7ae5d9"
+        ]
+      },
+      {
+        "employees": 1000,
+        "artifact": "writes",
+        "byteEqual": true,
+        "sha256": [
+          "d3a7308a414df8e3de580a2e7afe99f0817677c11bf3712d06583a2a99d94224",
+          "d3a7308a414df8e3de580a2e7afe99f0817677c11bf3712d06583a2a99d94224"
+        ]
+      },
+      {
+        "employees": 1000,
+        "artifact": "calculation-response",
+        "byteEqual": true,
+        "sha256": [
+          "d4fa170ced77737ed9fed897bd2d7e5e61d827a6d0a95526ca24cdd3c1c11d7a",
+          "d4fa170ced77737ed9fed897bd2d7e5e61d827a6d0a95526ca24cdd3c1c11d7a"
+        ]
+      },
+      {
+        "employees": 1000,
+        "artifact": "search-response",
+        "byteEqual": true,
+        "sha256": [
+          "0bfc7d4552ce7ea9965f4489df2538d50800774031d03d69aa008c92905fc270",
+          "0bfc7d4552ce7ea9965f4489df2538d50800774031d03d69aa008c92905fc270"
+        ]
+      }
+    ],
+    "allByteEqual": true,
+    "samples11": 3,
+    "samples1000": 1,
+    "inputEmployeesAndHistoriesUnchanged": true
+  },
+  "verification": {
+    "targetedTestFilesPassed": 12,
+    "additionalLocalBorrowedEquivalenceCasesPassed": 3,
+    "syntax": "PASS",
+    "diffCheck": "PASS",
+    "existingTestsChanged": 0,
+    "skippedTests": 0,
+    "relaxedEstablishedAssertions": 0,
+    "preExistingFrontendFixtureFailure": {
+      "file": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.helperDag.performance.test.js",
+      "result": "Ίδια αποτυχία στο ceb97870d και στην τρέχουσα έκδοση: performance is not defined στο περιβάλλον vm, πριν από review-start. Δεν τροποποιήθηκε η υπάρχουσα δοκιμή ή η loadResults."
+    },
+    "priorEvidence": "Οι προηγούμενοι επιτυχείς έλεγχοι και το CI #1382 διατηρούνται. Οι προηγούμενες γνωστές αποτυχίες δεν επανεξετάστηκαν ως ανεξάρτητες εργασίες."
+  },
+  "protections": {
+    "protectedFiles": 11,
+    "protectedFunctions": 58,
+    "excludedFiles": 15,
+    "additionalGuardedFiles": 47,
+    "changedBytes": 0
+  },
+  "invariants": {
+    "actualDatabaseConnections": 0,
+    "actualBusinessWrites": 0,
+    "atlasAccess": 0,
+    "productionChanges": 0,
+    "formulaChanges": 0,
+    "schemaChanges": 0,
+    "newIndexes": 0,
+    "newCaches": 0,
+    "cacheLifetimeChanges": 0,
+    "cacheFreshnessChanges": 0,
+    "cacheIsolationChanges": 0,
+    "cacheBudgetChanges": 0,
+    "dependencyChanges": 0,
+    "envFileChanges": 0,
+    "ciWorkflowChanges": 0,
+    "merge": false,
+    "redis": false
+  },
+  "limits": [
+    "Δεν επιβεβαιώθηκε ήδη εγκεκριμένη πλήρως απομονωμένη βάση. Δεν εκτελέστηκε explain, δεν δημιουργήθηκε νέο περιβάλλον και δεν παρακάμφθηκε η προηγούμενη απόρριψη MongoDB.",
+    "Η δοκιμή Mongoose αντικαθιστά μόνο τον τελικό οδηγό με αποθήκευση στη μνήμη. Επιβεβαιώνει τη μορφή και τον αριθμό πραγματικών κλήσεων του επιπέδου ερωτημάτων, χωρίς δίκτυο, optimizer ή πραγματικά executionStats.",
+    "Η κορυφή RAM είναι σωρευτικό maxRSS της διεργασίας μέχρι το τέλος κάθε χειριστή, μαζί με συνθετικά δεδομένα/σχέδια εγγραφών/απόκριση. Οι 1000 εργαζόμενοι φτάνουν περίπου 2.4 GiB. Δεν προκύπτει βελτίωση συνολικής RAM από το ένα μεγάλο ζεύγος.",
+    "Το CPU% περιλαμβάνει όλα τα νήματα της διεργασίας και μπορεί να υπερβαίνει το 100%. Οι μεγάλες συγκρίσεις έχουν μία εκτέλεση ανά έκδοση και καταγραφή CPU και στις δύο.",
+    "Ο χρόνος πρώτου byte περιλαμβάνει διακομιστή και δίκτυο. Οι χρόνοι οδηγού περιλαμβάνουν αναμονή σύνδεσης, δίκτυο, MongoDB και αποκωδικοποίηση. Δεν παρουσιάζονται ως καθαρός χρόνος MongoDB ή πλήθος wire commands/getMore.",
+    "Δεν μετρήθηκαν πραγματικά δεδομένα 11 εργαζομένων, ούτε συνολικός χρόνος Αναζήτησης σε περιηγητή. Δεν παρέχεται μη επαληθευμένο URL ή ισχυρισμός ετοιμότητας παραγωγής."
+  ],
+  "personalTrial": {
+    "safeOfflineCommand": "node test/fixtures/payrollWholeOperationBenchmark.js 11 optimized-trial --complete-boundary-reads",
+    "applicationServerStarted": false,
+    "url": null,
+    "realDataTrial": "Δεν εκτελέστηκε. Η μη παραγωγική έκδοση παρέχει window.__payrollSearchTiming στον περιηγητή και [employmentReviewReadTiming] στα αρχεία καταγραφής ανά βοηθητικό GET, χωρίς πρόσθετα ερωτήματα."
+  },
+  "changedFiles": [
+    {
+      "file": "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.js",
+      "purpose": "Οι μεταγενέστερες ημερήσιες και εβδομαδιαίες προβολές χρησιμοποιούν τα προφίλ που έχει ήδη επιλύσει ο υπάρχων πάροχος αργιών με τα ίδια δεδομένα. 37 επιλύσεις γίνονται 15 ανά πλήρη εβδομάδα. Η αναζήτηση εργαζομένου σε παγωμένο στιγμιότυπο γίνεται O(E+R) αντί O(E*R), με ίδια πρώτη αντιστοίχιση. Δεν αλλάζει η σειρά ερωτημάτων ή συναλλαγών."
+    },
+    {
+      "file": "server/utils/ergazomenoi/getOrarioTermsForDate.js",
+      "purpose": "Ένας έλεγχος πληρότητας ανά σύνολο πεδίων αντί ανά πεδίο και μία αξιολόγηση της ίδιας σημασιολογίας μετά το φιλτράρισμα ιστορικού. Ίδιοι έλεγχοι κάλυψης και ίδιες τιμές. Δεν αλλάζει καμία φόρμουλα."
+    },
+    {
+      "file": "server/utils/boundedMemoryCache.js",
+      "purpose": "Τα υπάρχοντα πακέτα BSON που αποδεδειγμένα υπερβαίνουν το όριο απορρίπτονται πριν από δεύτερο μεγάλο αντίγραφο V8. Ίδιες αποδοχές/απορρίψεις, όριο 8 MiB, TTL, εκκρεμείς αναγνώσεις, κλειδιά και απομόνωση. Δεν προστέθηκε cache."
+    },
+    {
+      "file": "server/utils/employmentReviewReadTiming.js",
+      "purpose": "Καταγραφή αναγνωστικών λειτουργιών οδηγού, ιστορικού και ελέγχων ευρετηρίων ανά αίτημα εκτός Production. Χρονική ακολουθία έως 256 λειτουργιών και συνοπτικά πλήθη/διάρκειες. Δεν καταγράφονται φίλτρα, αποτελέσματα ή στοιχεία εργαζομένων και δεν εκτελούνται πρόσθετες αναγνώσεις."
+    },
+    {
+      "file": "server/routes/usersRoute.js",
+      "purpose": "Σύνδεση της καταγραφής με τα GET της υπάρχουσας διαδρομής Αναζήτησης και όλων των βοηθητικών αιτημάτων της. Οι έλεγχοι πρόσβασης παραμένουν ανέπαφοι."
+    },
+    {
+      "file": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
+      "purpose": "Προσθήκη προπαρασκευής αιτήματος, DNS, σύνδεσης, χρόνου πρώτου byte, μεταφοράς απόκρισης και χρόνου μετά την τελευταία μετρημένη απόκριση στην υπάρχουσα καταγραφή. Καμία αλλαγή διάταξης ή επιχειρησιακής ροής."
+    },
+    {
+      "file": "test/fixtures/payrollWholeOperationBenchmark.js",
+      "purpose": "Προσθήκη πληθυσμού 11 εργαζομένων, σωστού σταθερού αρχικού κώδικα, CPU/κορυφής RAM και ελέγχου συνθετικών σφαλμάτων. Νέα προαιρετική πλήρης διαδρομή αργιών, με απλή ευρετηρίαση μόνο των δεδομένων δοκιμής ώστε η αποθήκευση στη μνήμη να μη δημιουργεί ψεύτικο τετραγωνικό κόστος."
+    },
+    {
+      "file": "test/fixtures/payrollWholeOperationSources.json",
+      "purpose": "SHA-256 αρχείων παραγωγικού κώδικα για την αρχική 1.11.0 και το προηγούμενο ceb97870d."
+    },
+    {
+      "file": "server/services/ergazomenoi/deferredBoundaryProfileReuse.test.js",
+      "purpose": "Επαναχρησιμοποίηση χωρίς νέες επιλύσεις, γραμμικό πλήθος προσπελάσεων ταυτότητας και ισοδυναμία τοπικού/δανειζόμενου προφίλ."
+    },
+    {
+      "file": "server/services/ergazomenoi/employmentReviewMongoReadPath.test.js",
+      "purpose": "Πραγματικά σχήματα, middleware, casting, Query και aggregate Mongoose μέχρι τον οδηγό, με αποκλειστικά τελικό προσαρμογέα στη μνήμη. Μηδενικές συνδέσεις/εγγραφές. Δείχνει δύο πραγματικές αναγνωστικές λειτουργίες για ιστορικό με έλεγχο και ένα aggregate για 11 ομαδοποιημένες αναγνώσεις."
+    },
+    {
+      "file": "server/utils/boundedMemoryCache.bufferBudget.test.js",
+      "purpose": "Ίδια αποδοχή με ακριβή σειριοποίηση V8, κοινοί δείκτες, κυκλικές αναφορές, ανεξάρτητα αντίγραφα και φρέσκια επαναφόρτωση μη αποθηκευμένων πακέτων."
+    },
+    {
+      "file": "server/utils/employmentReviewReadTiming.test.js",
+      "purpose": "Ταυτόχρονα ανεξάρτητα αιτήματα, διατήρηση σφαλμάτων και αποφυγή διπλής μέτρησης εσωτερικών κλήσεων του οδηγού."
+    },
+    {
+      "file": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.searchTiming.test.js",
+      "purpose": "Χωριστά χρονικά μεγέθη περιηγητή, χωρίς εξίσωση διαγνωστικών τμημάτων με ερωτήματα MongoDB."
+    },
+    {
+      "file": "docs/reviews/payroll-query-index-assessment-2026-12-06.json",
+      "purpose": "Συγκεκριμένη αντιπαραβολή ευρετηρίων/φίλτρων και τρεις υπό όρους προτάσεις προς έγκριση, χωρίς καμία δημιουργία."
+    },
+    {
+      "file": "docs/reviews/payroll-real-path-performance-2026-12-06.json",
+      "purpose": "Διορθωμένη βάση αναφοράς, μετρήσεις, ισοδυναμία, όρια και οδηγίες αναπαραγωγής."
+    }
+  ],
+  "reproduction": {
+    "sources": "test/fixtures/payrollWholeOperationSources.json: για κάθε commit εξάγονται με git show τα ακριβή αναφερόμενα αρχεία σε κατάλογο /tmp με ίδιες σχετικές διαδρομές και manifest.json {commit,files}. Η δοκιμή ελέγχει ολόκληρο το δηλωμένο SHA-256 manifest πριν από τη φόρτωση.",
+    "commands": [
+      "node test/fixtures/payrollWholeOperationBenchmark.js 11 baseline-valid --complete-boundary-reads --source-dir /tmp/payroll-pr447-cycle4/baseline-1.11.0 --output-dir /tmp/payroll-pr447-cycle4",
+      "node test/fixtures/payrollWholeOperationBenchmark.js 11 optimized-valid --complete-boundary-reads --output-dir /tmp/payroll-pr447-cycle4",
+      "node test/fixtures/payrollWholeOperationBenchmark.js 1000 optimized-before-valid --profile --complete-boundary-reads --source-dir /tmp/payroll-pr447-cycle4/before-ceb97870d --output-dir /tmp/payroll-pr447-cycle4",
+      "node test/fixtures/payrollWholeOperationBenchmark.js 1000 optimized-after-valid --profile --complete-boundary-reads --output-dir /tmp/payroll-pr447-cycle4"
+    ]
+  },
+  "rawArtifactsDirectory": "/tmp/payroll-pr447-cycle4 — πλήρεις αποκρίσεις, μετρήσεις, SHA-256, καταγραφές CPU και αρχεία δοκιμών μόνο με συνθετικά δεδομένα"
+}

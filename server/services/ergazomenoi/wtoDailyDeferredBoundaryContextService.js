@@ -1,5 +1,6 @@
 'use strict';
 const mongoose = require('mongoose');
+const snapshotCodec = require('../../utils/requestReadSnapshotCodec');
 const WorkflowState = require('../../models/apasxoliseisWeeklyHrWorkflowState');
 const Decision = require('../../models/apasxoliseisWeeklyRepoTransferDecision');
 const { deriveDeferredWeekScope, isDateWithinEmploymentReviewPeriod } = require('./apasxoliseisEmploymentPeriodScopeService');
@@ -16,8 +17,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             assessor !== assessDeferredCrossPeriodRequirement) return work();
         const key = JSON.stringify([kind, scope.team, String(scope.company_kod), scope.ypokatasthma, identity]);
         const packed = await requestReadCache.getOrLoad(key,
-            async () => mongoose.mongo.BSON.serialize({ rows: await work() }));
-        return mongoose.mongo.BSON.deserialize(packed).rows;
+            async () => snapshotCodec.serialize({ rows: await work() }));
+        return snapshotCodec.deserialize(packed).rows;
     };
     if (!frozenSnapshot) {
         const source = require('../../models/ergazomenoi');
@@ -30,8 +31,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             if (!requestReadCache) return load();
             const key = JSON.stringify([kind, base.team, base.company_kod, base.ypokatasthma, ...range]);
             const packed = await requestReadCache.getOrLoad(key,
-                async () => mongoose.mongo.BSON.serialize({ rows: await load() }));
-            return mongoose.mongo.BSON.deserialize(packed).rows;
+                async () => snapshotCodec.serialize({ rows: await load() }));
+            return snapshotCodec.deserialize(packed).rows;
         };
         // Read a common day envelope only in this request, then retain each
         // caller's exact timestamps. No row outside its original range escapes.
@@ -53,9 +54,19 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         () => require('./employeeEmploymentCycleContextLoaderService')
         .preloadEmployeeEmploymentCycleContexts({ team: scope.team, company_kod: scope.company_kod,
             employees: frozenSnapshot.employees || [], historyModel: models.historyModel })));
-    const employeeFor = workflow => employees.find(employee => String(employee._id) === String(workflow.employee_id)) ||
-        employees.find(employee => String(employee.kodikos) === String(workflow.employee_kodikos) &&
-            String(employee.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0'));
+    const employeeFor = (() => {
+        const byId = new Map(), byCode = new Map();
+        const branch = String(scope.ypokatasthma).padStart(4, '0');
+        for (const employee of employees) {
+            const id = String(employee._id), code = String(employee.kodikos);
+            // Array.find selected the first matching record, including duplicates.
+            if (!byId.has(id)) byId.set(id, employee);
+            if (!byCode.has(code) && String(employee.ypokatasthma || '').padStart(4, '0') === branch)
+                byCode.set(code, employee);
+        }
+        return workflow => byId.get(String(workflow.employee_id)) ||
+            byCode.get(String(workflow.employee_kodikos));
+    })();
     const ownedDatesFor = workflow => {
         const employee = employeeFor(workflow);
         return datesBetween(dateKeyUtc(workflow.week_start), dateKeyUtc(workflow.week_end))
@@ -71,12 +82,17 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         ypokatasthma: scope.ypokatasthma, week_start: new Date(`${boundary.weekStart}T00:00:00Z`),
         week_end: new Date(`${boundary.weekEnd}T00:00:00Z`) }).select('employee_id employee_kodikos week_start week_end').lean()));
     const workflowKeys = new Set(workflows.map((item) => `${item.employee_id}|${dateKeyUtc(item.week_start)}`));
+    const snapshotEmployeeByCode = new Map();
+    for (const employee of frozenSnapshot.employees || []) {
+        const code = String(employee.kodikos);
+        if (!snapshotEmployeeByCode.has(code)) snapshotEmployeeByCode.set(code, employee);
+    }
     for (const boundary of candidates) {
         const ownedRows = (frozenSnapshot?.daily_results || []).filter((row) =>
             String(row.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0') &&
             dateKeyUtc(row.hmeromhnia) >= boundary.weekStart && dateKeyUtc(row.hmeromhnia) <= boundary.weekEnd);
         for (const row of ownedRows) {
-            const employeeId = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || (frozenSnapshot.employees || []).find(employee => String(employee.kodikos) === String(row.kodikos))?._id || '').trim();
+            const employeeId = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || snapshotEmployeeByCode.get(String(row.kodikos))?._id || '').trim();
             const key = `${employeeId}|${boundary.weekStart}`;
             if (!employeeId || workflowKeys.has(key)) continue;
             workflows.push({ employee_id: employeeId, employee_kodikos: String(row.kodikos || ''),
@@ -126,8 +142,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             if (requestReadCache && !suppliedSnapshot && assessor === assessDeferredCrossPeriodRequirement) {
                 const packed = await requestReadCache.getOrLoad(
                     JSON.stringify(['boundary_assessment', week.deferred_week_id]),
-                    async () => mongoose.mongo.BSON.serialize({ assessment: await assess() }));
-                assessment = mongoose.mongo.BSON.deserialize(packed).assessment;
+                    async () => snapshotCodec.serialize({ assessment: await assess() }));
+                assessment = snapshotCodec.deserialize(packed).assessment;
             } else assessment = await assess();
         }
         catch (error) { assessment = { requirement_status: REQUIREMENT_STATUS.REQUIRED,
