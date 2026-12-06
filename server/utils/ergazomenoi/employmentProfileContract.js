@@ -35,6 +35,13 @@ function invalid(field, reason) {
 }
 function calendarDate(value, field = 'date') {
     if (empty(value)) return null;
+    if (value instanceof Date && value.toISOString === Date.prototype.toISOString &&
+        value.getTime === Date.prototype.getTime) {
+        const time = Date.prototype.getTime.call(value);
+        const year = Date.prototype.getUTCFullYear.call(value);
+        if (Number.isFinite(time) && time % 86400000 === 0 && year >= 0 && year <= 9999)
+            return new Date(time);
+    }
     const raw = value instanceof Date ? (Number.isNaN(value.getTime()) ? '' : value.toISOString()) : value;
     if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.000)?Z)?$/.test(raw)) {
         invalid(field, 'expected calendar date YYYY-MM-DD');
@@ -73,12 +80,13 @@ function interval(start, end, field) {
     return { start: a, end: b, duration,
         segments: b > a ? [[a, b]] : [[a, 1440], [0, b]] };
 }
-function defaults() {
-    return { [ENABLED]: false, [TYPE]: null, [FROM]: null, [UNTIL]: null,
-        [START]: null, [END]: null, [DAYS]: [], [CATEGORY]: null, [TYPE_VERSION]: null,
+const DEFAULT_FACTS = Object.freeze({ [ENABLED]: false, [TYPE]: null, [FROM]: null, [UNTIL]: null,
+        [START]: null, [END]: null, [DAYS]: null, [CATEGORY]: null, [TYPE_VERSION]: null,
         [SCHEMA_VERSION]: null, dialleima_se_lepta: 0, dialleima_entos_ektos_orarioy: false,
         ...Object.fromEntries(BREAK_PAIRS.flat().map((field) => [field, null])),
-        synexes_diakekomeno: false, typos_orarioy: false, evelikth_proselefsh: 0, symbatikes_ores_ergasias: 0 };
+        synexes_diakekomeno: false, typos_orarioy: false, evelikth_proselefsh: 0, symbatikes_ores_ergasias: 0 });
+function defaults() {
+    return { ...DEFAULT_FACTS, [DAYS]: [] };
 }
 // No validation, coercion or clamping on reads: preserve stored legacy values (including >30).
 function readEmploymentProfile(source = {}) {
