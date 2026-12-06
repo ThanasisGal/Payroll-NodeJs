@@ -3,6 +3,7 @@ const { normalizeEmployeeNormalSaveRequest } = require('../../utils/ergazomenoi/
 
 const mongoose = require('mongoose');
 const ProposalTelemetry = require('./employeeHistoryApprovedProposalTelemetry');
+const SaveTiming = require('../../utils/ergazomenoi/employeeSaveTiming');
 const AutomaticReconstruction = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const { planEmployeeHistoryAutomaticReconstruction } = require('./employeeHistoryAutomaticReconstructionPlannerService');
 const { ACCESS_MODES, getEmployeeHistoryAccess, assertEmployeeHistoryOperationsAuthorized } =
@@ -1457,18 +1458,31 @@ async function acquireEmployeeMutationFence({ filter, employeeId, employeeModel,
 async function inProfileTransaction(connection, capabilityProbe, work, activeSession = null, transactionOptions = undefined) {
     if (activeSession) return work(activeSession);
     let capable = false;
-    try { capable = await capabilityProbe(connection); } catch { capable = false; }
+    try { capable = await SaveTiming.measure('transaction.capability', () => capabilityProbe(connection)); } catch { capable = false; }
     if (!capable) throw failure('EMPLOYEE_PROFILE_TRANSACTIONS_UNAVAILABLE');
-    const session = await connection.startSession();
+    const session = await SaveTiming.measure('transaction.session_start', () => connection.startSession());
+    const stopTransaction = SaveTiming.start('transaction.total');
+    let stopCompletion, attempts = 0;
     try {
         let result;
         await session.withTransaction(async () => {
+            stopCompletion?.();
+            attempts++;
+            const stopBody = SaveTiming.start('transaction.body');
             employeeMutationFences.set(session, new Set());
             try { result = await work(session); }
-            finally { employeeMutationFences.delete(session); }
+            finally {
+                employeeMutationFences.delete(session);
+                stopBody();
+                stopCompletion = SaveTiming.start('transaction.completion');
+            }
         }, transactionOptions);
         return result;
-    } finally { await session.endSession(); }
+    } finally {
+        stopCompletion?.();
+        stopTransaction(attempts);
+        await SaveTiming.measure('transaction.session_end', () => session.endSession());
+    }
 }
 // Detached preparation; only the existing writer can decide whether to execute.
 // Split plans execute only inside the guarded synthetic transaction below.
@@ -5429,7 +5443,7 @@ async function writeEmployeeMaintenance({ reconstruction = null, actorUserId,
         const result = await inProfileTransaction(connection, capabilityProbe, async session => {
             historyPreservationCode = undefined;
             if (reconstruction) await acquireEmployeeMutationFence({ filter: scope, employeeId, employeeModel, session, notFoundCode: 'EMPLOYEE_PROFILE_STALE' });
-            let snapshot = await read(session, true);
+            let snapshot = await SaveTiming.measure('initial_snapshot', () => read(session, true));
             SaveState.assertEmployeeState(snapshot.current, request.expectedEmployeeStateToken,
                 SaveState.isTemporaryEmployee(snapshot.current) || Object.hasOwn(request, 'expectedEmployeeStateToken'));
             if (request.expectedTemporary === true && !SaveState.isTemporaryEmployee(snapshot.current)) {

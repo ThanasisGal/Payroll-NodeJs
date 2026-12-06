@@ -104,11 +104,13 @@
         json.textContent = data.payload ? JSON.stringify(data.payload, null, 2) :
             incomplete ? 'Δεν δημιουργήθηκαν δεδομένα υποβολής επειδή ο έλεγχος των αδειών είναι ελλιπής.' :
                 'Δεν υπάρχουν επιλέξιμα δεδομένα προς υποβολή.';
-        validPreview = data.submission_eligible && data.parity?.exact ? data : null;
+        validPreview = data.submission_past_deadline !== true && data.submission_eligible === true && data.parity?.exact ? data : null;
         submitButton.disabled = !validPreview || !canExport;
         status.className = validPreview ? 'alert alert-success mt-3 mb-0' :
             data.blockers.length ? 'alert alert-danger mt-3 mb-0' : 'alert alert-info mt-3 mb-0';
-        status.textContent = validPreview
+        status.textContent = data.submission_past_deadline
+            ? `Η προεπισκόπηση είναι διαθέσιμη για έλεγχο. Η προθεσμία υποβολής αδειών έληξε στις ${formatGreekDate(data.submission_deadline)}. Η τελική υποβολή δεν επιτρέπεται. Δεν αποθηκεύτηκε καμία αλλαγή.`
+            : validPreview
             ? 'Η προεπισκόπηση είναι έγκυρη και συμφωνεί ακριβώς με τα δεδομένα προς υποβολή.'
             : incomplete ? 'Η προεπισκόπηση είναι ελλιπής και η υποβολή σταμάτησε. Οι έγκυρες άδειες εμφανίζονται στον πίνακα. 1. Ελέγξτε τους εργαζομένους και τις ημερομηνίες που αναφέρονται παρακάτω. 2. Επιβεβαιώστε τα στοιχεία και εκτελέστε νέα προεπισκόπηση. Δεν αποθηκεύτηκε καμία αλλαγή και δεν έγινε υποβολή.'
                 : 'Δεν υπάρχουν υποβλητέες άδειες στο επιλεγμένο φίλτρο.';
@@ -134,6 +136,10 @@
             const data = await requestJson('/api/ergazomenoi/programmata/wto-leave/preview', requestedInput);
             if (requestedRevision !== inputRevision || JSON.stringify(requestedInput) !== JSON.stringify(input())) return;
             render(data);
+            if (data.submission_past_deadline && window.Swal) await window.ErganiFormsSwal.fire({
+                title: 'Εκπρόθεσμη περίοδος', icon: 'info',
+                text: 'Δεν είναι δυνατή η υποβολή λόγω εκπροθέσμου.', confirmButtonText: 'Κλείσιμο'
+            });
         } catch (error) {
             status.className = 'alert alert-danger mt-3 mb-0';
             status.textContent = error.message;

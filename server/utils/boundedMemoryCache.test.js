@@ -1,0 +1,27 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { BoundedMemoryCache } = require('./boundedMemoryCache');
+(async () => {
+ let time = 0; const c = new BoundedMemoryCache({ enabled: true, ttlMs: 10, maxEntries: 2, maxBytes: 1024, now: () => time });
+ assert.equal(c.set('THA/0004/v1', { value: 1 }), true);
+ const value = c.get('THA/0004/v1'); value.value = 9;
+ assert.equal(c.get('THA/0004/v1').value, 1);
+ assert.equal(c.get('BLG/0004/v1'), undefined);
+ time = 11; assert.equal(c.get('THA/0004/v1'), undefined);
+ c.set('a', 1); c.set('b', 2); c.get('a'); c.set('c', 3);
+ assert.equal(c.get('b'), undefined); assert.equal(c.get('a'), 1);
+ assert.equal(c.set('huge', 'x'.repeat(2048)), false); assert.ok(c.stats().estimatedBytes <= 1024);
+ let loads = 0; c.clear();
+ const loaded = await Promise.all([c.getOrLoad('one', async () => { loads++; return 42; }), c.getOrLoad('one', () => { loads++; return 99; })]);
+ assert.deepEqual(loaded, [42, 42]); assert.equal(loads, 1);
+ assert.equal(await c.getOrLoad('one', () => { throw Error('unexpected'); }), 42);
+ let release; const work = c.getOrLoad('late', () => new Promise(resolve => { release = resolve; }));
+ await Promise.resolve(); c.delete('late'); release(7); await work;
+ assert.equal(c.get('late'), undefined, 'invalidated inflight work cannot repopulate');
+ await assert.rejects(c.getOrLoad('error', async () => { throw Error('loader'); }), /loader/);
+ assert.equal(await c.getOrLoad('error', () => 3), 3);
+ c.enabled = false; assert.equal(await c.getOrLoad('one', () => 55), 55); assert.equal(c.stats().entries, 0);
+ const disabled = new BoundedMemoryCache(); assert.equal(disabled.set('x', 1), false);
+ assert.ok(c.stats().heapUsed > 0); assert.ok(c.stats().freeSystemMemory > 0);
+ console.log('PASS cache TTL, isolation, LRU, bytes, coalescing, invalidation, errors, disabled mode and memory metrics');
+})().catch(error => { console.error(error); process.exitCode = 1; });

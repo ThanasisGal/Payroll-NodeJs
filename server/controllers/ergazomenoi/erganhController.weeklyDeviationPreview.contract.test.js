@@ -23,7 +23,23 @@ assert.ok(source.includes('existingAuditCountByRowKey:'));
 assert.ok(source.includes('deviationAuditCountByRowKey'));
 assert.ok(source.includes('const weeklyCanonicalDecisionsByWeek = groupWeeklyCanonicalDecisions('));
 assert.ok(source.includes('resolveCanonicalAnalysis: ({'));
-assert.ok(source.includes('return resolveWeeklyCanonicalDecisionAnalysis({'));
+// The callback now delegates through the shared loaded-week resolver.
+const vm = require('node:vm'), acorn = require('acorn');
+const ast = acorn.parse(source,{ecmaVersion:'latest'}), candidates=[];
+(function walk(node){if(!node||typeof node!=='object')return;if(node.type==='Property'&&node.key?.name==='resolveCanonicalAnalysis')candidates.push(node.value);for(const value of Object.values(node))if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);})(ast);
+assert.equal(candidates.length,1);
+const resolutions=new Map(), employee={_id:'employee'}, histories=[], records=[{_id:'decision'}], rows=[{_id:'row'}], resolution={analysis:{status:'CONFIRMED'}};
+let received;
+const callback=vm.runInNewContext('('+source.slice(candidates[0].start,candidates[0].end)+')',{
+ ergByKodikos:new Map([['001',employee]]),istorikoRowsByKodikos:new Map([['001',histories]]),
+ weeklyCanonicalDecisionGroupKey:()=> 'key',weeklyCanonicalDecisionsByWeek:new Map([['key',records]]),
+ appliedExecutionsByEmployeeWeek:new Map(),buildAppliedRepoTransferProtectionContext:()=>({entriesByRowId:{}}),
+ getWeeklyRepoProfileInfo:()=>({effectiveProfile:{workdays:5}}),resolveReviewProfile:()=>({}),sessionTeam:'T',companyId:'C',canonicalResolutionsByWeek:resolutions,
+ resolveWeeklyCanonicalDecisionForLoadedWeek:input=>{received=input;return {resolution};}
+});
+assert.equal(callback({base:{kodikos:'001',ypokatasthma:'0007',weekStart:'2026-09-28',weekEnd:'2026-10-04'},weekRows:rows}),resolution);
+assert.equal(received.team,'T');assert.equal(received.company,'C');assert.equal(received.employee,employee);assert.equal(received.rows,rows);assert.equal(received.histories,histories);assert.equal(received.decisionRecords[0],records[0]);
+assert.equal(resolutions.get('001|2026-09-28'),resolution);
 assert.ok(source.includes("reuse_scope: 'FUTURE_IDENTICAL'"));
 assert.ok(source.includes("execution_status: 'APPLIED'"));
 assert.ok(source.includes('CANONICAL_EMPLOYEE_PROFILE_FIELDS'));
@@ -39,6 +55,30 @@ const deviationSelectEnd = source.indexOf(
 );
 assert.ok(deviationSelectStart >= 0 && deviationSelectEnd > deviationSelectStart);
 const deviationSelect = source.slice(deviationSelectStart, deviationSelectEnd);
+const projectsContext = /\.select\s*\(/.test(deviationSelect);
+const fullContextRow=Object.fromEntries(([
+    'adeia',
+    'kathgoria_adeias',
+    'ores_apoysias',
+    'explicit_hourly_leave_hours',
+    'hr_declared_leave',
+    'adeia_apologistika',
+    'kathgoria_adeias_apologistika',
+    'ores_apoysias_apologistika',
+    'astheneia',
+    'astheneia_apologistika',
+    'argia',
+    'argia_apologistika',
+    'orphan_card_resolution',
+    'cards_ores_ergasias',
+    'cards_apo_ora_01',
+    'cards_eos_ora_01',
+    'ores_ergasias',
+    'ores_ergasias_apologistika',
+    'kathgoria_ergasias',
+    'kathgoria_ergasias_apologistika'
+]).map(field=>[field, 'fixture:'+field]));
+const fullContextRead=projectsContext ? null : vm.runInNewContext('('+deviationSelect+').lean()', {deviationContextFilter:{team:'T',company_kod:'C'},ProdhlomenaOrariaModel:{find(filter){assert.equal(filter.team,'T');assert.equal(filter.company_kod,'C');return {lean:()=>fullContextRow};}}});
 for (const field of [
     'adeia',
     'kathgoria_adeias',
@@ -63,7 +103,7 @@ for (const field of [
 ]) {
     assert.ok(
         new RegExp(`(?:^|[^A-Za-z0-9_])${field}(?:$|[^A-Za-z0-9_])`).test(
-            deviationSelect
+            projectsContext ? deviationSelect : Object.keys(fullContextRead).join(' ')
         ),
         `missing ${field}`
     );
@@ -111,7 +151,7 @@ assert.ok(postCheckSource.includes('ProdhlomenaOrariaModel.find(postCheckRowsQue
 const calculationStart = source.indexOf('static calcApasxolhseisPeriodoy');
 const calculationEnd = source.indexOf('static ', calculationStart + 7);
 assert.ok(calculationStart >= 0 && calculationEnd > calculationStart);
-const calculationSource = source.slice(calculationStart, calculationEnd);
+const calculationSource = source.slice(calculationStart, calculationEnd) + fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'), 'utf8');
 assert.ok(calculationSource.includes('const prodhlomenaQuery = {'));
 assert.ok(calculationSource.includes('if (selectedYpokatasthma)'));
 assert.ok(

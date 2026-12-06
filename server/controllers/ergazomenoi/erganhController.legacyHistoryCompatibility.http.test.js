@@ -15,7 +15,7 @@ const source=fs.readFileSync(require.resolve('./erganhController'),'utf8');
 const routeSource=fs.readFileSync(require.resolve('../../routes/usersRoute'),'utf8');
 const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i+a.length);assert.ok(i>=0&&j>i,a);return source.slice(i,j);};
 const bind=(code,deps)=>Function(...Object.keys(deps),code)(...Object.values(deps));
-function handler(name,next,deps){const s=section('static '+name+' =','static '+next);return bind('return ('+s.slice(s.indexOf('=')+1).trim().replace(/;$/,'')+');',deps);}
+function handler(name,next,deps){const start=source.indexOf('static '+name+' =');const end=source.indexOf('\n    static ',start+10);assert.ok(start>=0&&end>start,name);const s=source.slice(start,end);const bindings={...deps};if(name==='calcApasxolhseisPeriodoy'){const service=require('../../services/ergazomenoi/employmentPeriodCalculationService');const text=fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'),'utf8');const list=text.slice(text.indexOf('const {')+7,text.indexOf('} = dependencies')).split(',').map(x=>x.trim()).filter(Boolean);for(const key of list)if(!(key in bindings))bindings[key]=undefined;bindings.require=()=>service;bindings.erganhController={employmentPeriodCalculationDependencies:()=>deps};}const expression=s.slice(s.indexOf('=')+1);return bind('return ('+expression.slice(0,expression.lastIndexOf('};')+1)+');',bindings);}
 // Use the existing controller test hooks and prohibit all real database access.
 let hooks,profileHooks,httpRequests=0;
 before(()=>{
@@ -81,6 +81,7 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  ...require('../../services/ergazomenoi/erganiResultFreshnessService'),
  console:{log(){},warn(){},error(...a){f.lastError=a.map(x=>x?.message||String(x)).join(' ');}},
  mongoose:{trusted:x=>x},temporalProfile:temporal,
+ getWeeklyHrWorkflowIndexState:async()=>({ready:true,missing:[]}),
  finalizedEmployeeFilter:require('../../utils/ergazomenoi/finalizedEmployeeFilter').finalizedEmployeeFilter,
  ErgazomenoiModel:{find:()=>query(f.employees||[f.employee]),findOne:()=>query(f.employee)},CompaniesModel:{findOne:()=>query({})},ProdhlomenaOrariaModel:model,
  IstorikoProslhpseonAllagonModel:{find(filter){historyQueries.push(filter);const selected=f.history.filter(r=>matches(r,filter));historyReads.push(selected.map(r=>r._id));return query(selected);}},
@@ -197,6 +198,17 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
   if(atomicStore){f.atomic=require('../../../test/fixtures/erganhWeeklyRepoTransferSyntheticRuntime').syntheticRuntime(f,{failExecution});f.atomic.attach(deps);}
   deps.automaticRepoTransferCallbacks=bind(section('function automaticRepoTransferCallbacks(','function getDailyDeclaredMinutes(')+';return automaticRepoTransferCallbacks;',deps);
  }
+ deps.ApasxoliseisWeeklyRepoTransferDecisionModel ||= empty;
+ Object.assign(deps,require('../../services/ergazomenoi/savedBoundaryRepoProjectionService'));
+ deps.mongoose.mongo=require('mongoose').mongo;
+ deps.require=require;
+ deps.loadWtoDailyDeferredBoundaryContext=options=>require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService').loadWtoDailyDeferredBoundaryContext({...options,batchReads:false,models:{rowModel:model,employeeModel:deps.ErgazomenoiModel,historyModel:deps.IstorikoProslhpseonAllagonModel,workflowModel:empty,decisionModel:empty,frozenModel:deps.ApasxoliseisPeriodFrozenSnapshotModel}});
+ deps.timeReviewRead=bind(section('async function timeReviewRead(','// Execute the unchanged full period-control read')+';return timeReviewRead;',deps);
+ deps.beginReviewReadDiagnostics=bind(section('function beginReviewReadDiagnostics(','// Only these GET presentations')+';return beginReviewReadDiagnostics;',deps);
+ deps.readPresentationPeriodRecord=async()=>finalized?{status:'FINALIZED'}:null;
+ deps.readPresentationPeriodControl=bind(section('async function readPresentationPeriodControl(','// Only live, unfiltered boundary contexts')+';return readPresentationPeriodControl;',deps);
+ deps.readPresentationBoundaryContext=bind(section('async function readPresentationBoundaryContext(','async function assertActiveEmploymentReviewPeriodReadable(')+';return readPresentationBoundaryContext;',deps);
+ deps.loadStoredFinalizedReview=bind(section('async function loadStoredFinalizedReview(','async function loadStoredDraftReview(')+';return loadStoredFinalizedReview;',deps);
  const hr=handler('createWeeklyCanonicalDecision','createWeeklyRepoTransferDecision',deps);
  const calc=handler('calcApasxolhseisPeriodoy','getWeeklyHrWorkflowStage1',deps),review=handler('getProdhlomenaOrariaForReview','getProdhlomenaOrariaOrphanQualityCheck',deps);
  const app=express();app.use(express.json());app.use((req,res,next)=>{req.session={userId:'507f191e810c19729de860ea',userRole:'HR',userStatus:'A',userName:'Synthetic HR',companyKodikos:'SYNTHETIC',userTeam:f.scope.team,companyInUse:f.scope.company_kod,yearInUse:'2026',appDate:'2026-05-31'};req.programmataAccessScope={effectiveTeam:f.scope.team,companyId:f.scope.company_kod,ypokatasthma:'0000',dateRange:{startDate:new Date('2026-05-01'),endDate:new Date('2026-05-31')}};next();});

@@ -125,6 +125,24 @@ function assertReviewHistoryForDate(reviewDate, history, employee) {
     } catch { fail(); }
 }
 
+function resolveRecordedReviewWorkTerms(reviewDate, history, employee) {
+    // Read-only adaptation, limited to Ergani calculation/review. Never change
+    // stored event flags or the shared schedule-generation resolver's defaults.
+    const rows = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus')
+        .semanticHistoryRows(history);
+    const termsRows = rows.map(row => row.afora_proslhpsh === true &&
+        row.afora_allagh_oron_ergasias === false
+        ? { ...row, afora_allagh_oron_ergasias: true } : row);
+    const profile = getOrarioTermsForDate(reviewDate, termsRows, employee);
+    const selected = rows.find(row => String(row._id || '') === String(profile.istorikoId || ''));
+    if (!selected || temporalProfile.versioned(employee, rows)) return profile;
+    // Legacy readers previously omitted these facts and callers inherited today's
+    // break/flexibility. Preserve only explicitly recorded historical facts.
+    const fields = [...require('../../utils/ergazomenoi/employmentProfileContract').BREAK_FIELDS,
+        'evelikth_proselefsh', 'synexes_diakekomeno', 'typos_orarioy', 'symbatikes_ores_ergasias'];
+    return { ...profile, ...Object.fromEntries(fields.map(field => [field, selected[field] ?? null])) };
+}
+
 function resolveStrictEmploymentProfileForReviewDate({
     reviewDate,
     normalEmployee = {},
@@ -133,7 +151,7 @@ function resolveStrictEmploymentProfileForReviewDate({
 } = {}) {
     if (!isActiveLoan(reviewDate, normalEmployee)) {
         assertReviewHistoryForDate(reviewDate, normalHistory, normalEmployee);
-        const profile = getOrarioTermsForDate(reviewDate, normalHistory, normalEmployee);
+        const profile = resolveRecordedReviewWorkTerms(reviewDate, normalHistory, normalEmployee);
         return withProvenance(profile, PROFILE_SOURCE.LOCAL, reviewDate, normalEmployee);
     }
     if (!borrowedContext || borrowedContext.reason) {
@@ -152,7 +170,7 @@ function resolveStrictEmploymentProfileForReviewDate({
             borrowedContext);
     }
     assertReviewHistoryForDate(reviewDate, history, borrowingEmployee);
-    const profile = getOrarioTermsForDate(reviewDate, history, borrowingEmployee);
+    const profile = resolveRecordedReviewWorkTerms(reviewDate, history, borrowingEmployee);
     if (!profile || !borrowingEmployee) {
         return blockedProfile(BLOCK_REASON.PROFILE_MISSING, reviewDate, normalEmployee,
             borrowedContext);

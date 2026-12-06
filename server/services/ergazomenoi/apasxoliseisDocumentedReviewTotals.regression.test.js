@@ -3,10 +3,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const ExcelJS = require('exceljs');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const service = require('./apasxoliseisEmploymentReviewReportService');
 const { reviewTotalsRow, legacyReviewTotalsRow, reviewTotalsFixture } = require('../../../test/fixtures/employmentReviewTotalsFixture');
 const project = service.buildEmploymentReviewReportProjection;
@@ -31,8 +27,9 @@ test('continuation terms do not erase recorded actual work and absence totals', 
         assert.equal(row.historyPending, true);
         assert.equal(row.allResultsDocumented, false);
         assert.equal(row.source.compensation_breakdown_apologistika.total_amount, null);
-        assert.equal(row.values.ores_prostheths_ergasias_apologistika, null);
-        assert.equal(row.values.ores_nominhs_yperorias_apologistika, null);
+        assert.equal(row.values.ores_prostheths_ergasias_apologistika, 0);
+        assert.equal(row.validity.ores_prostheths_ergasias_apologistika, 'PROVISIONAL');
+        assert.equal(row.values.ores_nominhs_yperorias_apologistika, 0);
         assert.equal(row.sixthDayHours, null);
         assert.equal(row.seventhDayHours, null);
         assert.ok(!row.unavailableFields.includes('ores_pragmatikhs_ergasias_apologistika'));
@@ -123,18 +120,25 @@ test('real Excel bytes agree on daily values, employee totals and grand totals',
     assert.equal(totals.getRow(4).getCell(actualIndex).value, 23.5);
 });
 
-for (const dossier of [false, true]) test(`real ${dossier ? 'dossier' : 'simple'} PDF preserves available totals and prints unavailable classifications as zero`, async () => {
+for (const dossier of [false, true]) test(`real ${dossier ? 'dossier' : 'simple'} PDF preserves available totals and preserves unavailable classifications and labels provisional results`, async () => {
     const report = project(reviewTotalsFixture()), before = structuredClone(report);
     const doc = service.buildEmploymentReviewPdf(report, { dossier }), chunks = [];
     doc.on('data', chunk => chunks.push(chunk));
     const done = new Promise((resolve, reject) => { doc.on('end', resolve); doc.on('error', reject); });
     doc.end(); await done;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'payroll-pr380-pdf-'));
-    const filename = path.join(dir, 'report.pdf'); fs.writeFileSync(filename, Buffer.concat(chunks));
-    const text = execFileSync('pdftotext', ['-layout', filename, '-'], { encoding: 'utf8' });
+    // Inspect the actual generated PDF with the same parser used by the layout tests.
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(Buffer.concat(chunks)), useSystemFonts: true }).promise;
+    let text = '';
+    try {
+        for (let page = 1; page <= pdf.numPages; page++) {
+            text += (await (await pdf.getPage(page)).getTextContent()).items.map(item => item.str).join(' ') + '\n';
+        }
+    } finally { await pdf.destroy(); }
     assert.match(text, /15[.,]50/);
     assert.match(text, /23[.,]50/);
-    assert.doesNotMatch(text, /Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
+    assert.match(text, /προσωρινά/);
+    assert.doesNotMatch(text, /FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
     assert.match(text, /0[.,]00/);
     assert.deepEqual(report, before);
 });
@@ -156,7 +160,7 @@ test('XLSX bytes align decimal hours right and time intervals left without chang
     assert.equal(daily.getCell('G2').value, 8);
     assert.equal(daily.getCell('G5').value, 7.5);
     assert.equal(daily.getCell('C2').value, '08:00–16:00');
-    assert.equal(daily.getCell('K4').value, 'Μη διαθέσιμο');
+    assert.equal(daily.getCell('K4').value, 0);
     const recap = book.getWorksheet('ΑΝΑΚΕΦΑΛΑΙΩΣΗ');
     for (let row = 3; row <= recap.rowCount; row += 1) for (let column = 3; column <= 12; column += 1) {
         assert.equal(recap.getRow(row).getCell(column).alignment.horizontal, 'right');

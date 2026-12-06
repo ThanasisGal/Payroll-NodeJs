@@ -290,7 +290,9 @@ function createWtoOvertimeController(dependencies = {}) {
         preview: async (req, res) => {
             try {
                 assertBrowserInput(req.body);
-                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body });
+                // This read route uses stored results; submit keeps the default freshness checks.
+                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body,
+                    requireCurrentResults: false });
                 return res.json({ ...dataset.response,
                     preview_fingerprint: dataset.response.submission_eligible
                         ? datasetFingerprint(dataset)

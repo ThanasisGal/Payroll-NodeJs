@@ -42,6 +42,7 @@ const stub={
  '../../utils/ergazomenoi/employmentProfileHistory':require('../../utils/ergazomenoi/employmentProfileHistory'),
  '../../utils/ergazomenoi/employmentProfileContract':require('../../utils/ergazomenoi/employmentProfileContract'),
  'node:crypto':crypto,
+ '../../utils/ergazomenoi/employeeSaveTiming':require('../../utils/ergazomenoi/employeeSaveTiming'),
  'mongoose':{connection:{},Types:{ObjectId:class ObjectId{constructor(){this.key='650000000000000000000'+String(++lastId).padStart(3,'0')}toString(){return this.key}}}},
  './employeeEmploymentProfileWriter':W,
  '../userTeamScopeService':{normalizeRequiredUserTeam:v=>v},

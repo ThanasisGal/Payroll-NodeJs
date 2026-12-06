@@ -1,6 +1,6 @@
 <div class="maintenance-responsive-form companies-management-page company-details-page employee-edit-page" data-employee-form-state="loading" data-employee-form-visible="false" aria-busy="true">
 <%- include('./partials/employeeFormLoading') %>
-<div id="employeeSaveState" hidden data-temporary="<%= ergazomenoiData.oristikh_enhmerosh === false %>" data-token="<%= typeof employeeStateToken !== 'undefined' ? employeeStateToken : '' %>"></div>
+<div id="employeeSaveState" hidden data-temporary="<%= ergazomenoiData.oristikh_enhmerosh === false %>" data-token="<%= typeof employeeStateToken !== 'undefined' ? employeeStateToken : '' %>" data-save-timing="<%= typeof NODE_ENV !== 'undefined' && NODE_ENV === 'development' && process.env.PAYROLL_EMPLOYEE_SAVE_TIMING_ENABLED === 'true' %>"></div>
 <% /* PR406 Stage5F: typed persisted baseline; server revalidates it before any write. */ %>
 <div id="employeeApprovedHistoryAtomicBaseline" hidden
      data-stathera-readable="<%= typeof employeeTabAccess === 'undefined' || employeeTabAccess.stathera?.read !== false %>"

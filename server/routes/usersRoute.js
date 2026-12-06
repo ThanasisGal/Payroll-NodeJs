@@ -1379,6 +1379,7 @@ router.post(
     '/api/ergazomenoi/update/:ergazomenoiId',
     checkAuth,
     requireUserPrivilegeAction('Ergazomenoi', 'update'),
+    require('../utils/ergazomenoi/employeeSaveTiming').middleware,
     ergazomenoiController.postErgazomenoiUpdate
 );
 
@@ -1855,6 +1856,10 @@ router.post(
     requireCriticalEmploymentDecisionRole,
     erganhController.applyWeeklyHrStage3Bulk
 );
+
+router.post('/api/prodhlomena-oraria/review/weekly-hr-workflow/stage3/cross-period-rest',
+    checkAuth, requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
+    erganhController.resolveCrossPeriodRestDay);
 
 router.post(
     '/api/prodhlomena-oraria/review/weekly-hr-workflow/stage3/resolve-day',

@@ -1,0 +1,8 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {planRestoreForDecision,restoreForDecisionSnapshot}=require('./apasxoliseisStage3RepoUndoService');
+function fixture(){const values={repo_apologistika:true,kathgoria_ergasias_apologistika:'ΑΝ',is_locked:true};return {row:{_id:'day',...values,locked_by:'actor',locked_at:new Date(1000)},decision:{action:'STAGE3_DAILY_RESOLVED',prodhlomena_oraria_id:'day',final_classification:'REST_REPO',reason_or_notes:'reason',performed_by_user_name:'actor',performed_at:new Date(1200)},audits:[{_id:'audit',newValues:values,oldValues:{repo_apologistika:''},reason:'reason',changedBy:'actor',changedAt:new Date(1100)}]};}
+test('current legacy decision may be cancelled without inventing its previous values',()=>{const f=fixture(),before=structuredClone(f);assert.equal(planRestoreForDecision(f).audit_id,'audit');assert.deepEqual(restoreForDecisionSnapshot(f.audits[0]),{set:{apologistiko_biblio:false},unset:['repo_apologistika','kathgoria_ergasias_apologistika']});assert.deepEqual(f,before);});
+test('another lock owner is rejected',()=>{const f=fixture();f.row.locked_by='other';assert.throws(()=>planRestoreForDecision(f),{code:'STAGE3_REPO_UNDO_CONFLICT'});});
+test('a later classification or lock write is rejected',()=>{const f=fixture();f.audits.push({_id:'later',changedAt:new Date(1150),newValues:{locked_at:new Date(1150)}});assert.throws(()=>planRestoreForDecision(f),{code:'STAGE3_REPO_UNDO_CONFLICT'});});
+test('changed decision values are rejected',()=>{const f=fixture();f.row.repo_apologistika=false;assert.throws(()=>planRestoreForDecision(f),{code:'STAGE3_REPO_UNDO_CONFLICT'});});

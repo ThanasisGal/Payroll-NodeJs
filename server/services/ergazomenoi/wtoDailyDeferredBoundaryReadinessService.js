@@ -10,12 +10,9 @@ const READY = 'READY';
 const REQUIRED = 'WTODAILY_DEFERRED_BOUNDARY_RESOLUTION_REQUIRED';
 
 function affectsPeriod(deferredWeek, start, end) {
-    const dates = [...(deferredWeek?.current_period_dates || []),
-        ...(deferredWeek?.next_period_context_dates || [])];
-    return dates.some((value) => {
-        const key = dateKey(value);
-        return key >= start && key <= end;
-    });
+    // The period containing Sunday owns the complete natural-week review.
+    const weekEnd = dateKey(deferredWeek?.week_end);
+    return weekEnd >= start && weekEnd <= end;
 }
 
 function isValidDecision(decision, deferredWeekId, start, end) {
@@ -39,7 +36,6 @@ function resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks = [], decision
     const affected = deferredWeeks.filter((week) => affectsPeriod(week, start, end));
     const requiredWeeks = affected.filter((week) => week.requirement_status === 'REQUIRED');
     const unresolved = requiredWeeks.filter((week) => {
-        if (week.assessment_error) return true;
         const deferredWeekId = String(week.deferred_week_id || '');
         const candidates = (decisions || []).filter((decision) =>
             decision?.resolution_kind === RESOLUTION_KIND && decision?.deferred_week_id === deferredWeekId);
@@ -57,7 +53,11 @@ function resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks = [], decision
         const label = [employee.kodikos || source?.kodikos, employee.eponymo, employee.onoma].filter(Boolean).join(' ') || String(week.employee_id || '');
         const date = value => String(value || '').slice(0, 10).split('-').reverse().join('/');
         const missingDates = week.assessment_error?.missing_dates || [];
-        return { employee: label, week_start: week.week_start, week_end: week.week_end, missing_dates: missingDates,
+        return { ...week, resolution_status: 'REQUIRED', employee: label, employee_id: String(week.employee_id || ''), employee_kodikos: employee.kodikos || source?.kodikos || '',
+            deferred_week_id: String(week.deferred_week_id || ''),
+            source_candidates: week.source_candidates || [], target_candidates: week.target_candidates || [],
+            assessment_error: week.assessment_error || null,
+            week_start: week.week_start, week_end: week.week_end, missing_dates: missingDates,
             message: `Εργαζόμενος ${label}, εβδομάδα ${date(week.week_start)}–${date(week.week_end)}: ` +
                 (week.assessment_error?.code === 'DEFERRED_RESOLUTION_FULL_WEEK_REQUIRED'
                     ? `λείπουν πλήρη στοιχεία${missingDates.length ? ' για τις ημερομηνίες ' + missingDates.map(date).join(', ') : ' ή υπάρχουν διπλές ημερήσιες εγγραφές'}. ` : 'εκκρεμεί έγκυρη απόφαση για τη μεταφορά ρεπό. ') +

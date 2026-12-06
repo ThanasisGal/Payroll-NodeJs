@@ -130,7 +130,7 @@ function resolveEffectiveMode({ storedStatus = 'OPEN', deadline, now = new Date(
         .projectionForHistoricalState({ record, pastDeadline: true, dependencyFingerprint });
     return historical || MODES.HISTORICAL_RECONSTRUCTION_REQUIRED;
 }
-function projectPeriodControl({ scope, record = null, now = new Date(), dependencyFingerprint = '' }) {
+function projectPeriodControl({ scope, record = null, now = new Date(), dependencyFingerprint = '', baselineChanged = false }) {
     const deadline = record?.deadline ? dateOnly(record.deadline, 'προθεσμία') : calculatePeriodDeadline(scope.period_end);
     const storedStatus = ['LOCKED', 'FINALIZED'].includes(record?.status) ? record.status : 'OPEN';
     const effectiveMode = resolveEffectiveMode({ storedStatus, deadline, now, record, dependencyFingerprint });
@@ -187,7 +187,8 @@ function projectPeriodControl({ scope, record = null, now = new Date(), dependen
         can_manual_edit: normal || reconstructed, can_unlock_period: effectiveMode === MODES.LOCKED,
         can_finalize: storedStatus === 'LOCKED',
         can_historical_reconstruct: effectiveMode === MODES.HISTORICAL_RECONSTRUCTION_REQUIRED,
-        can_historical_reassess: effectiveMode === MODES.HISTORICAL_RECONSTRUCTION_STALE,
+        can_historical_reassess: effectiveMode === MODES.HISTORICAL_RECONSTRUCTION_STALE ||
+            (reconstructed && baselineChanged && !record?.active_calculation_id && !record?.frozen_snapshot_id),
         can_corrective: storedStatus === 'FINALIZED'
     });
 }
@@ -203,14 +204,39 @@ async function runTransaction(work) {
     } finally { await session.endSession(); }
 }
 async function getPeriodControl({ scope: input, now = new Date(),
-    periodControlModel = PeriodControlModel, historicalFingerprintResolver = null }) {
+    periodControlModel = PeriodControlModel, historicalFingerprintResolver = null, recordResolver = null }) {
     const scope = normalizeScope(input);
-    const record = await queryLean(periodControlModel.findOne(filterForScope(scope)));
+    const record = recordResolver ? await recordResolver({ scope })
+        : await queryLean(periodControlModel.findOne(filterForScope(scope)));
     let dependencyFingerprint = '';
+    let baselineChanged = false;
     if (record?.historical_reconstruction_status === 'COMPLETED' && record.status !== 'FINALIZED') {
         const historicalService = require('./apasxoliseisHistoricalPeriodReconstructionService');
         const fingerprints = await (historicalFingerprintResolver ||
             historicalService.calculateHistoricalFingerprints)({ scope });
+        baselineChanged = record.historical_source_fingerprint !== fingerprints.source_fingerprint ||
+            record.historical_result_fingerprint !== fingerprints.result_fingerprint;
+        if (process.env.NODE_ENV === 'development') {
+            // Diagnose from the values already read. No extra query or write,
+            // and no hash, employee, company or session data in the output.
+            try {
+                const pairs = {
+                    source: [record.historical_source_fingerprint, fingerprints.source_fingerprint],
+                    dependency: [record.historical_dependency_fingerprint, fingerprints.dependency_fingerprint],
+                    holiday: [record.historical_holiday_dependency_fingerprint, fingerprints.holiday_dependency_fingerprint],
+                    result: [record.historical_result_fingerprint, fingerprints.result_fingerprint]
+                };
+                const mismatches = Object.keys(pairs).filter(key => pairs[key][0] !== pairs[key][1]);
+                if (mismatches.length) console.info('[historicalBaselineDiagnostic]', JSON.stringify({
+                    period_start: new Date(scope.period_start).toISOString().slice(0, 10),
+                    period_end: new Date(scope.period_end).toISOString().slice(0, 10),
+                    reconstruction_version: Number(record.historical_reconstruction_version || 0),
+                    dependency_current: historicalService.isHistoricalDependencyCurrent(record, fingerprints),
+                    mismatches,
+                    missing_stored: Object.keys(pairs).filter(key => !pairs[key][0])
+                }));
+            } catch { /* Diagnostics must not change period access or freshness. */ }
+        }
         dependencyFingerprint = historicalService.isHistoricalDependencyCurrent(record, fingerprints)
             ? record.historical_dependency_fingerprint
             : fingerprints.dependency_fingerprint;
@@ -219,7 +245,7 @@ async function getPeriodControl({ scope: input, now = new Date(),
             dependencyFingerprint = `STALE:${fingerprints.holiday_dependency_fingerprint}`;
         }
     }
-    return projectPeriodControl({ scope, record, now, dependencyFingerprint });
+    return projectPeriodControl({ scope, record, now, dependencyFingerprint, baselineChanged });
 }
 function stateToken(state) {
     return Object.freeze({ exists: state.exists, stored_status: state.stored_status, version: state.version });

@@ -17,14 +17,20 @@ async function claimWeeklyRepoTransferInputs({ rebuilt, scope, session }) {
     if (versions.length !== rebuilt.context.weekRows.length) throw changed();
     const claims = [[ErgazomenoiModel, employee, 'employee_profile_mutation_sequence'],
         ...versions.map(row => [ProdhlomenaOrariaModel, row, '__v'])];
+    // Preserve each increment/restore pair and its order on the same session.
+    // Two collection commands replace one round trip per individual metadata write.
+    const operationsByModel = new Map();
     for (const [model, row, field] of claims) {
         const filter = { _id: row._id, team: scope.team, company_kod: scope.company_kod };
-        const options = { session, timestamps: false };
-        if ((await model.updateOne(filter, { $inc: { [field]: 1 } }, options)).matchedCount !== 1)
-            throw changed();
+        if (!operationsByModel.has(model)) operationsByModel.set(model, []);
+        const operations = operationsByModel.get(model);
+        operations.push({ updateOne: { filter, update: { $inc: { [field]: 1 } }, timestamps: false } });
         const restore = Object.hasOwn(row, field) ? { $set: { [field]: row[field] } } : { $unset: { [field]: 1 } };
-        if ((await model.updateOne(filter, restore, options)).matchedCount !== 1)
-            throw changed();
+        operations.push({ updateOne: { filter, update: restore, timestamps: false } });
+    }
+    for (const [model, operations] of operationsByModel) {
+        const result = await model.bulkWrite(operations, { session, ordered: true, timestamps: false });
+        if (result.matchedCount !== operations.length) throw changed();
     }
 }
 

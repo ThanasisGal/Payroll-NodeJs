@@ -3,6 +3,7 @@
 // Adapt the existing atomic History planner to the normal, signed Employee
 // Save. The caller owns the transaction; documents/ERGANI remain after commit.
 const D = require('./employeeHistoryDeferralService');
+const SaveTiming = require('../../utils/ergazomenoi/employeeSaveTiming');
 const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const C = require('./employeeHistoryAutomaticReconstructionContract');
 const Profile = require('../../utils/ergazomenoi/employmentProfileContract');
@@ -112,7 +113,7 @@ async function writeApprovedHistoryFormSave({ request, snapshot, session, actorU
     const service = serviceFactory({ ...dependencies,
         auditReady:() => dependencies.auditCollectionChecker({connection:dependencies.connection}) });
     const prepare = async state => {
-        const independent = await validateEmployee(state);
+        const independent = await SaveTiming.measure('preparation.employee_validation', () => validateEmployee(state));
         const formProfile = profilePatch(evidence,independent.patch,state.current);
         if (replay) Object.assign(formProfile,profilePatch(request,independent.patch,state.current));
         const prepared = await service.prepareEmployeeSave(req,change,session,{
@@ -132,8 +133,8 @@ async function writeApprovedHistoryFormSave({ request, snapshot, session, actorU
         }
         if (pending) D.assertReplayPlan(pending,{targetHistoryId:prepared.plan.targetId,
             physicalPlan:{finalRows:prepared.plan.physicalAfter}});
-        const catalogs = await dependencies.correctionCatalogLoader({session,
-            requiredCatalogs:['KPK_EFKA','CONTRACT_TYPE','CONTRACT_CATEGORY','CONTRACT_SPECIALTY']});
+        const catalogs = await SaveTiming.measure('preparation.catalogs', () => dependencies.correctionCatalogLoader({session,
+            requiredCatalogs:['KPK_EFKA','CONTRACT_TYPE','CONTRACT_CATEGORY','CONTRACT_SPECIALTY']}));
         const {registryEntry} = require('./employeeHistoryCorrectionFieldRegistryService');
         const {PARENT_FIELDS,parentKeyForCatalog} = require('./employeeContractDescriptionService');
         const target = prepared.plan.nextRow || prepared.plan.projectedAfter.find(row => String(row._id) === prepared.plan.targetId);
@@ -157,7 +158,7 @@ async function writeApprovedHistoryFormSave({ request, snapshot, session, actorU
         return {...prepared,proposed};
     };
     let prepared;
-    try { prepared = await prepare(snapshot); }
+    try { prepared = await SaveTiming.measure('preparation', () => prepare(snapshot)); }
     catch (error) {
         if (!request.historyPreflight || !String(error.code || '').startsWith('EMPLOYEE_APPROVED_ATOMIC_')) throw error;
         // Keep immutable corrections in the existing two-transaction approval

@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const SaveTiming = require('../../utils/ergazomenoi/employeeSaveTiming');
 const { SUPPORTED_COLLECTIONS, employeeHistoryReferenceQueryPaths } =
     require('./employeeHistoryReferenceDefinitionsService');
 
@@ -24,6 +25,7 @@ async function findHistoryIdReferences({ connection, historyIds = [], session, s
     const values = valuesFor(historyIds);
     const references = [];
     for (const [collectionName, fields] of REFERENCE_QUERIES) {
+        SaveTiming.referenceCheck();
         const found = await connection.collection(collectionName).findOne({
             $or: fields.map(field => ({ [field]: { $in: values } }))
         }, { session, projection: { _id: 1 }, ...(sortById === true ? { sort: { _id: 1 } } : {}) });
@@ -54,6 +56,7 @@ async function findHistoryIdReferenceSummary({ connection, historyIds = [], sess
             const collection = connection.collection(collectionName);
             const options = { session, projection: { _id: 1 }, ...(sortById === true ? { sort: { _id: 1 } } : {}) };
             if (probeAbsence) {
+                SaveTiming.referenceCheck();
                 const any = await collection.findOne({
                     $or: fields.map(field => ({ [field]: { $in: values } }))
                 }, options);
@@ -61,6 +64,7 @@ async function findHistoryIdReferenceSummary({ connection, historyIds = [], sess
             }
             let matched = 0;
             for (const id of chunk) {
+                SaveTiming.referenceCheck();
                 const found = await collection.findOne({
                     $or: fields.map(field => ({ [field]: { $in: valuesFor([id]) } }))
                 }, options);

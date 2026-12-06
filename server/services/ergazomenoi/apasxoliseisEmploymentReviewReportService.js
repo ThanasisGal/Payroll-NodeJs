@@ -14,14 +14,14 @@ const REPORT_SCHEMA_VERSION = 'employment-review-report:v1';
 const DAILY_DETAIL_FONT_SIZE = 7.2;
 const SUMMARY_FONT_SIZE = DAILY_DETAIL_FONT_SIZE + 1;
 const DAILY_NUMBER_FIELDS = Object.freeze([
-    ['ores_ergasias_apologistika', 'Ώρες εργασίας'],
+    ['ores_ergasias_apologistika', 'Πληρωτέες ώρες'],
     ['ores_pragmatikhs_ergasias_apologistika', 'Πραγματικές ώρες'],
     ['ores_adeias_pistomenes_apologistika', 'Πιστωμένες ώρες άδειας'],
     ['ores_ektakths_oroadeias_apologistika', 'Ώρες έκτακτης ωροάδειας'],
     ['ores_argias_pistomenes_apologistika', 'Πιστωμένες ώρες αργίας'],
     ['hmeres_apoysias_apologistika', 'Ημέρες απουσίας'],
     ['ores_apoysias_base_apologistika', 'Βασικές ώρες απουσίας'],
-    ['ores_apoysias_apologistika', 'Ώρες απουσίας'],
+    ['ores_apoysias_apologistika', 'Απουσίες προς μείωση αποδοχών'],
     ['ores_nyxtas_apologistika', 'Ώρες νύχτας'],
     ['ores_argion_prosayxhsh_apologistika', 'Προσαύξηση αργίας'],
     ['ores_argion_ergasia_apologistika', 'Εργασία αργίας'],
@@ -40,9 +40,9 @@ const DAILY_NUMBER_FIELDS = Object.freeze([
     ['ores_paranomhs_yperorias_argion_nyxtas_apologistika', 'Παράνομη υπερωρία αργίας και νύχτας']
 ]);
 const TOTAL_NUMBER_FIELDS = Object.freeze([
-    ['ores_ergasias_apologistika', 'Ώρες εργασίας'],
+    ['ores_ergasias_apologistika', 'Πληρωτέες ώρες'],
     ['ores_pragmatikhs_ergasias_apologistika', 'Πραγματική εργασία'],
-    ['ores_apoysias_apologistika', 'Ώρες απουσίας'],
+    ['ores_apoysias_apologistika', 'Απουσίες προς μείωση αποδοχών'],
     ['ores_nyxtas_apologistika', 'Ώρες νύχτας'],
     ['ores_argion_prosayxhsh_apologistika', 'Προσαύξηση αργίας'],
     ['ores_argion_ergasia_apologistika', 'Εργασία αργίας'],
@@ -264,6 +264,13 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
         const seventhFromFinalAnalysis = dateKeyUtc(finalAnalysis.seventhDay?.hmeromhnia) === rowDate;
         const sixth = sixthFromFinalAnalysis || row.policy?.classification === 'SIXTH';
         const seventh = seventhFromFinalAnalysis || row.policy?.classification === 'SEVENTH';
+        // A dated weekly classification supplies its own actual-work duration.
+        // History uncertainty makes that duration provisional, not unavailable.
+        // Illegal overtime alone never establishes a seventh-day duration.
+        const provisionalSeventhHours = seventhFromFinalAnalysis
+            ? reviewNumbers.numberOrNull(finalAnalysis.seventhDay?.actualWorkHours) ??
+                reviewNumbers.classificationHours(row, 'seventh')
+            : reviewNumbers.classificationHours(row, 'seventh');
         const premium = sixthFromFinalAnalysis ? finalAnalysis.sixthDay?.premiumRate
             : sixth ? row.policy?.sixthDayRate : null;
         const noActionPossibleLeave = (lifecycle.requires_hr_action === false ||
@@ -305,13 +312,17 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
                 number(row.ores_argias_pistomenes_apologistika) > 0,
             historyPending, allResultsDocumented: !historyPending && Object.values(values).every(value => value !== null),
             unavailableFields: Object.keys(values).filter(field => values[field] === null),
+            validity: { ...Object.fromEntries(DAILY_NUMBER_FIELDS.map(([field]) => [field, reviewNumbers.validity(row, field)])),
+                ...(historyPending && row.is_locked !== true ? {
+                    seventhDayHours: provisionalSeventhHours === null ? 'UNAVAILABLE' : 'PROVISIONAL'
+                } : {}) },
             values,
-            sixthDay: historyPending && row.is_locked !== true ? null : sixth, sixthDayRate: premium === null || premium === undefined ? null : number(premium),
-            sixthDayHours: historyPending && row.is_locked !== true ? null : sixthFromFinalAnalysis
+            sixthDay: historyPending && row.is_locked !== true ? (reviewNumbers.classificationHours(row, 'sixth') === null ? null : reviewNumbers.classificationHours(row, 'sixth') > 0) : sixth, sixthDayRate: premium === null || premium === undefined ? null : number(premium),
+            sixthDayHours: historyPending && row.is_locked !== true ? reviewNumbers.classificationHours(row, 'sixth') : sixthFromFinalAnalysis
                 ? number(finalAnalysis.sixthDay?.sixthDayHours)
                 : sixth ? number(row.policy?.sixthDayHours) : 0,
-            seventhDay: historyPending && row.is_locked !== true ? null : seventh,
-            seventhDayHours: historyPending && row.is_locked !== true ? null : seventhFromFinalAnalysis
+            seventhDay: historyPending && row.is_locked !== true ? (provisionalSeventhHours === null ? null : provisionalSeventhHours > 0) : seventh,
+            seventhDayHours: historyPending && row.is_locked !== true ? provisionalSeventhHours : seventhFromFinalAnalysis
                 ? number(finalAnalysis.seventhDay?.illegalOvertimeHours ??
                     finalAnalysis.seventhDay?.actualWorkHours)
                 : seventh ? number(row.policy?.seventhDayHours ??
@@ -506,7 +517,7 @@ const OVERTIME_COMPONENTS = Object.freeze({
         'ores_paranomhs_yperorias_argion_apologistika', 'ores_paranomhs_yperorias_argion_nyxtas_apologistika']
 });
 function overtimeBreakdown(values = {}, fields = [], formatter = displayNumber) {
-    const parts = fields.map((field) => number(values[field]));
+    const parts = fields.map((field) => reviewNumbers.numberOrNull(values[field]));
     const total = sumDocumented(parts);
     const display = (value) => formatter(value).replace('.', ',');
     return `Σύνολο: ${display(total)}\nΑπλή: ${display(parts[0])}\n` +
@@ -585,6 +596,7 @@ function buildEmploymentReviewWorkbook(report) {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Payroll-NodeJs';
     workbook.created = new Date(report.generatedAt);
+    const provisional = report.daily.some(row => Object.values(row.validity).includes('PROVISIONAL'));
     const summarySheet = addSheet(workbook, 'ΣΥΝΟΨΗ', [
         { header: 'Στοιχείο', key: 'label', width: 38 }, { header: 'Τιμή', key: 'value', width: 42 }
     ], [
@@ -594,7 +606,7 @@ function buildEmploymentReviewWorkbook(report) {
         ['Ολοκληρωμένες εβδομάδες', report.summary.completedWeeks], ['Προβληματικές εβδομάδες', report.summary.problematicWeeks],
         ['6ες ημέρες', report.summary.sixthDays], ['7ες ημέρες', report.summary.seventhDays],
         ['Σοβαρές παραβάσεις', report.summary.severeViolations],
-        ['Μη τεκμηριωμένα αποτελέσματα', report.daily.some(row => !row.allResultsDocumented) ? 'Υπάρχουν — οι σχετικές τιμές σημειώνονται ως μη διαθέσιμες' : 'Δεν εντοπίστηκαν'],
+        ['Μη τεκμηριωμένα αποτελέσματα', report.daily.some(row => !row.allResultsDocumented) ? 'Υπάρχουν — προσωρινά αριθμητικά αποτελέσματα ή μη διαθέσιμες τιμές' : 'Δεν εντοπίστηκαν'],
         ...TOTAL_NUMBER_FIELDS.map(([field, label]) => [`Σύνολο — ${label}`, displayNumber(report.summary.totals[field])]),
         ...COUNT_FIELDS.map(([key, label]) => [`Σύνολο — ${label}`, exportNumber(report.summary.counts[key])])
     ].map(([label, value]) => ({ label, value })));
@@ -609,7 +621,7 @@ function buildEmploymentReviewWorkbook(report) {
         ['Εργαζόμενος', 'employee', 18], ['Ημερομηνία / Καθεστώς', 'dateStatus', 14],
         ['Προδηλωμένο', 'declared', 13], ['Κάρτες', 'cards', 15],
         ['Κατηγορίες εργασίας', 'categories', 14], ['Απολογιστικό', 'approved', 15],
-        ['Πραγματική εργασία', 'actual', 10], ['Απουσία', 'absence', 9],
+        ['Πληρωτέες ώρες', 'actual', 10], ['Απουσίες προς μείωση αποδοχών', 'absence', 9],
         ['Νύχτα', 'night', 8], ['Αργίες', 'holiday', 8], ['Πρόσθετη εργασία', 'extra', 9],
         ['6η ημέρα', 'sixth', 7], ['7η ημέρα', 'seventh', 7],
         ['Υπερεργασία', 'overwork', 18], ['Νόμιμη Υπερωρία', 'legal', 18],
@@ -618,13 +630,16 @@ function buildEmploymentReviewWorkbook(report) {
     const dailySheet = addSheet(workbook, 'ΗΜΕΡΗΣΙΑ ΣΤΟΙΧΕΙΑ', dailyColumns, [],
         { state: 'visible' });
     dailySheet.views = [{ state: 'frozen', xSplit: 1, ySplit: 1 }];
-    dailySheet.getRow(1).height = 30;
+    dailySheet.getRow(1).height = 60;
+    dailySheet.getRow(1).eachCell(cell => {
+        cell.alignment = { ...cell.alignment, wrapText: true, vertical: 'middle' };
+    });
     let previousEmployee = null;
     for (const row of report.daily) {
         if (previousEmployee && previousEmployee !== row.employeeCode) {
             const employee = report.employees.find((item) => item.employeeCode === previousEmployee);
             const total = dailySheet.addRow({ employee: `Σύνολα εργαζομένου: ${employee.employeeName}`,
-                actual: exportNumber(employee.totals.ores_pragmatikhs_ergasias_apologistika),
+                actual: exportNumber(employee.totals.ores_ergasias_apologistika),
                 absence: exportNumber(employee.totals.ores_apoysias_apologistika),
                 night: exportNumber(employee.totals.ores_nyxtas_apologistika),
                 holiday: exportNumber(holidayTotal(employee.totals)),
@@ -643,10 +658,10 @@ function buildEmploymentReviewWorkbook(report) {
         previousEmployee = row.employeeCode;
         const detail = dailySheet.addRow({
             employee: `${row.employeeCode} — ${row.employeeName}`,
-            dateStatus: `${dateLabel(row.date)}\n${row.employmentStatus || '—'}`,
+            dateStatus: `${dateLabel(row.date)}\n${row.employmentStatus || '—'}${Object.values(row.validity).includes('PROVISIONAL') ? '\nΠροσωρινά αποτελέσματα' : ''}`,
             declared: row.declared, cards: row.cards, categories: reviewCategoryRichText(row),
             approved: row.approved,
-            actual: exportNumber(row.values.ores_pragmatikhs_ergasias_apologistika),
+            actual: exportNumber(row.values.ores_ergasias_apologistika),
             absence: exportNumber(row.values.ores_apoysias_apologistika),
             night: exportNumber(row.values.ores_nyxtas_apologistika),
             holiday: exportNumber(holidayTotal(row.values)),
@@ -663,7 +678,7 @@ function buildEmploymentReviewWorkbook(report) {
             cell.fill = { type: 'pattern', pattern: 'solid',
                 fgColor: { argb: detail.number % 2 ? 'FFFFFFFF' : 'FFF7F3EF' } };
         });
-        const semanticFills = [[8, row.absence || number(row.values.ores_apoysias_apologistika) > 0, 'FFFFC7CE'],
+        const semanticFills = [[8, number(row.values.ores_apoysias_apologistika) > 0, 'FFFFC7CE'],
             [10, row.holiday, 'FFFCE4D6'], [11, number(row.values.ores_prostheths_ergasias_apologistika) > 0, 'FFEADCF8'],
             [12, row.sixthDay, 'FFFFF2CC'], [13, row.seventhDay, 'FFFFC7CE'],
             [14, OVERTIME_COMPONENTS.overwork.some((field) => number(row.values[field]) > 0), 'FFFFF2CC'],
@@ -677,7 +692,7 @@ function buildEmploymentReviewWorkbook(report) {
     if (previousEmployee) {
         const employee = report.employees.find((item) => item.employeeCode === previousEmployee);
         const total = dailySheet.addRow({ employee: `Σύνολα εργαζομένου: ${employee.employeeName}`,
-            actual: exportNumber(employee.totals.ores_pragmatikhs_ergasias_apologistika),
+            actual: exportNumber(employee.totals.ores_ergasias_apologistika),
             absence: exportNumber(employee.totals.ores_apoysias_apologistika),
             night: exportNumber(employee.totals.ores_nyxtas_apologistika),
             holiday: exportNumber(holidayTotal(employee.totals)),
@@ -693,13 +708,13 @@ function buildEmploymentReviewWorkbook(report) {
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2F0D9' } };
         });
     }
-    const grand = dailySheet.addRow({ employee: 'Γενικά σύνολα',
-        actual: report.summary.totals.ores_pragmatikhs_ergasias_apologistika,
-        absence: report.summary.totals.ores_apoysias_apologistika,
-        night: report.summary.totals.ores_nyxtas_apologistika,
-        holiday: holidayTotal(report.summary.totals),
-        extra: report.summary.totals.ores_prostheths_ergasias_apologistika,
-        sixth: report.summary.totals.sixthDayHours, seventh: report.summary.totals.seventhDayHours,
+    const grand = dailySheet.addRow({ employee: provisional ? 'Γενικά σύνολα — περιλαμβάνουν προσωρινά' : 'Γενικά σύνολα',
+        actual: exportNumber(report.summary.totals.ores_ergasias_apologistika),
+        absence: exportNumber(report.summary.totals.ores_apoysias_apologistika),
+        night: exportNumber(report.summary.totals.ores_nyxtas_apologistika),
+        holiday: exportNumber(holidayTotal(report.summary.totals)),
+        extra: exportNumber(report.summary.totals.ores_prostheths_ergasias_apologistika),
+        sixth: exportNumber(report.summary.totals.sixthDayHours), seventh: exportNumber(report.summary.totals.seventhDayHours),
         overwork: overtimeBreakdown(report.summary.totals, OVERTIME_COMPONENTS.overwork),
         legal: overtimeBreakdown(report.summary.totals, OVERTIME_COMPONENTS.legal),
         illegal: overtimeBreakdown(report.summary.totals, OVERTIME_COMPONENTS.illegal) });
@@ -728,14 +743,18 @@ function buildEmploymentReviewWorkbook(report) {
     recapSheet.getCell('A1').value = 'ΑΝΑΚΕΦΑΛΑΙΩΣΗ ΣΥΝΟΛΩΝ ΑΝΑ ΕΡΓΑΖΟΜΕΝΟ';
     recapSheet.getCell('A1').font = { bold: true };
     recapSheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
-    recapSheet.addRow(['Κωδικός', 'Εργαζόμενος', 'Πραγματική εργασία', 'Απουσία', 'Νύχτα',
+    recapSheet.addRow(['Κωδικός', 'Εργαζόμενος', 'Πληρωτέες ώρες', 'Απουσίες προς μείωση αποδοχών', 'Νύχτα',
         'Αργίες', 'Πρόσθετη εργασία', '6η ημέρα', '7η ημέρα', 'Υπερεργασία',
         'Νόμιμη Υπερωρία', 'Παράνομη Υπερωρία']);
     recapSheet.getRow(2).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     recapSheet.getRow(2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B4F3A' } };
+    recapSheet.getRow(2).height = 60;
+    recapSheet.getRow(2).eachCell(cell => {
+        cell.alignment = { ...cell.alignment, wrapText: true, vertical: 'middle' };
+    });
     report.employees.forEach((employee, index) => {
-        const row = recapSheet.addRow([employee.employeeCode, employee.employeeName,
-            employee.totals.ores_pragmatikhs_ergasias_apologistika,
+        const row = recapSheet.addRow([employee.employeeCode, employee.employeeName + (employee.rows.some(row => Object.values(row.validity).includes('PROVISIONAL')) ? ' — προσωρινά αποτελέσματα' : ''),
+            employee.totals.ores_ergasias_apologistika,
             employee.totals.ores_apoysias_apologistika, employee.totals.ores_nyxtas_apologistika,
             holidayTotal(employee.totals),
             employee.totals.ores_prostheths_ergasias_apologistika,
@@ -750,14 +769,14 @@ function buildEmploymentReviewWorkbook(report) {
                 fgColor: { argb: index % 2 ? 'FFF7F3EF' : 'FFFFFFFF' } };
         });
     });
-    const recapGrand = recapSheet.addRow(['', 'ΓΕΝΙΚΑ ΣΥΝΟΛΑ',
-        report.summary.totals.ores_pragmatikhs_ergasias_apologistika,
-        report.summary.totals.ores_apoysias_apologistika,
-        report.summary.totals.ores_nyxtas_apologistika,
-        holidayTotal(report.summary.totals),
-        report.summary.totals.ores_prostheths_ergasias_apologistika,
-        report.summary.totals.sixthDayHours,
-        report.summary.totals.seventhDayHours,
+    const recapGrand = recapSheet.addRow(['', provisional ? 'ΓΕΝΙΚΑ ΣΥΝΟΛΑ — ΠΕΡΙΛΑΜΒΑΝΟΥΝ ΠΡΟΣΩΡΙΝΑ' : 'ΓΕΝΙΚΑ ΣΥΝΟΛΑ',
+        exportNumber(report.summary.totals.ores_ergasias_apologistika),
+        exportNumber(report.summary.totals.ores_apoysias_apologistika),
+        exportNumber(report.summary.totals.ores_nyxtas_apologistika),
+        exportNumber(holidayTotal(report.summary.totals)),
+        exportNumber(report.summary.totals.ores_prostheths_ergasias_apologistika),
+        exportNumber(report.summary.totals.sixthDayHours),
+        exportNumber(report.summary.totals.seventhDayHours),
         overtimeBreakdown(report.summary.totals, OVERTIME_COMPONENTS.overwork),
         overtimeBreakdown(report.summary.totals, OVERTIME_COMPONENTS.legal),
         overtimeBreakdown(report.summary.totals, OVERTIME_COMPONENTS.illegal)]);
@@ -939,14 +958,14 @@ function dailyFlags(row) {
 }
 // Formatting only: keep source values and Excel exports unchanged.
 const pdfExportNumber = value => value == null || String(value).trim() === '' ||
-    String(value).trim() === unavailable ? 0 : value;
-const pdfNumber = value => number(pdfExportNumber(value));
-const pdfDisplayNumber = value => pdfNumber(value).toFixed(2);
+    String(value).trim() === unavailable ? unavailable : value;
+const pdfNumber = value => reviewNumbers.numberOrNull(pdfExportNumber(value));
+const pdfDisplayNumber = value => pdfNumber(value) === null ? unavailable : pdfNumber(value).toFixed(2);
 function dailyAnalysis(row) {
     const numeric = TOTAL_NUMBER_FIELDS
         .filter(([field]) => pdfNumber(row.values[field]) !== 0)
         .map(([field, label]) => ({ field: label,
-            value: pdfDisplayNumber(row.values[field]) }));
+            value: pdfDisplayNumber(row.values[field]) + (row.validity?.[field] === 'PROVISIONAL' ? ' (προσωρινό)' : '') }));
     const states = [
         row.apologistikoBook ? { field: 'Απολογιστικό βιβλίο', value: 'ΝΑΙ' } : null,
         row.repo ? { field: 'Ρεπό', value: 'ΝΑΙ' } : null,
@@ -1078,7 +1097,7 @@ function writeTotalsGrid(doc, aggregate, fonts, heading) {
 }
 const SIMPLE_PDF_SUMMARY_COLUMNS = Object.freeze([
     ['Κωδικός', 'code', 7], ['Εργαζόμενος', 'name', 18],
-    ['Πραγματική εργασία', 'actual', 9], ['Απουσία', 'absence', 7],
+    ['Πληρωτέες ώρες', 'actual', 9], ['Απουσίες προς μείωση αποδοχών', 'absence', 7],
     ['Νύχτα', 'night', 7], ['Αργίες', 'holiday', 7],
     ['Πρόσθετη εργασία', 'extra', 9], ['6η ημέρα', 'sixth', 6],
     ['7η ημέρα', 'seventh', 6], ['Υπερεργασία', 'overwork', 15],
@@ -1108,7 +1127,7 @@ function simplePdfSummaryDetails(counts = {}, rows = [], { includeDates = true }
 }
 function simplePdfSummaryRow(values = {}, identity = {}, details = []) {
     return Object.freeze({ code: text(identity.code), name: text(identity.name),
-        actual: pdfDisplayNumber(values.ores_pragmatikhs_ergasias_apologistika),
+        actual: pdfDisplayNumber(values.ores_ergasias_apologistika),
         absence: pdfDisplayNumber(values.ores_apoysias_apologistika),
         night: pdfDisplayNumber(values.ores_nyxtas_apologistika),
         holiday: pdfDisplayNumber(holidayTotal(values)),
@@ -1257,137 +1276,119 @@ function writeDailyAnalysis(doc, rows, fonts, heading = 'Απολογιστικ�
     doc.x = left;
 }
 function dossierChangeReason(row = {}, explicitReason = '') {
-    if (text(explicitReason)) return `Η αλλαγή αυτή έγινε επειδή ${text(explicitReason)}.`;
-    if (text(row.cards)) {
-        return 'Η αλλαγή αυτή έγινε επειδή οι καταγραφές της ψηφιακής κάρτας και τα ' +
-            'διαθέσιμα απολογιστικά στοιχεία έδωσαν διαφορετική τελική εικόνα από την προδηλωμένη.';
-    }
-    return 'Η αλλαγή αυτή έγινε βάσει των διαθέσιμων προδηλωμένων και απολογιστικών ' +
-        'στοιχείων της ημέρας.';
+    return typeof explicitReason === 'string' && explicitReason.trim()
+        ? `Ακριβής αιτιολογία χρήστη: «${explicitReason}».`
+        : 'Δεν έχει καταγραφεί αιτιολογία χρήστη στα διαθέσιμα στοιχεία.';
 }
-function dossierActorSentence({ source, actor, decidedAt, reuseScope } = {}) {
-    if (source !== 'HR' && !actor && !decidedAt) return '';
-    const parts = ['Η απόφαση εγκρίθηκε από το HR'];
-    if (actor) parts.push(`από τον χρήστη ${actor}`);
-    if (decidedAt) {
-        const decided = new Date(decidedAt);
-        const time = Number.isNaN(decided.getTime()) ? '' :
-            `${String(decided.getUTCHours()).padStart(2, '0')}:` +
-            `${String(decided.getUTCMinutes()).padStart(2, '0')}`;
-        parts.push(`στις ${dateLabel(decidedAt)}${time && time !== '00:00' ? `, ώρα ${time}` : ''}`);
+function dossierActorSentence({ actor, decidedAt } = {}) {
+    let timestamp = 'δεν έχει καταγραφεί';
+    if (decidedAt && !Number.isNaN(new Date(decidedAt).getTime())) {
+        timestamp = new Intl.DateTimeFormat('el-GR', { timeZone: 'Europe/Athens',
+            dateStyle: 'short', timeStyle: 'medium' }).format(new Date(decidedAt)) + ' (ώρα Ελλάδας)';
     }
-    let sentence = `${parts.join(' ')}.`;
-    if (reuseScope) sentence += ` Η εμβέλεια της απόφασης ήταν: ${reuseScope}.`;
-    return sentence;
+    return `Υπεύθυνος της καταχώρισης ή έγκρισης: ${actor || 'δεν έχει καταγραφεί'}. ` +
+        `Ημερομηνία και ώρα: ${timestamp}.`;
 }
 function buildDossierWeekNarrative(week = {}, weekRows = []) {
+    const missing = 'δεν είναι διαθέσιμο';
+    const numeric = value => reviewNumbers.numberOrNull(value);
+    const quantity = value => numeric(value) === null ? missing : numeric(value).toFixed(2).replace('.', ',');
+    const total = field => reviewNumbers.sum(weekRows.map(row => row.values?.[field]));
+    const category = value => ({ 'ΕΡΓ': 'εργασία', 'ΑΝ': 'ανάπαυση / ρεπό', 'ΜΕ': 'μη εργασία',
+        LEAVE: 'άδεια', SICKNESS: 'ασθένεια', ABSENCE: 'απουσία', REST_REPO: 'ανάπαυση / ρεπό',
+        NON_WORK: 'μη εργασία', UNCLASSIFIED: 'χωρίς τελικό χαρακτηρισμό',
+        OPEN: 'εκκρεμής έλεγχος', COMPLETED: 'ολοκληρωμένος έλεγχος' })[value] || value || missing;
+    const dates = rows => rows.length ? rows.map(row => dateLabel(row.date)).join(', ') : 'καμία στις διαθέσιμες εγγραφές';
     const events = [];
-    const coveredDates = new Set();
-    const automaticTransfers = week.automaticRepoResolutions || [];
-    automaticTransfers.forEach((transfer) => {
-        const source = weekRows.find((row) => row.date === transfer.sourceDate) || {};
-        const target = weekRows.find((row) => row.date === transfer.targetDate) || {};
-        const sourceChange = transfer.sourceDate
-            ? `Στις ${dateLabel(transfer.sourceDate)} είχε προδηλωθεί ${source.declaredCategory || 'ανάπαυση'}, ` +
-                `όμως από τις ψηφιακές κάρτες ή τα απολογιστικά στοιχεία προέκυψε ` +
-                `${source.finalCategory || 'εργασία'}. ` : '';
-        events.push(`${sourceChange}Στο πλαίσιο του εβδομαδιαίου ελέγχου πραγματοποιήθηκε ` +
-            `μεταφορά ρεπό${transfer.sourceDate ? ` από τις ${dateLabel(transfer.sourceDate)}` : ''} ` +
-            `στις ${dateLabel(transfer.targetDate)} και η τελική κατάσταση της ημέρας ` +
-            `ορίστηκε σε ${target.finalCategory || 'ΑΝ'}. Η αλλαγή αυτή έγινε επειδή η καθαρή ` +
-            'εβδομαδιαία επίλυση προσδιόρισε τη συγκεκριμένη ημέρα ως ημέρα ανάπαυσης.');
-        if (transfer.sourceDate) coveredDates.add(transfer.sourceDate);
-        coveredDates.add(transfer.targetDate);
+    const declaredRows = weekRows.filter(row => numeric(row.source?.ores_ergasias) > 0);
+    const declaredHours = reviewNumbers.sum(weekRows.map(row => row.source?.ores_ergasias));
+    const actualKnown = weekRows.every(row => numeric(row.values?.ores_pragmatikhs_ergasias_apologistika) !== null);
+    const actualRows = weekRows.filter(row => numeric(row.values?.ores_pragmatikhs_ergasias_apologistika) > 0);
+    events.push(`Προδηλωμένη απασχόληση: ${declaredRows.length} ημέρες (${dates(declaredRows)}), ` +
+        `${quantity(declaredHours)} ώρες. Πραγματική εργασία: ${actualKnown ? actualRows.length : missing} ημέρες ` +
+        `(${dates(actualRows)}), ${quantity(total('ores_pragmatikhs_ergasias_apologistika'))} ώρες. ` +
+        `Πληρωτέες ώρες: ${quantity(total('ores_ergasias_apologistika'))}.`);
+    const repos = weekRows.filter(row => row.repo === true);
+    events.push(`Απαιτούμενα ρεπό: ${quantity(week.requiredRepos ?? week.expected_repo)}. ` +
+        `Καταχωρισμένα ρεπό στο εμφανιζόμενο τμήμα της εβδομάδας: ${repos.length} (${dates(repos)}). ` +
+        'Όταν δεν αναφέρεται απαιτούμενος αριθμός, δεν τεκμαίρεται ότι η υποχρέωση καλύφθηκε.');
+    for (const [label, rows] of [['Άδειες', weekRows.filter(row => row.leave)],
+        ['Ασθένειες', weekRows.filter(row => row.sickness)],
+        ['Ημέρες με χαρακτηρισμό απουσίας', weekRows.filter(row => row.absence)]]) {
+        events.push(`${label}: ${rows.length} (${dates(rows)}).`);
+    }
+    events.push(`Πραγματικές ώρες απουσίας: ${quantity(reviewNumbers.sum(weekRows.map(row => row.source?.ores_apoysias_apologistika)))}. ` +
+        `Απουσίες προς μείωση αποδοχών: ${quantity(total('ores_apoysias_apologistika'))} ώρες.`);
+    weekRows.forEach(row => {
+        const payable = reviewNumbers.payableResult(row.source || {});
+        if (payable && payable.paidAbsenceHours > 0) events.push(`Στις ${dateLabel(row.date)}, ` +
+            `η αποθηκευμένη εφαρμογή της παραμέτρου εταιρείας προβλέπει ότι η επιλέξιμη ενδοημερήσια απουσία δεν μειώνει τις αποδοχές: ` +
+            `${quantity(payable.actualHours)} ώρες πραγματικής εργασίας και ${quantity(payable.paidAbsenceHours)} ώρες ` +
+            `απουσίας χωρίς μείωση αποδοχών αντιστοιχούν σε ${quantity(payable.payableHours)} πληρωτέες ώρες. ` +
+            'Η πίστωση αυτή δεν αποτελεί πρόσθετη πραγματική εργασία.');
+        else if (!payable && numeric(row.values?.ores_ergasias_apologistika) !== numeric(row.values?.ores_pragmatikhs_ergasias_apologistika)) {
+            events.push(`Στις ${dateLabel(row.date)} οι πληρωτέες και οι πραγματικές ώρες διαφέρουν. ` +
+                'Δεν υπάρχει διαθέσιμη αποθηκευμένη ανάλυση που να αποδίδει τη διαφορά στην παράμετρο απουσιών.');
+        }
+        if (row.leaveCategory) events.push(`Κατηγορία άδειας στα τρέχοντα στοιχεία της ${dateLabel(row.date)}: ${row.leaveCategory}.`);
     });
-    (week.repoDecisions || []).forEach((decision) => {
-        const reason = decision.reason
-            ? ` Η απόφαση τεκμηριώθηκε ως εξής: ${decision.reason}.`
-            : ' Η απόφαση βασίστηκε στα διαθέσιμα στοιχεία του εβδομαδιαίου ελέγχου.';
-        events.push(`Εξετάστηκε μεταφορά ρεπό από τις ${dateLabel(decision.sourceDate)} στις ` +
-            `${dateLabel(decision.targetDate)}. Η καταγεγραμμένη απόφαση ήταν «${decision.result}».${reason} ` +
-            dossierActorSentence(decision));
-        coveredDates.add(decision.sourceDate);
-        coveredDates.add(decision.targetDate);
+    for (const [label, date, hours] of [['6η ημέρα', week.sixthDay, week.sixthDayHours],
+        ['7η ημέρα', week.seventhDay, week.seventhDayHours]]) {
+        events.push(date ? `${label}: ${dateLabel(date)}, ${quantity(hours)} ώρες, όπως καταγράφηκαν στην εβδομαδιαία ανάλυση.`
+            : `${label}: δεν υπάρχει αντίστοιχη καταχώριση στα διαθέσιμα στοιχεία.`);
+    }
+    for (const [label, prefix] of [['Υπερεργασία', 'ores_yperergasias'],
+        ['Νόμιμη υπερωρία', 'ores_nominhs_yperorias'], ['Παράνομη υπερωρία', 'ores_paranomhs_yperorias']]) {
+        const hours = reviewNumbers.sum(['', '_nyxtas', '_argion', '_argion_nyxtas'].map(suffix => total(prefix + suffix + '_apologistika')));
+        events.push(`${label}: ${quantity(hours)} ώρες, με συνυπολογισμό των καταγεγραμμένων νυχτερινών ωρών και ωρών Κυριακής/αργίας της ίδιας κατηγορίας.`);
+    }
+    const slice = `${dateLabel(week.sliceStart || weekRows[0]?.date)} έως ${dateLabel(week.sliceEnd || weekRows.at(-1)?.date)}`;
+    events.push(`Η ανάλυση αφορά τις διαθέσιμες ημέρες ${slice} της συγκεκριμένης εβδομάδας. ` +
+        'Τα σύνολα της επιλεγμένης περιόδου εμφανίζονται χωριστά στην ανακεφαλαίωση. ' +
+        (text(week.weekStart).slice(0, 7) !== text(week.weekEnd).slice(0, 7)
+            ? 'Η εβδομάδα εκτείνεται σε δύο μήνες. ' : '') +
+        'Δεν διατίθεται ξεχωριστή τεκμηρίωση διαμηνιακών εξαρτήσεων στο υλικό αυτής της ενότητας.');
+    const provisional = weekRows.filter(row => row.historyPending || Object.values(row.validity || {}).includes('PROVISIONAL'));
+    events.push(provisional.length ? `Προσωρινά αποτελέσματα λόγω εκκρεμοτήτων στο ιστορικό όρων απασχόλησης: ${dates(provisional)}. ` +
+        'Οι σχετικές ώρες και τα αθροίσματά τους δεν αποτελούν οριστικά τεκμηριωμένα αποτελέσματα.'
+        : 'Δεν υπάρχει ένδειξη προσωρινών αποτελεσμάτων λόγω ιστορικού όρων απασχόλησης στις διαθέσιμες ημερήσιες εγγραφές.');
+    const actionLabels = { STAGE1_COMPLETED: 'ολοκλήρωση ελέγχου ημερήσιων στοιχείων',
+        STAGE1_PERIOD_SLICE_COMPLETED: 'ολοκλήρωση ελέγχου τμήματος περιόδου', STAGE2_COMPLETED: 'ολοκλήρωση ελέγχου αναπαύσεων',
+        STAGE3_DAILY_RESOLVED: 'οριστικός χαρακτηρισμός ημέρας', STAGE3_BULK_ITEM_AUTO_SATISFIED: 'καταχώριση αυτόματης επίλυσης',
+        UNDO: 'αναίρεση προηγούμενης απόφασης', CORRECTION: 'διόρθωση προηγούμενης καταχώρισης' };
+    const history = (week.audits || []).map((audit, index) => ({ index, when: audit.performed_at || audit.created_at, audit }));
+    (week.repoDecisions || []).forEach((decision, index) => history.push({
+        index: history.length + index, when: decision.decidedAt, decision }));
+    history.sort((a, b) => {
+        const aTime = new Date(a.when).getTime(), bTime = new Date(b.when).getTime();
+        return (Number.isFinite(aTime) ? aTime : Infinity) - (Number.isFinite(bTime) ? bTime : Infinity) || a.index - b.index;
     });
-    (week.stage3Decisions || []).forEach((decision) => {
-        const category = decision.leaveCategory
-            ? ` ως ${decision.leaveCategory}` : ` σε ${decision.result}`;
-        events.push(`Στις ${dateLabel(decision.date)} η αρχική κατάσταση ήταν ` +
-            `${decision.initial || 'χωρίς οριστικό χαρακτηρισμό'} και η ημέρα χαρακτηρίστηκε${category}. ` +
-            dossierChangeReason(weekRows.find((row) => row.date === decision.date), decision.reason) +
-            ` ${dossierActorSentence(decision)}`);
-        coveredDates.add(decision.date);
+    history.forEach(({ audit, decision }) => {
+        if (decision) {
+            events.push(`Καταγεγραμμένη απόφαση μεταφοράς ρεπό: προέλευση ${decision.sourceDate ? dateLabel(decision.sourceDate) : 'δεν έχει καταγραφεί'}, ` +
+                `προορισμός ${decision.targetDate ? dateLabel(decision.targetDate) : 'δεν έχει καταγραφεί'}. ` +
+                `Αποτέλεσμα απόφασης: ${category(decision.result)}. ${dossierChangeReason({}, decision.reason)} ` +
+                dossierActorSentence(decision));
+            return;
+        }
+        const affected = audit.decision_date ? dateLabel(audit.decision_date) : 'δεν έχει καταγραφεί συγκεκριμένη ημέρα';
+        const initial = audit.previous_classification ?? audit.before_stage?.status;
+        const final = audit.final_classification ?? audit.after_stage?.status;
+        const kind = audit.previous_classification !== undefined ? 'κατάσταση ημέρας' : 'κατάσταση ελέγχου';
+        events.push(`Ιστορικό γεγονός — ${actionLabels[audit.action] || 'καταχώριση χωρίς διαθέσιμη αναλυτική περιγραφή'}. ` +
+            `Ημερομηνία που αφορά: ${affected}. Αρχική ${kind}: ${category(initial)}. Τελική ${kind}: ${category(final)}. ` +
+            `Κατηγορία άδειας του γεγονότος: ${audit.kathgoria_adeias_apologistika || audit.leave_category || 'δεν έχει καταγραφεί'}. ` +
+            `${dossierChangeReason({}, audit.reason_or_notes)} ` +
+            `${dossierActorSentence({ actor: audit.performed_by_user_name, decidedAt: audit.performed_at })} ` +
+            'Η αριθμητική επίδραση του συγκεκριμένου γεγονότος δεν μπορεί να απομονωθεί χωρίς καταγεγραμμένες τιμές πριν και μετά.');
     });
-    (week.stage1Decisions || []).forEach((decision) => {
-        if (coveredDates.has(decision.date) || !decision.initial || !decision.result ||
-            decision.initial === decision.result) return;
-        const row = weekRows.find((candidate) => candidate.date === decision.date) || {};
-        let classification = `η τελική κατάσταση μεταβλήθηκε από ${decision.initial} σε ${decision.result}`;
-        if (row.leave) classification = `η ημέρα χαρακτηρίστηκε ως άδεια αντί για ${decision.initial}`;
-        else if (row.sickness) classification = `η ημέρα χαρακτηρίστηκε ως ασθένεια αντί για ${decision.initial}`;
-        else if (row.absence) classification = `η ημέρα χαρακτηρίστηκε ως απουσία αντί για ${decision.initial}`;
-        events.push(`Στις ${dateLabel(decision.date)} ${classification}. ` +
-            dossierChangeReason(row, decision.reason) + ` ${dossierActorSentence(decision)}`);
-    });
-    const sixthRow = weekRows.find((row) => row.date === week.sixthDay) || {};
-    if (week.sixthDay) events.push(`Στις ${dateLabel(week.sixthDay)} καταγράφηκε 6η ημέρα ` +
-        `απασχόλησης με ${pdfDisplayNumber(week.sixthDayHours)} ώρες εργασίας` +
-        `${week.sixthDayRate === null ? '' : ` και ποσοστό προσαύξησης ${week.sixthDayRate}%`}. ` +
-        `${sixthRow.specialCategory ? `Η ειδική κατηγορία του εργαζομένου ήταν ${sixthRow.specialCategory}. ` : ''}` +
-        `${week.sixthDayRate === 0 ? 'Εφαρμόστηκε μηδενικό ποσοστό λόγω της καταγεγραμμένης εξαίρεσης. ' : ''}` +
-        'Ο χαρακτηρισμός προέκυψε από την τελική εβδομαδιαία ανάλυση των ημερών πραγματικής εργασίας.' +
-        (pdfNumber(week.sixthDayIllegalOvertimeHours) > 0
-            ? ` Επιπλέον καταγράφηκαν ${pdfDisplayNumber(week.sixthDayIllegalOvertimeHours)} ` +
-                'ώρες παράνομης υπερωρίας πέραν των οκτώ ωρών.' : ''));
-    if (week.seventhDay) events.push(`Στις ${dateLabel(week.seventhDay)} καταγράφηκε 7η ημέρα ` +
-        `απασχόλησης με ${pdfDisplayNumber(week.seventhDayHours)} ώρες εργασίας σε ημέρα ` +
-        `ανάπαυσης. Πρόκειται για σοβαρή παράβαση και καταγράφηκαν ` +
-        `${pdfDisplayNumber(week.seventhDayIllegalOvertimeHours)} ώρες παράνομης υπερωρίας, ` +
-        'επειδή η τελική εβδομαδιαία ανάλυση κατέγραψε πραγματική εργασία και στις επτά ημέρες.');
-    weekRows.filter((row) => row.orphan).forEach((row) => {
-        const orphan = row.orphan;
-        const missing = orphan.type === 'START_ONLY'
-            ? 'καταγράφηκε μόνο η είσοδος και έλειπε η αντίστοιχη έξοδος'
-            : 'καταγράφηκε μόνο η έξοδος και έλειπε η αντίστοιχη είσοδος';
-        const resolved = orphan.status === 'Απαιτεί επίλυση'
-            ? 'Η περίπτωση παρέμεινε εκκρεμής και απαιτούσε περαιτέρω έλεγχο.'
-            : orphan.status === 'Επιλυμένο από εγκεκριμένη πολιτική'
-                ? `Η περίπτωση επιλύθηκε βάσει παλαιότερης εγκεκριμένης απόφασης HR ` +
-                    `με τελικό διάστημα εργασίας ${orphan.approvedInterval || 'χωρίς διαθέσιμο διάστημα'}.`
-                : `Η περίπτωση εξετάστηκε και επιλύθηκε από το HR με τελικό διάστημα ` +
-                    `εργασίας ${orphan.approvedInterval || 'χωρίς διαθέσιμο διάστημα'}.`;
-        const approval = orphan.approvedBy || orphan.approvedAt
-            ? ` Η επίλυση εγκρίθηκε από το HR${orphan.approvedBy ? ` από τον χρήστη ${orphan.approvedBy}` : ''}` +
-                `${orphan.approvedAt ? ` στις ${dateLabel(orphan.approvedAt)}` : ''}.` : '';
-        const reuse = orphan.reuseScope
-            ? ` Η εμβέλεια της απόφασης ήταν: ${orphan.reuseScope}.` : '';
-        events.push(`Στις ${dateLabel(row.date)} ${missing}. Η πραγματική καταγραφή ήταν ` +
-            `${orphan.rawPunch || 'μη διαθέσιμη'}. Η περίπτωση χαρακτηρίστηκε ως ορφανό χτύπημα. ` +
-            `${resolved}${approval}${reuse} Μετά τη διόρθωση ελέγχθηκε η ελάχιστη ημερήσια ` +
-            `ανάπαυση των 11 ωρών. ${orphan.restResult}.`);
-    });
-    const hourFacts = [
-        ['πρόσθετης εργασίας', week.totals?.ores_prostheths_ergasias_apologistika],
-        ['υπερεργασίας', week.totals?.ores_yperergasias_apologistika],
-        ['νόμιμης υπερωρίας', week.totals?.ores_nominhs_yperorias_apologistika],
-        ['παράνομης υπερωρίας', week.totals?.ores_paranomhs_yperorias_apologistika]
-    ].filter(([, value]) => pdfNumber(value) > 0);
-    if (hourFacts.length) events.push('Οι οριστικοποιημένες ημερήσιες τιμές της εβδομάδας ' +
-        `περιλαμβάνουν ${hourFacts.map(([label, value]) =>
-            `${pdfNumber(value).toFixed(2)} ώρες ${label}`).join(', ')}.`);
-    const summaryParts = [];
-    if (automaticTransfers.length || (week.repoDecisions || []).length) summaryParts.push('εξετάστηκε μεταφορά ρεπό');
-    if (events.some((event) => event.includes('τελική κατάσταση μεταβλήθηκε') ||
-        event.includes('χαρακτηρίστηκε ως'))) summaryParts.push('υπήρξαν αλλαγές ημερήσιων κατηγοριών');
-    if (week.sixthDay) summaryParts.push('προέκυψε 6η ημέρα');
-    if (week.seventhDay) summaryParts.push('προέκυψε 7η ημέρα');
-    const summary = events.length
-        ? `Κατά την εβδομάδα αυτή ${summaryParts.length ? summaryParts.join(', ') :
-            'καταγράφηκαν ουσιώδη γεγονότα που απαιτούν τεκμηρίωση'}.`
-        : 'Κατά την εβδομάδα αυτή δεν προέκυψε ουσιώδης μεταβολή μεταξύ των προδηλωμένων ' +
-            'και των τελικών στοιχείων και δεν απαιτήθηκε ανθρώπινη παρέμβαση.';
+    (week.automaticRepoResolutions || []).forEach(transfer => events.push(`Αυτόματη καταχώριση ανάπαυσης στις ` +
+        `${transfer.targetDate ? dateLabel(transfer.targetDate) : 'μη διαθέσιμη ημερομηνία'}. ` +
+        'Δεν διατίθεται ρητά καταγεγραμμένη σύνδεση με συγκεκριμένη ημέρα προέλευσης για αυτή την καταχώριση.'));
+    if (!history.length) events.push('Δεν διατίθενται αναλυτικά γεγονότα ιστορικού για αυτή την εβδομάδα. Αυτό δεν αποδεικνύει απουσία παρεμβάσεων ή διορθώσεων.');
     return Object.freeze({ title: `Εβδομάδα ${dateLabel(week.weekStart)} – ${dateLabel(week.weekEnd)}`,
-        summary, events: Object.freeze(events) });
+        summary: `Εργαζόμενος ${week.employeeCode || 'χωρίς διαθέσιμο κωδικό'}${week.employeeName ? ` — ${week.employeeName}` : ''}. ` +
+            'Παρουσιάζονται οι διαθέσιμες καταγραφές, με ρητή αναφορά των πληροφοριών που λείπουν.', events: Object.freeze(events) });
 }
 function writeDossierCover(doc, report, fonts) {
     const left = doc.page.margins.left;
@@ -1426,31 +1427,48 @@ function writeDossierCover(doc, report, fonts) {
 }
 function writeDossierWeekNarratives(doc, employee, fonts) {
     const left = doc.page.margins.left;
-    const width = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const width = doc.page.width - left - doc.page.margins.right;
     const bottom = () => doc.page.height - doc.page.margins.bottom;
-    employee.weeks.forEach((week) => {
+    const nextPage = () => {
+        doc.addPage();
+        doc.font(fonts.bold).fontSize(10).fillColor('#4f392a')
+            .text(`${employee.employeeCode} — ${employee.employeeName} — ΣΥΝΕΧΕΙΑ`, left, doc.y, { width });
+        doc.moveDown(0.45);
+    };
+    employee.weeks.forEach(week => {
         const narrative = buildDossierWeekNarrative(week,
-            employee.rows.filter((row) => row.weekStart === week.weekStart));
-        doc.font(fonts.regular).fontSize(8);
-        const body = [`Σύντομη σύνοψη: ${narrative.summary}`,
-            ...narrative.events.map((event) => `• ${event}`)].join('\n\n');
-        const bodyHeight = doc.heightOfString(body, { width: width - 24, lineGap: 2 });
-        const blockHeight = 31 + bodyHeight + 13;
-        if (doc.y + blockHeight > bottom()) {
-            doc.addPage();
-            doc.font(fonts.bold).fontSize(10).fillColor('#4f392a')
-                .text(`${employee.employeeCode} — ${employee.employeeName} — ΣΥΝΕΧΕΙΑ`);
-            doc.moveDown(0.45);
+            employee.rows.filter(row => row.weekStart === week.weekStart));
+        const paragraphs = [narrative.summary, ...narrative.events];
+        let continued = false;
+        let body = '';
+        const height = value => {
+            doc.font(fonts.regular).fontSize(8);
+            return doc.heightOfString(value, { width: width - 24, lineGap: 2 });
+        };
+        const draw = () => {
+            if (!body) return;
+            const y = doc.y, blockHeight = 46 + height(body);
+            doc.roundedRect(left, y, width, blockHeight, 3).fillAndStroke('#f7f3ef', '#d9cfc7');
+            doc.rect(left, y, width, 25).fill('#8a6a50');
+            doc.font(fonts.bold).fontSize(9).fillColor('#ffffff')
+                .text(narrative.title + (continued ? ' — ΣΥΝΕΧΕΙΑ' : ''), left + 8, y + 7, { width: width - 16 });
+            doc.font(fonts.regular).fontSize(8).fillColor('#222222')
+                .text(body, left + 12, y + 32, { width: width - 24, lineGap: 2 });
+            doc.y = y + blockHeight + 8; doc.x = left;
+            body = ''; continued = true;
+        };
+        if (doc.y + 90 > bottom()) nextPage();
+        for (const paragraph of paragraphs) {
+            const tokens = (paragraph + '\n\n').match(/\S+\s*|\s+/gu) || [];
+            for (const token of tokens) {
+                // Split even an exceptionally long unbroken note without overflowing a page.
+                for (const piece of token.match(/[\s\S]{1,120}/gu) || []) {
+                    if (46 + height(body + piece) > bottom() - doc.y) { draw(); nextPage(); }
+                    body += piece;
+                }
+            }
         }
-        const y = doc.y;
-        doc.roundedRect(left, y, width, blockHeight, 3).fillAndStroke('#f7f3ef', '#d9cfc7');
-        doc.rect(left, y, width, 25).fill('#8a6a50');
-        doc.font(fonts.bold).fontSize(9).fillColor('#ffffff')
-            .text(narrative.title, left + 8, y + 7, { width: width - 16 });
-        doc.font(fonts.regular).fontSize(8).fillColor('#222222')
-            .text(body, left + 12, y + 32, { width: width - 24, lineGap: 2 });
-        doc.y = y + blockHeight + 8;
-        doc.x = left;
+        draw();
     });
 }
 function writeBasicEmployeePresentation(doc, employee, fonts) {
@@ -1474,6 +1492,9 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
             `6ες ημέρες: ${pdfExportNumber(report.summary.sixthDays)}   7ες ημέρες: ${pdfExportNumber(report.summary.seventhDays)}   ` +
             `Παραβάσεις: ${report.summary.severeViolations}`
         );
+    }
+    if (report.daily.some(row => Object.values(row.validity).includes('PROVISIONAL'))) {
+        doc.font(fonts.regular).fontSize(8).text('Περιλαμβάνονται προσωρινά αριθμητικά αποτελέσματα λόγω ιστορικών εκκρεμοτήτων. Τα σχετικά σύνολα παραμένουν προσωρινά.');
     }
     if (!dossier) {
         report.employees.forEach((employee, index) => {

@@ -85,22 +85,25 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
     referenceFence = fenceEmployeeHistoryReferences,
     revalidateInTransaction = false,
     claimReconstructedInputs = false,
-    preloadedDecisionByRequestId = null, preloadedDecisionByProposalIdentity = null }) {
+    preloadedDecisionByRequestId = null, preloadedDecisionByProposalIdentity = null, dbSession = null }) {
+    if (dbSession && (!dbSession.inTransaction?.() || mutationRunner))
+        throw errorWithStatus('TRANSACTIONS_UNAVAILABLE', 503, 'TRANSACTIONS_UNAVAILABLE');
+    const read = query => (dbSession ? query.session(dbSession) : query).lean();
     const scope = scopeFromSession(session); const command = validateCommand(payload);
     const normalizedCommandIdentity = commandIdentity(command);
-    const retry = preloadedDecisionByRequestId instanceof Map
+    const retry = !dbSession && preloadedDecisionByRequestId instanceof Map
         ? preloadedDecisionByRequestId.get(command.request_id) || null
-        : await decisionModel.findOne({
+        : await read(decisionModel.findOne({
         team: scope.team,
         company_kod: scope.company_kod,
         request_id: command.request_id
-    }).lean();
+    }));
     if (retry) {
         if (retry.command_identity === normalizedCommandIdentity) return { decision: presentation(retry, retry.snapshot_fingerprint), idempotent: true };
         throw errorWithStatus('Το αναγνωριστικό αιτήματος έχει ήδη χρησιμοποιηθεί.', 409, 'REPO_DECISION_REQUEST_ID_CONFLICT');
     }
-    const initial = await reconstruct({ scope, command });
-    const final = await reconstruct({ scope, command });
+    const initial = await reconstruct({ scope, command, session: dbSession });
+    const final = await reconstruct({ scope, command, session: dbSession });
     if (typeof periodGuard === 'function') {
         await periodGuard({
             ypokatasthma: final.snapshot?.ypokatasthma || final.group?.ypokatasthma,
@@ -115,7 +118,7 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
         if (!reusable.fingerprint) {
             throw errorWithStatus('Η πρόταση δεν είναι ασφαλής για έλεγχο επαναχρησιμοποιήσιμης πολιτικής.', 409, 'REPO_REUSABLE_PROPOSAL_NOT_ELIGIBLE');
         }
-        const reusableCandidates = await approvalModel.find({
+        const reusableCandidates = await read(approvalModel.find({
             team: scope.team,
             company_kod: scope.company_kod,
             ypokatasthma: final.group.ypokatasthma,
@@ -127,7 +130,7 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
                 { reuse_fingerprint: reusable.fingerprint },
                 { reuse_fingerprints: mongoose.trusted({ $in: [reusable.fingerprint] }) }
             ]
-        }).select('_id reuse_effective_from reuse_effective_to').lean();
+        }).select('_id reuse_effective_from reuse_effective_to'));
         const applicable = reusableCandidates.find((approval) =>
             isEffectiveForBothMembers(approval, reusable.validation.canonical_items)
         );
@@ -142,15 +145,15 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
         }
     }
     const snapshot = final.snapshot;
-    const existingDecision = preloadedDecisionByProposalIdentity instanceof Map
+    const existingDecision = !dbSession && preloadedDecisionByProposalIdentity instanceof Map
         ? preloadedDecisionByProposalIdentity.get(final.fingerprint) || null
-        : await decisionModel.findOne({
+        : await read(decisionModel.findOne({
         team: scope.team,
         company_kod: scope.company_kod,
         ypokatasthma: snapshot.ypokatasthma,
         proposal_identity: final.fingerprint,
         decision_status: 'RECORDED'
-    }).lean();
+    }));
     if (existingDecision) throw errorWithStatus('Έχει ήδη καταγραφεί απόφαση για αυτή την πρόταση.', 409, 'REPO_DECISION_ALREADY_RECORDED');
     const record = {
         proposal_identity: final.fingerprint, proposal_id: snapshot.proposal_id, canonical_group_key: snapshot.canonical_group_key,
@@ -184,20 +187,20 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
             const created = await decisionModel.create([record], { session: dbSession });
             return Array.isArray(created) ? created[0] : created;
         };
-        const created = typeof mutationRunner === 'function'
+        const created = dbSession ? await createRecord(dbSession) : typeof mutationRunner === 'function'
             ? await mutationRunner((dbSession) => createRecord(dbSession))
             : await createRecord();
-        if (preloadedDecisionByRequestId instanceof Map) {
+        if (!dbSession && preloadedDecisionByRequestId instanceof Map) {
             preloadedDecisionByRequestId.set(command.request_id, created);
         }
-        if (preloadedDecisionByProposalIdentity instanceof Map) {
+        if (!dbSession && preloadedDecisionByProposalIdentity instanceof Map) {
             preloadedDecisionByProposalIdentity.set(final.fingerprint, created);
         }
         return { decision: presentation(created, final.fingerprint), idempotent: false };
     }
     catch (error) {
-        if (!isDuplicateKey(error)) throw error;
-        const racedRetry = await decisionModel.findOne({ team: scope.team, company_kod: scope.company_kod, request_id: command.request_id }).lean();
+        if (dbSession || !isDuplicateKey(error)) throw error;
+        const racedRetry = await read(decisionModel.findOne({ team: scope.team, company_kod: scope.company_kod, request_id: command.request_id }));
         if (racedRetry && racedRetry.command_identity === normalizedCommandIdentity) return { decision: presentation(racedRetry, racedRetry.snapshot_fingerprint), idempotent: true };
         throw errorWithStatus('Έχει ήδη καταγραφεί απόφαση για αυτή την πρόταση.', 409, 'REPO_DECISION_ALREADY_RECORDED');
     }

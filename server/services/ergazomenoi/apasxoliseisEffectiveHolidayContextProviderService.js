@@ -125,7 +125,8 @@ async function preloadEffectiveHolidayContextProvider({
             periodStart,
             periodEnd,
             companiesModel: models.companiesModel,
-            argiesModel: models.argiesModel
+            argiesModel: models.argiesModel,
+            requestReadCache: session ? null : models.requestReadCache
         })
     ];
     const loaded = [];

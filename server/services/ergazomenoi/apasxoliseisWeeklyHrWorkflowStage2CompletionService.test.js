@@ -68,6 +68,15 @@ function harness(classification, failure = '') {
 (async () => {
     {
         const h = harness('REST_REPO');
+        h.committed.state.stage1.status = 'OPEN';
+        h.committed.state.stage1.effective_fingerprint = '';
+        await completeWeeklyHrWorkflowStage2(h.args);
+        assert.equal(h.committed.state.stage1.status, 'OPEN');
+        assert.equal(h.committed.daily.length, 1);
+        assert.equal(h.committed.audits.length, 1);
+    }
+    {
+        const h = harness('REST_REPO');
         const slice = { period_start: '2026-06-01', period_end: '2026-06-30',
             actionable_dates: ['2026-06-09'], context_only_dates: ['2026-05-31'],
             context_fingerprint: 'c'.repeat(64), completion_fingerprint: FP1,

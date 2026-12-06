@@ -184,7 +184,7 @@ function castFingerprintDateSelector(dateSelector) {
         const fingerprints = await calculateHistoricalFingerprints({ scope: juneScope,
             prodhlomenaModel: castingProdhlomenaModel,
             holidayDependencyResolver: noHolidayDependencies });
-        assert.strictEqual(castFilters.length, 3);
+        assert.strictEqual(castFilters.length, process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED === 'false' ? 3 : 1);
         for (const filter of castFilters) {
             assert.strictEqual(filter.hmeromhnia.$gte.getTime(), periodStart.getTime());
             assert.strictEqual(filter.hmeromhnia.$lte.getTime(), periodEnd.getTime());

@@ -257,6 +257,7 @@ test('Stage 2 requires evidence and explicit bounded HR decisions through produc
             fullPage: false, animations: 'disabled' });
         await page.keyboard.press('Escape');
         await page.locator('.weekly-hr-stage2-exception-review').click();
+        await page.locator('.swal2-confirm').click();
         await page.locator('#employmentReviewStage3Collapse').waitFor({ state: 'visible' });
         await page.waitForFunction(() => document.getElementById('employmentReviewStage3Collapse')
             .classList.contains('show'));

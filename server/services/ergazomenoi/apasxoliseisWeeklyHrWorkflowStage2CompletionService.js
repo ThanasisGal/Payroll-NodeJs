@@ -232,11 +232,10 @@ async function completeWeeklyHrWorkflowStage2({ initialContext, actor: rawActor,
         const filter = { team: fresh.scope.team, company_kod: fresh.scope.company_kod,
             ypokatasthma: fresh.scope.ypokatasthma, employee_id: fresh.scope.employee_id,
             week_start: fresh.scope.week_start, week_end: fresh.scope.week_end };
-        const current = await querySession(stateModel.findOne(filter), session).lean();
+        const stored = await querySession(stateModel.findOne(filter), session).lean();
+        const current = stored || { ...filter, stage1: { status: 'OPEN',
+            completion_fingerprint: '', effective_fingerprint: '', version: 1 } };
         const attestation = stage1AttestationForStage2(fresh, current?.stage1);
-        if (!attestation) {
-            fail('STAGE2_UPSTREAM_STAGE1_STALE', 'Το Stage 1 δεν είναι authoritative.', 409);
-        }
         const previous = current.stage2 || { status: 'OPEN', completion_fingerprint: '', version: 0 };
         for (const item of items) await writeDaily({ row: { ...item.row,
             team: fresh.scope.team, company_kod: fresh.scope.company_kod },
@@ -256,7 +255,7 @@ async function completeWeeklyHrWorkflowStage2({ initialContext, actor: rawActor,
             reason_or_notes: reason, version: nextVersion };
         const rebasedStage1 = { ...current.stage1,
             version: Number(current.stage1.version || 0) + 1 };
-        if (attestation.scope === 'PERIOD_SLICE') {
+        if (attestation?.scope === 'PERIOD_SLICE') {
             const postContextFingerprint = text(post.lifecycle?.stages?.stage1
                 ?.current_context_fingerprint);
             if (!postContextFingerprint) fail('STAGE2_POST_WRITE_FINGERPRINT_MISSING',
@@ -266,16 +265,18 @@ async function completeWeeklyHrWorkflowStage2({ initialContext, actor: rawActor,
                     ? { ...slice, context_fingerprint: postContextFingerprint,
                         effective_fingerprint: postStage1Fingerprint,
                         version: Number(slice.version || 0) + 1 } : slice);
-        } else rebasedStage1.effective_fingerprint = postStage1Fingerprint;
+        } else if (attestation) rebasedStage1.effective_fingerprint = postStage1Fingerprint;
         const stage2Filter = current.stage2 ? { 'stage2.version': Number(previous.version || 0) }
             : { 'stage2.version': { $exists: false } };
         const persistedIdentity = { team: current.team, company_kod: current.company_kod,
             ypokatasthma: current.ypokatasthma, employee_id: current.employee_id,
             week_start: current.week_start, week_end: current.week_end };
         const update = await stateModel.collection.updateOne({ ...persistedIdentity,
-            'stage1.version': Number(current.stage1.version || 0), ...stage2Filter },
-        { $set: { stage1: rebasedStage1, stage2: nextStage } }, { session });
-        if (Number(update?.matchedCount ?? update?.n ?? 0) !== 1) fail('STAGE2_VERSION_CONFLICT',
+            'stage1.version': stored ? Number(current.stage1.version || 0) : { $exists: false }, ...stage2Filter },
+        { $set: { stage1: rebasedStage1, stage2: nextStage },
+            ...(!stored ? { $setOnInsert: { employee_kodikos: fresh.scope.employee_kodikos,
+                workflow_version: WORKFLOW_VERSION } } : {}) }, { session, upsert: !stored });
+        if (Number(update?.matchedCount ?? update?.n ?? 0) + Number(update?.upsertedCount || 0) !== 1) fail('STAGE2_VERSION_CONFLICT',
             'Το weekly state άλλαξε πριν από την ολοκλήρωση.', 409);
         await auditModel.create([{ ...fresh.scope, workflow_version: WORKFLOW_VERSION,
             stage: 'STAGE2', action: ACTION, stage_version: nextVersion,

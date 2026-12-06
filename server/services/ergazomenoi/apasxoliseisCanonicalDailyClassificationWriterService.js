@@ -64,13 +64,16 @@ async function writeCanonicalDailyClassification({
     const updates = planCanonicalDailyClassification({ row, classification, leave_category });
     const oldValues = {}; const newValues = {};
     for (const [field, value] of Object.entries(updates)) {
-        if (String(row?.[field] ?? '') !== String(value ?? '')) {
-            oldValues[field] = row?.[field] ?? '';
-            newValues[field] = value ?? '';
+        if (!Object.hasOwn(row, field) || !require('node:util').isDeepStrictEqual(row[field], value)) {
+            if (Object.hasOwn(row, field)) oldValues[field] = row[field];
+            newValues[field] = value;
         }
     }
     if (!Object.keys(newValues).length) return { unchanged: true, row,
         previous_classification: positiveClassification(row), updates };
+    if (Object.hasOwn(row, 'is_locked')) oldValues.is_locked = row.is_locked;
+    oldValues.__stage3_before_v1 = { version: 1 };
+    newValues.is_locked = true;
     const write = await prodhlomenaModel.updateOne({ _id: row._id,
         team: row.team, company_kod: row.company_kod, updatedAt: row.updatedAt }, {
         $set: { ...updates, is_locked: true, locked_by: actor_name,

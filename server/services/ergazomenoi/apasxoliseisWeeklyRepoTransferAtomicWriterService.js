@@ -35,22 +35,28 @@ function verifyFresh(fresh, row, prefix) {
 }
 
 async function writeWeeklyRepoTransferAtomically({ plan, connection = mongoose.connection, prodhlomenaModel = ProdhlomenaOrariaModel, auditModel = ProdhlomenaOrariaAuditModel, executionModel = ExecutionModel, capabilityProbe = defaultCapabilityProbe, now = () => new Date(), periodFence,
-    preloadedRowsById = null, revalidate = null }) {
+    preloadedRowsById = null, revalidate = null, transactionRunner = null, phase1Execution = null, dbSession = null }) {
+    if (dbSession && (!dbSession.inTransaction?.() || transactionRunner ||
+        dbSession.client !== connection.getClient())) throw applyError('TRANSACTIONS_UNAVAILABLE', 503);
     let transactionCapable = false;
     try { transactionCapable = await capabilityProbe(connection); } catch { transactionCapable = false; }
     if (!transactionCapable) throw applyError('TRANSACTIONS_UNAVAILABLE', 503);
-    const session = await connection.startSession(); let execution;
+    const session = dbSession || await connection.startSession(); let execution;
     try {
-        await session.withTransaction(async () => {
+        const write = async () => {
             if (typeof periodFence === 'function') await periodFence({ session, plan });
+            if (!phase1Execution)
+                await require('./apasxoliseisHistoricalPeriodReconstructionService').assertLegacyRestWriteAllowed({
+                    scope: { ...plan.scope, ypokatasthma: plan.decision.ypokatasthma },
+                    dates: [plan.source.date, plan.target.date], session });
             if (typeof revalidate === 'function') await revalidate(session);
             // A prepared batch is a preview. Revalidating writers always read the
             // actual pair in this callback, including every driver retry.
-            const sourceFresh = !revalidate && preloadedRowsById instanceof Map
+            const sourceFresh = !dbSession && !revalidate && preloadedRowsById instanceof Map
                 ? preloadedRowsById.get(String(plan.source.id))
                 : await freshRow(prodhlomenaModel, plan, plan.source, session);
             const source = verifyFresh(sourceFresh, plan.source, 'SOURCE');
-            const targetFresh = !revalidate && preloadedRowsById instanceof Map
+            const targetFresh = !dbSession && !revalidate && preloadedRowsById instanceof Map
                 ? preloadedRowsById.get(String(plan.target.id))
                 : await freshRow(prodhlomenaModel, plan, plan.target, session);
             const target = verifyFresh(targetFresh, plan.target, 'TARGET');
@@ -62,9 +68,13 @@ async function writeWeeklyRepoTransferAtomically({ plan, connection = mongoose.c
             await auditModel.create([auditRecord(plan, plan.source, timestamp)], { session });
             await auditModel.create([auditRecord(plan, plan.target, timestamp)], { session });
             [execution] = await executionModel.create([executionRecord(plan, timestamp)], { session });
-        });
+            return execution;
+        };
+        if (dbSession) await write();
+        else if (transactionRunner) await transactionRunner({ session, work: write });
+        else await session.withTransaction(write);
         return execution;
-    } finally { await session.endSession(); }
+    } finally { if (!dbSession) await session.endSession(); }
 }
 
 module.exports = { AUDIT_REASON, defaultCapabilityProbe, rowFilter, updateDocument, auditRecord, executionRecord, writeWeeklyRepoTransferAtomically };

@@ -1,6 +1,7 @@
 const { readOperationalHistory, operationalHistorySlices } = require('../ergazomenoi/employeeHistoryOperationalReadService');
 const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalizedEmployeeFilter');
 const mongoose = require('mongoose');
+const reviewNumbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
 const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
 
 const {
@@ -654,6 +655,9 @@ function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, karta
             terms
         );
         const classification = classifyDay(expectedWorkInfo.classificationHours, fullDailyHours);
+        const payable = reviewNumbers.payableResult(orario || {});
+        const payableHours = kartaErgasias && payable?.paidAbsenceHours > 0
+            ? payable.payableHours : expectedWorkInfo.payHours;
         const dailyFactHours = buildDailyFactHours(orario);
         const actualWorkFacts = resolveDailyActualWorkFacts(orario || {});
         dayWarnings.push(...actualWorkFacts.warnings);
@@ -668,10 +672,10 @@ function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, karta
 
         rows.push({
             date,
-            hours: expectedWorkInfo.payHours,
+            hours: payableHours,
             scheduledHours: expectedWorkInfo.scheduledHours,
             actualHours: expectedWorkInfo.actualHours,
-            payHours: expectedWorkInfo.payHours,
+            payHours: payableHours,
             classificationHours: expectedWorkInfo.classificationHours,
             fullDailyHours,
             classificationFullDailyHours: fullDailyHours,
@@ -703,6 +707,7 @@ function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, karta
             repo_apologistika: expectedWorkInfo.repo_apologistika,
             isRepoDay: expectedWorkInfo.isRepoDay,
             absenceHours: dailyFactHours.absenceHours,
+            deductibleAbsenceHours: payable?.deductibleAbsenceHours ?? dailyFactHours.absenceHours,
             nightHours: dailyFactHours.nightHours,
             holidayHours: dailyFactHours.holidayHours,
             yperergasiaHours: dailyFactHours.yperergasiaHours,

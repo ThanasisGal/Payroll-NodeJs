@@ -7,7 +7,7 @@ const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { historyCoverageDiagnostics } = require('../../utils/ergazomenoi/employmentHistoryCoverage');
 const { diagnostic, analysisDiagnostics } = require('./apasxoliseisReviewDiagnosticService');
 const { deriveDeferredWeekScope, isDeferredWeekPending, DEFERRED_WEEK_STATUS } = require('./apasxoliseisEmploymentPeriodScopeService');
-const { assessWeeklyRestEvidence } = require('./apasxoliseisWeeklyRestEvidenceService');
+const { assessWeeklyRestEvidence, isReviewPossibleLeave } = require('./apasxoliseisWeeklyRestEvidenceService');
 const { isPossibleLeave } = require('./apasxoliseisLeaveProvenanceService');
 const {
     deriveStoredStage1Decisions,
@@ -250,9 +250,11 @@ function applySequentialPresentation(stages) {
         const stage = stages[key];
         let presentationStatus = PRESENTATION_STATUS.COMPLETED;
         if (firstUnresolvedIndex >= 0) {
-            if (index > firstUnresolvedIndex) presentationStatus = PRESENTATION_STATUS.LOCKED;
-            else if (index === firstUnresolvedIndex) {
-                presentationStatus = stage.business_status === BUSINESS_STATUS.BLOCKED
+            if (key === 'stage4' && index > firstUnresolvedIndex) presentationStatus = PRESENTATION_STATUS.LOCKED;
+            else if (stage.business_status !== BUSINESS_STATUS.COMPLETED) {
+                presentationStatus = stage.business_status === BUSINESS_STATUS.DEFERRED_TO_NEXT_PERIOD
+                    ? BUSINESS_STATUS.DEFERRED_TO_NEXT_PERIOD
+                    : stage.business_status === BUSINESS_STATUS.BLOCKED
                     ? PRESENTATION_STATUS.BLOCKED
                     : stage.business_status === BUSINESS_STATUS.STALE
                         ? PRESENTATION_STATUS.STALE
@@ -299,7 +301,83 @@ function buildWeeklyHrLifecycleProjection(input = {}) {
             persisted_stage1_status: BUSINESS_STATUS.STALE, stages,
             stage1_no_classification_preview_items: [] };
     }
-    return buildCurrentWeeklyHrLifecycleProjection(input);
+    // Candidate evidence is a full-week read projection, independent of stage and period ownership.
+    const candidateEvidence = assessWeeklyRestEvidence({ rows: input.weekRows || [],
+        effectiveProfile: input.effectiveProfile, effectiveProfilesByDate: input.effectiveProfilesByDate,
+        expectedDateKeys: input.employmentDateScope?.employment_owned_dates,
+        companySettings: input.companySettings });
+    let projection = { ...buildCurrentWeeklyHrLifecycleProjection(input),
+        weekly_rest_candidate_presentation: {
+            recognized_count: candidateEvidence.recognized_count,
+            dates: candidateEvidence.confirmable_dates,
+            reason: candidateEvidence.reason
+        } };
+
+    projection.stages = { ...projection.stages, stage3: { ...projection.stages.stage3,
+        pending_items: (projection.stages.stage3.pending_items || []).map(item =>
+            candidateEvidence.confirmable_dates.includes(item.date)
+                ? { ...item, rest_decision_action: true, rest_decision_eligible: true }
+                : { ...item, rest_decision_reason: candidateEvidence.reason,
+                    rest_decision_message: candidateEvidence.missing_count === 0
+                        ? `Δεν επιτρέπεται επιπλέον ΡΕΠΟ: η εβδομάδα έχει ήδη ${candidateEvidence.recognized_count} τεκμηριωμένες αναπαύσεις (${candidateEvidence.recognized_dates.join(', ')}). 1. Ελέγξτε τις αναπαύσεις της εβδομάδας. 2. Επιλέξτε τον τεκμηριωμένο χαρακτηρισμό της ημέρας. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: WEEKLY_REST_ALREADY_SATISFIED.`
+                        : 'Η ημέρα δεν επιβεβαιώθηκε ως επιτρεπτή ανάπαυση από τα στοιχεία της εβδομάδας. 1. Ελέγξτε τους ισχύοντες όρους και τα στοιχεία της ημέρας. 2. Επιλέξτε χαρακτηρισμό μόνο με επαρκή τεκμηρίωση. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: ' + candidateEvidence.reason }) } };
+    const period = input.periodScope || input.employmentDateScope || {};
+    const weekEnd = dateKeyUtc(input.scope?.week_end || input.employmentDateScope?.natural_week_end);
+    const start = dateKeyUtc(period.period_start), end = dateKeyUtc(period.period_end);
+    const derivedRows = (input.weekRows || []).filter(row => !isPossibleLeave(row) && isReviewPossibleLeave(row) &&
+        (!start || !end || dateKeyUtc(row.hmeromhnia) >= start && dateKeyUtc(row.hmeromhnia) <= end));
+    if (derivedRows.length && (!start || !end || weekEnd >= start && weekEnd <= end)) {
+        const dates = unique([...(projection.stages.stage3.pending_dates || []), ...derivedRows.map(row => dateKeyUtc(row.hmeromhnia))]);
+        projection = { ...projection, derived_possible_leave_pending_dates: derivedRows.map(row => dateKeyUtc(row.hmeromhnia)),
+            current_stage: projection.current_stage || 'STAGE3', requires_hr_action: true,
+            total_pending_count: Math.max(projection.total_pending_count || 0, dates.length),
+            weekly_analysis_presentation_status: WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL,
+            stages: { ...projection.stages, stage3: { ...projection.stages.stage3,
+                business_status: BUSINESS_STATUS.OPEN, presentation_status: PRESENTATION_STATUS.ACTIVE,
+                enabled: true, open_by_default: !projection.current_stage || projection.current_stage === 'STAGE3',
+                pending_count: dates.length, pending_dates: dates,
+                pending_reasons: unique([...(projection.stages.stage3.pending_reasons || []), 'DERIVED_POSSIBLE_LEAVE_REVIEW_REQUIRED']),
+                pending_items: [...(projection.stages.stage3.pending_items || []), ...derivedRows.map(row => ({
+                    row_id: String(row._id), date: dateKeyUtc(row.hmeromhnia), allowed_classifications: [],
+                    rest_decision_action: true,
+                    rest_decision_eligible: candidateEvidence.confirmable_dates.includes(dateKeyUtc(row.hmeromhnia)),
+                    reasons: ['DERIVED_POSSIBLE_LEAVE_REVIEW_REQUIRED'] }))] },
+                stage4: { ...projection.stages.stage4, upstream_stages_completed: false,
+                    final_weekly_analysis_available: false, analysis_presentation_status: WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL } } };
+    }
+
+    if (!start || !end || !weekEnd || weekEnd < start || weekEnd > end) return projection;
+    const contextRows = (input.weekRows || []).filter(row => dateKeyUtc(row.hmeromhnia) < start && isPossibleLeave(row));
+    if (!contextRows.length) return projection;
+    const evidence = assessWeeklyRestEvidence({ rows: input.weekRows,
+        effectiveProfile: input.effectiveProfile, effectiveProfilesByDate: input.effectiveProfilesByDate,
+        expectedDateKeys: input.employmentDateScope?.employment_owned_dates,
+        companySettings: input.companySettings });
+    const extra = contextRows.map(row => ({ row_id: String(row._id), date: dateKeyUtc(row.hmeromhnia),
+        cross_period_rest: true, allowed_classifications: (() => {
+            const semantic = resolveNoWorkDaySemanticForDate({date:dateKeyUtc(row.hmeromhnia),effectiveProfilesByDate:input.effectiveProfilesByDate,effectiveProfile:input.effectiveProfile});
+            return semantic.classification === 'REST_REPO' ? ['LEAVE','SICKNESS','ABSENCE',...(evidence.confirmable_dates.includes(dateKeyUtc(row.hmeromhnia)) ? ['REST_REPO'] : [])]
+                : semantic.classification === 'NON_WORK' ? ['LEAVE','SICKNESS','ABSENCE','NON_WORK'] : [];
+        })(),
+        presentation_facts: { context_only: true, final_human_decision_required: true },
+        cross_period_rest_eligible: evidence.confirmable_dates.includes(dateKeyUtc(row.hmeromhnia)),
+        reasons: ['CROSS_PERIOD_DAY_CLASSIFICATION_REQUIRED'] }));
+    const dates = unique([...(projection.stages.stage3.pending_dates || []), ...extra.map(item => item.date)]);
+    const stage3 = { ...projection.stages.stage3, business_status: BUSINESS_STATUS.BLOCKED,
+        presentation_status: PRESENTATION_STATUS.ACTIVE, enabled: true,
+        open_by_default: !projection.current_stage || projection.current_stage === 'STAGE3',
+        pending_count: dates.length, pending_dates: dates,
+        pending_items: [...(projection.stages.stage3.pending_items || []), ...extra],
+        pending_reasons: unique([...(projection.stages.stage3.pending_reasons || []), 'CROSS_PERIOD_DAY_CLASSIFICATION_REQUIRED']) };
+    return { ...projection, current_stage: projection.current_stage || 'STAGE3', requires_hr_action: true,
+        total_pending_count: Math.max(projection.total_pending_count || 0, dates.length),
+        weekly_rest_candidate_presentation: { recognized_count: evidence.recognized_count,
+            dates: evidence.confirmable_dates },
+        weekly_analysis_presentation_status: WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL,
+        stages: { ...projection.stages, stage3, stage4: { ...projection.stages.stage4,
+            upstream_stages_completed: false, final_weekly_analysis_available: false,
+            analysis_presentation_status: WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL } } };
+
 }
 
 function buildCurrentWeeklyHrLifecycleProjection({
@@ -845,6 +923,9 @@ function buildCurrentWeeklyHrLifecycleProjection({
         effectiveProfile, effectiveProfilesByDate, expectedDateKeys,
         actionableDates: actionableDateSet ? [...actionableDateSet] : null,
         companySettings, workflow: afterStage1 });
+    const fullWeekRestEvidence = assessWeeklyRestEvidence({ rows,
+        effectiveProfile, effectiveProfilesByDate, expectedDateKeys,
+        companySettings, workflow: afterStage1 });
     const humanRestDecisionPending = restEvidence.candidate_dates.length > 0 &&
         !stage2ResolvedByDecision && stage2.business_status === BUSINESS_STATUS.COMPLETED;
     const stage2DecisionStatus = humanRestDecisionPending
@@ -1086,6 +1167,10 @@ function buildCurrentWeeklyHrLifecycleProjection({
         ...(boundary?.handoff_from_previous_period ? { deferred_week: boundary, deferred_action_required: true } : {}),
         employment_date_scope: employmentDateScope,
         rest_review_items: Object.freeze(restReviewItems),
+        weekly_rest_candidate_presentation: Object.freeze({
+            recognized_count: fullWeekRestEvidence.recognized_count,
+            dates: Object.freeze(fullWeekRestEvidence.confirmable_dates)
+        }),
         stage1_no_classification_preview_items: stage1NoClassificationPreviewItems,
         stages: Object.freeze(stages)
     });

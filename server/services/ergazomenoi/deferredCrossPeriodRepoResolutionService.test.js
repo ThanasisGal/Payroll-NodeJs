@@ -306,34 +306,42 @@ assert.throws(() => applyWtoDailyAccountingOverlay({ frozenDailyResults: frozenR
     decisions: [invalidProjectionDecision] }),
 (error) => error.code === 'WTODAILY_OVERLAY_ROW_OUTSIDE_PERIOD');
 
+// The owner is May: Sunday 03/05 belongs to May. Every negative case below
+// still requires a resolution in that owner period; April must remain independent.
+const duplicateOwnerProjectionDecision = JSON.parse(JSON.stringify(decision));
+duplicateOwnerProjectionDecision.period_projections.push(duplicateOwnerProjectionDecision.period_projections.find(item => item.side === 'TARGET_PERIOD'));
 const requiredDeferredWeek = { ...deferredWeek, requirement_status: 'REQUIRED' };
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek], decisions: [],
-    periodStart: sourcePeriod.period_start, periodEnd: sourcePeriod.period_end }).status, REQUIRED);
+    periodStart: targetPeriod.period_start, periodEnd: targetPeriod.period_end }).status, REQUIRED);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek], decisions: [decision],
-    periodStart: sourcePeriod.period_start, periodEnd: sourcePeriod.period_end }).status, READY);
+    periodStart: targetPeriod.period_start, periodEnd: targetPeriod.period_end }).status, READY);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek], decisions: [decision],
     periodStart: targetPeriod.period_start, periodEnd: targetPeriod.period_end }).status, READY);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek], decisions: [decision, decision],
-    periodStart: sourcePeriod.period_start, periodEnd: sourcePeriod.period_end }).status, REQUIRED);
-const missingAprilProjection = { ...decision,
-    period_projections: decision.period_projections.filter((item) => item.side !== 'SOURCE_PERIOD') };
+    periodStart: targetPeriod.period_start, periodEnd: targetPeriod.period_end }).status, REQUIRED);
+const missingOwnerProjection = { ...decision,
+    period_projections: decision.period_projections.filter((item) => item.side !== 'TARGET_PERIOD') };
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek],
-    decisions: [missingAprilProjection], periodStart: sourcePeriod.period_start,
-    periodEnd: sourcePeriod.period_end }).status, REQUIRED);
+    decisions: [missingOwnerProjection], periodStart: targetPeriod.period_start,
+    periodEnd: targetPeriod.period_end }).status, REQUIRED);
 const alteredProjection = JSON.parse(JSON.stringify(decision));
-alteredProjection.period_projections[0].projection_fingerprint = '0'.repeat(64);
+alteredProjection.period_projections.find(item => item.side === 'TARGET_PERIOD').projection_fingerprint = '0'.repeat(64);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek],
-    decisions: [alteredProjection], periodStart: sourcePeriod.period_start,
-    periodEnd: sourcePeriod.period_end }).status, REQUIRED);
+    decisions: [alteredProjection], periodStart: targetPeriod.period_start,
+    periodEnd: targetPeriod.period_end }).status, REQUIRED);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek],
-    decisions: [duplicateProjectionDecision], periodStart: sourcePeriod.period_start,
-    periodEnd: sourcePeriod.period_end }).status, REQUIRED);
+    decisions: [duplicateOwnerProjectionDecision], periodStart: targetPeriod.period_start,
+    periodEnd: targetPeriod.period_end }).status, REQUIRED);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek],
     decisions: [{ ...decision, resolution_fingerprint: '0'.repeat(64) }],
-    periodStart: sourcePeriod.period_start, periodEnd: sourcePeriod.period_end }).status, REQUIRED);
+    periodStart: targetPeriod.period_start, periodEnd: targetPeriod.period_end }).status, REQUIRED);
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek],
-    decisions: [{ ...decision, stale: true }], periodStart: sourcePeriod.period_start,
-    periodEnd: sourcePeriod.period_end }).status, REQUIRED);
+    decisions: [{ ...decision, stale: true }], periodStart: targetPeriod.period_start,
+    periodEnd: targetPeriod.period_end }).status, REQUIRED);
+
+assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [requiredDeferredWeek], decisions: [],
+    periodStart: sourcePeriod.period_start, periodEnd: sourcePeriod.period_end }).status, READY,
+    'the non-owner April period is independent; the unresolved owner May remains blocked above');
 
 const employees = [{ kodikos: '1', afm: '123456789', eponymo: 'ΔΟΚΙΜΗ', onoma: 'ΕΡΓΑΖΟΜΕΝΟΣ' }];
 const canonical = (rows) => buildCanonicalApologistikosRows({ rows, employees });

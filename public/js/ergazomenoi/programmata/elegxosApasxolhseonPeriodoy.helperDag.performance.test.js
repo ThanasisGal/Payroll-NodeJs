@@ -86,7 +86,7 @@ async function testHelperDagAndFinalBarrier() {
         return value.promise;
     };
     const sandbox = {
-        URLSearchParams, Map, console,
+        URLSearchParams, Map, console, currentReviewLoadGeneration: 0,
         document: { getElementById: (id) => elements[id] || null },
         window: {
             AppLoader: { begin() { events.push('loader-begin'); }, end() { events.push('loader-end'); } },
@@ -128,15 +128,17 @@ async function testHelperDagAndFinalBarrier() {
     vm.createContext(sandbox);
     vm.runInContext(`${source.slice(start, end)}; this.loadResults = loadResults;`, sandbox);
     const loading = sandbox.loadResults();
-    assert.ok(events.includes('period-start') && events.includes('review-start'));
+    assert.ok(events.includes('review-start'));
+    assert.ok(!events.includes('period-start'));
     period.resolve({ calculation: { authoritative_result: true }, allowed_actions: {} });
-    review.resolve({ async json() { return { success: true, finalized: false, rows: [],
+    review.resolve({ async json() { return { success: true, finalized: false, rows: [], period_control: { success: true, calculation: { authoritative_result: true }, allowed_actions: {} },
         canonicalLifecycleProjections: [], stage2BulkPreview: null }; } });
     await flush();
-    for (const name of ['scenario', 'grouping', 'approvals', 'dry-run', 'repo']) {
+    for (const name of ['grouping', 'approvals', 'dry-run', 'repo']) {
         assert.ok(events.includes(`${name}-start`), `${name} πρέπει να ξεκινήσει στο ίδιο DAG level`);
     }
-    assert.ok(!events.includes('orphan-start'));
+    assert.ok(events.includes('orphan-start'));
+    assert.ok(!events.includes('scenario-start'));
     assert.ok(!events.includes('final-presentation'));
 
     helpers.grouping.resolve({ previewRows: [], grouping: null, atomicGroupProjection: null });
@@ -144,7 +146,7 @@ async function testHelperDagAndFinalBarrier() {
     helpers['dry-run'].resolve({});
     helpers.repo.resolve();
     await flush();
-    assert.ok(!events.includes('final-presentation'), 'η παρουσίαση περιμένει και το scenario result');
+    assert.ok(!events.includes('final-presentation'), 'η παρουσίαση περιμένει τον έλεγχο ορφανών');
     helpers.scenario.resolve([]);
     await flush();
     assert.ok(events.includes('orphan-start'));
@@ -153,7 +155,7 @@ async function testHelperDagAndFinalBarrier() {
     assert.equal(await loading, true);
     assert.ok(events.indexOf('final-presentation') > events.indexOf('orphan-start'));
     assert.ok(events.indexOf('loader-end') > events.indexOf('final-presentation'));
-    for (const name of ['period', 'review', 'scenario', 'grouping', 'approvals', 'dry-run', 'repo', 'orphan']) {
+    for (const name of ['review', 'grouping', 'approvals', 'dry-run', 'repo', 'orphan']) {
         assert.equal(events.filter((event) => event === `${name}-start`).length, 1, `${name} request count`);
     }
 }

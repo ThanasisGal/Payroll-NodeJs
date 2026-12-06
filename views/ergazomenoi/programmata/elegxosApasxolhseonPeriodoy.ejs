@@ -295,8 +295,8 @@
                             <th>Προδηλωμένο</th>
                             <th>Κάρτες</th>
                             <th>Απολογιστικό</th>
-                            <th>Ώρες</th>
-                            <th>Απουσίες</th>
+                            <th>Πληρωτέες ώρες</th>
+                            <th>Απουσίες προς μείωση αποδοχών</th>
                             <th>Νύχτα</th>
                             <th>Αργία</th>
                             <th>Πρόσθ.</th>
@@ -514,5 +514,12 @@
     <script src="<%= script('ergazomenoi/programmata/wtoDailySubmissionRevisionUi') %>"></script>
     <link rel="stylesheet" href="/static/css/ergazomenoi/employmentReviewDayLeaveDropdown.css">
     <script src="/static/js/ergazomenoi/genika/employeeHistoryProposalDropdowns.js"></script>
-    <script src="<%= script('ergazomenoi/programmata/elegxosApasxolhseonPeriodoy') %>"></script>
+    <% const accountingScriptUrl = script('ergazomenoi/programmata/accountingControlResult'); %>
+    <script src="<%= NODE_ENV === 'production' ? accountingScriptUrl : '/static/js/ergazomenoi/programmata/accountingControlResult.js?' + (accountingScriptUrl.split('?')[1] || '') %>"></script>
+    <% if (process.env.NODE_ENV === 'development' && process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true') { %>
+    <input type="hidden" id="crossPeriodRestWorkflowEnabled" value="1">
+    <script src="/static/js/ergazomenoi/programmata/crossPeriodRestSwal.js"></script>
+    <% } %>
+    <% const reviewScriptUrl = script('ergazomenoi/programmata/elegxosApasxolhseonPeriodoy'); %>
+    <script src="<%= NODE_ENV === 'production' ? reviewScriptUrl : '/static/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js?' + (reviewScriptUrl.split('?')[1] || '') %>"></script>
 </div>

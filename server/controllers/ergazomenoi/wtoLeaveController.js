@@ -134,7 +134,9 @@ function createWtoLeaveController(dependencies = {}) {
         preview: async (req, res) => {
             try {
                 assertBrowserInput(req.body);
-                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body });
+                // This read route uses stored results; submit keeps the default freshness checks.
+                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body,
+                    requireCurrentResults: false });
                 return res.json(dataset.response);
             } catch (error) {
                 return sendControllerError(res, error, 'Η προεπισκόπηση WTOLeave απέτυχε.');
@@ -146,6 +148,10 @@ function createWtoLeaveController(dependencies = {}) {
                 assertBrowserInput(req.body, { submit: true });
                 const requestId = assertRequestId(req.body.request_id);
                 const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body });
+                if (dataset.response.submission_past_deadline === true) {
+                    throw controllerError('WTOLEAVE_SUBMISSION_DEADLINE_EXPIRED',
+                        'Η υποβολή αδειών σταμάτησε επειδή έληξε η προθεσμία της περιόδου. 1. Ελέγξτε την προεπισκόπηση. 2. Κρατήστε τα αποτελέσματα για το αρχείο σας. Δεν αποθηκεύτηκε καμία αλλαγή και δεν έγινε υποβολή. Κωδικός αναφοράς: WTOLEAVE_SUBMISSION_DEADLINE_EXPIRED.', 409);
+                }
                 if (!dataset.response.submission_eligible || !dataset.payload || !dataset.parity.exact) {
                     throw controllerError('WTOLEAVE_PREVIEW_NOT_SUBMITTABLE',
                         'Τα authoritative δεδομένα WTOLeave δεν είναι επιλέξιμα για υποβολή.', 409);

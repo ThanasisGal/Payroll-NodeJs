@@ -37,6 +37,22 @@ async function assertErganiScopeCurrent(model, filter, session = null, { employm
     ]) }).select('ergani_pipeline');
     if (session) query.session(session);
     assertErganiResultsCurrent(await query.lean());
+    const company = await require('../../models/companies').CompaniesModel.findOne({
+        _id: scope.company_kod, team: scope.team
+    }).select('apoysies_meionoyn_apodoxes').lean();
+    if (!company) return;
+    const reducesPay = company.apoysies_meionoyn_apodoxes !== false;
+    const candidatesQuery = model.find({ ...scope, is_locked: require('mongoose').trusted({ $ne: true }),
+        kathgoria_ergasias_apologistika: 'ΕΡΓ', ores_apoysias_apologistika: require('mongoose').trusted({ $gt: 0 }),
+        repo_apologistika: require('mongoose').trusted({ $ne: true }), adeia_apologistika: require('mongoose').trusted({ $ne: true }),
+        astheneia_apologistika: require('mongoose').trusted({ $ne: true })
+    }).select('compensation_breakdown_apologistika');
+    if (session) candidatesQuery.session(session);
+    const candidates = await candidatesQuery.lean();
+    if (candidates.some(row => {
+        const captured = row.compensation_breakdown_apologistika?.payable;
+        return captured ? captured.reducesPay !== reducesPay : !reducesPay;
+    })) throw pendingResultError('CALCULATION');
 }
 
 function pendingResultResponse(error) {

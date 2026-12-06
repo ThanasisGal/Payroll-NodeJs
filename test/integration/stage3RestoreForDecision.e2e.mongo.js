@@ -1,0 +1,46 @@
+'use strict';
+// One synthetic day on the existing isolated replica set; production services unchanged.
+const fs=require('node:fs'),path=require('node:path'),Module=require('node:module');
+const filename=path.join(__dirname,'stage3SequentialBackend.e2e.mongo.js');
+let source=fs.readFileSync(filename,'utf8');
+const replace=(a,b)=>{if(!source.includes(a))throw Error('RESTORE_FIXTURE_ANCHOR_CHANGED');source=source.replace(a,b);};
+replace("const result = { leavesSaved:","let failNextCalculation=false;const result = { leavesSaved:");
+replace('return calculate(args);',"if(failNextCalculation){failNextCalculation=false;throw Error('TEST_REASSESSMENT_FAILURE');}return calculate(args);");
+replace("phase = 'COLLECTION_PREREQUISITES';",`phase = 'COLLECTION_PREREQUISITES';
+    controller.stage3RestoreForDecisionBackendValidated=true;
+    const restoreWriter=require('../../server/services/ergazomenoi/apasxoliseisReviewRestoreWriter'),actualRestore=restoreWriter.writeReviewRestore;
+    restoreWriter.writeReviewRestore=async args=>{try{return await actualRestore(args);}catch(error){console.error('RESTORE_WRITER_FAILURE',error.code,error.message,String(error.stack));throw error;}};
+    const Audit=require('../../server/models/ergazomenoi').ProdhlomenaOrariaAuditModel,createRestoreAudit=Audit.create.bind(Audit);
+    Audit.create=async function(docs,options){
+        if(operation==='SETUP_REST')docs=docs.map(d=>({...d,oldValues:Object.fromEntries(Object.keys(d.newValues).map(k=>[k,d.oldValues[k]??'']))}));
+        return createRestoreAudit(docs,options);
+    };`);
+const a=source.indexOf("    await perform('A_LEAVE','LEAVE',leaveCells);"),b=source.indexOf('})().catch(error=>',a);
+if(a<0||b<0)throw Error('RESTORE_CASE_ANCHOR_CHANGED');
+source=source.slice(0,a)+`
+    const cell=restCells[0];assert.ok(cell);
+    await perform('SETUP_REST','REST_REPO',[cell]);
+    operation='RESTORE_FOR_DECISION';
+    const original=await employees.ProdhlomenaOrariaAuditModel.findOne({...scope,prodhlomena_oraria_id:cell.row_id}).sort({changedAt:-1}).lean();
+    assert.throws(()=>require('../../server/services/ergazomenoi/apasxoliseisStage3RepoUndoService').undoSnapshot(original),{code:'STAGE3_UNDO_PRIOR_STATE_UNPROVEN'});
+    const before=await employees.ProdhlomenaOrariaModel.findById(cell.row_id).lean();
+    const command={...cell,ypokatasthma:'0000',rest_workflow:true,undo_repo:true,restore_for_decision:true,request_id:'restore-'+crypto.randomUUID(),reason:'Επανεξέταση μίας ημέρας'};
+    const preview=await invoke('resolveCrossPeriodRestDay',session,command);assert.ok(preview.approval);
+    const commit={...command,commit:true,approval:preview.approval,expected_input_fingerprint:preview.input_fingerprint};
+    await employees.ProdhlomenaOrariaModel.collection.updateOne({_id:before._id},{$set:{locked_by:'other'}});
+    await assert.rejects(()=>invoke('resolveCrossPeriodRestDay',session,commit));
+    await employees.ProdhlomenaOrariaModel.collection.updateOne({_id:before._id},{$set:{locked_by:before.locked_by}});
+    failNextCalculation=true;
+    const failed=await invoke('resolveCrossPeriodRestDay',session,commit);assert.equal(failed.actionSaved,true,JSON.stringify(failed));assert.notEqual(failed.outcome,'SAVED_REASSESSED');
+    const savedCount=await employees.ProdhlomenaOrariaAuditModel.countDocuments({...scope,prodhlomena_oraria_id:cell.row_id});
+    const recovered=await invoke('resolveCrossPeriodRestDay',session,commit);assert.equal(recovered.outcome,'SAVED_REASSESSED',JSON.stringify(recovered));
+    assert.equal(await employees.ProdhlomenaOrariaAuditModel.countDocuments({...scope,prodhlomena_oraria_id:cell.row_id}),savedCount);
+    const restored=await employees.ProdhlomenaOrariaModel.findById(cell.row_id).lean();assert.equal(restored.is_locked,false);assert.equal(restored.kathgoria_adeias_apologistika,'POSSIBLE_LEAVE');
+    const counts=JSON.stringify(calculations);await invoke('resolveCrossPeriodRestDay',session,commit);assert.equal(JSON.stringify(calculations),counts);
+    assert.deepEqual(await employees.ProdhlomenaOrariaAuditModel.findById(original._id).lean(),original);
+    for(const key of Object.keys(before).filter(k=>k.startsWith('cards_')||['apo_ora_01','eos_ora_01','kathgoria_ergasias','ores_ergasias','repo','adeia'].includes(k)))assert.deepEqual(restored[key],before[key],key);
+    await perform('NEW_LEAVE','LEAVE',[cell]);
+    assert.equal((await employees.ProdhlomenaOrariaModel.findById(cell.row_id).lean()).adeia_apologistika,true);
+    console.log('RESTORE_FOR_DECISION_PASS',JSON.stringify({restore:true,newLeave:true,recovery:true,idempotency:true,lockConflict:true,calculations}));
+`+source.slice(b);
+const fixture=new Module(filename,module);fixture.filename=filename;fixture.paths=Module._nodeModulePaths(__dirname);fixture._compile(source,filename);

@@ -29,14 +29,17 @@ const selected = analyzeDeferredCrossPeriodRepoTransfer({ weekRows: candidateRow
     employmentProfile: { typos_apasxolhshs: 'PLHRHS', hmeres_ergasias_ebdomadas: 5 },
     selectedSourceRowId: 'r3', selectedTargetRowId: 'r4' });
 assert.equal(selected.eligibility_status, 'ELIGIBLE'); assert.equal(selected.target.prodhlomena_oraria_id, 'r4');
-const baseWeek = { deferred_week_id: 'week', current_period_dates: ['2026-04-30'], next_period_context_dates: ['2026-05-01'] };
+const baseWeek = { week_start: '2026-04-27', week_end: '2026-05-03', deferred_week_id: 'week', current_period_dates: ['2026-04-30'], next_period_context_dates: ['2026-05-01'] };
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek, requirement_status: 'NOT_REQUIRED' }],
-    decisions: [], periodStart: '2026-04-01', periodEnd: '2026-04-30' }).status, 'READY');
+    decisions: [], periodStart: '2026-05-01', periodEnd: '2026-05-31' }).status, 'READY');
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek, requirement_status: 'REQUIRED' }],
-    decisions: [], periodStart: '2026-04-01', periodEnd: '2026-04-30' }).status,
+    decisions: [], periodStart: '2026-05-01', periodEnd: '2026-05-31' }).status,
     'WTODAILY_DEFERRED_BOUNDARY_RESOLUTION_REQUIRED');
 for (const requirement_status of ['NO_VALID_REST_DAY', 'ERGANI_CORRECTION_REQUIRED']) {
     assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek, requirement_status }],
-        decisions: [], periodStart: '2026-04-01', periodEnd: '2026-04-30' }).status, 'READY');
+        decisions: [], periodStart: '2026-05-01', periodEnd: '2026-05-31' }).status, 'READY');
 }
+// April defers this natural week; May owns its Sunday and enforces readiness.
+assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek, requirement_status: 'REQUIRED' }],
+    decisions: [], periodStart: '2026-04-01', periodEnd: '2026-04-30' }).status, 'READY');
 console.log('WTODaily deferred boundary requirement-state tests passed');
