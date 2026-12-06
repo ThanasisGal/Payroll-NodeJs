@@ -1,5 +1,6 @@
 'use strict';
 const mongoose = require('mongoose');
+const snapshotCodec = require('../../utils/requestReadSnapshotCodec');
 const WorkflowState = require('../../models/apasxoliseisWeeklyHrWorkflowState');
 const Decision = require('../../models/apasxoliseisWeeklyRepoTransferDecision');
 const { deriveDeferredWeekScope, isDateWithinEmploymentReviewPeriod } = require('./apasxoliseisEmploymentPeriodScopeService');
@@ -16,8 +17,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             assessor !== assessDeferredCrossPeriodRequirement) return work();
         const key = JSON.stringify([kind, scope.team, String(scope.company_kod), scope.ypokatasthma, identity]);
         const packed = await requestReadCache.getOrLoad(key,
-            async () => mongoose.mongo.BSON.serialize({ rows: await work() }));
-        return mongoose.mongo.BSON.deserialize(packed).rows;
+            async () => snapshotCodec.serialize({ rows: await work() }));
+        return snapshotCodec.deserialize(packed).rows;
     };
     if (!frozenSnapshot) {
         const source = require('../../models/ergazomenoi');
@@ -30,8 +31,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             if (!requestReadCache) return load();
             const key = JSON.stringify([kind, base.team, base.company_kod, base.ypokatasthma, ...range]);
             const packed = await requestReadCache.getOrLoad(key,
-                async () => mongoose.mongo.BSON.serialize({ rows: await load() }));
-            return mongoose.mongo.BSON.deserialize(packed).rows;
+                async () => snapshotCodec.serialize({ rows: await load() }));
+            return snapshotCodec.deserialize(packed).rows;
         };
         // Read a common day envelope only in this request, then retain each
         // caller's exact timestamps. No row outside its original range escapes.
@@ -141,8 +142,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             if (requestReadCache && !suppliedSnapshot && assessor === assessDeferredCrossPeriodRequirement) {
                 const packed = await requestReadCache.getOrLoad(
                     JSON.stringify(['boundary_assessment', week.deferred_week_id]),
-                    async () => mongoose.mongo.BSON.serialize({ assessment: await assess() }));
-                assessment = mongoose.mongo.BSON.deserialize(packed).assessment;
+                    async () => snapshotCodec.serialize({ assessment: await assess() }));
+                assessment = snapshotCodec.deserialize(packed).assessment;
             } else assessment = await assess();
         }
         catch (error) { assessment = { requirement_status: REQUIREMENT_STATUS.REQUIRED,

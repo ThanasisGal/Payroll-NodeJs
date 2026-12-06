@@ -1543,6 +1543,7 @@ async function readPresentationBoundaryContext(req, options) {
     ].includes(req.path) || options.frozenSnapshot || options.models || options.assessor ||
         process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED === 'false') return load();
     const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+    const snapshotCodec = require('../../utils/requestReadSnapshotCodec');
     const cache = req.__employmentReviewPeriodReadCache ||
         (req.__employmentReviewPeriodReadCache = new BoundedMemoryCache({ enabled: true }));
     // Keep full timestamps: a midnight period end and an end-of-day query differ.
@@ -1551,11 +1552,11 @@ async function readPresentationBoundaryContext(req, options) {
         options.scope.ypokatasthma, new Date(options.scope.period_start).toISOString(),
         new Date(options.scope.period_end).toISOString(), Boolean(options.batchReads)]);
     const packed = await cache.getOrLoad(key, async () =>
-        mongoose.mongo.BSON.serialize({ context: await loadWtoDailyDeferredBoundaryContext({
+        snapshotCodec.serialize({ context: await loadWtoDailyDeferredBoundaryContext({
             ...options, batchReads: true, requestReadCache: cache,
             measureRead: (name, work) => timeReviewRead(req,
                 `${options.batchReads ? 'review' : 'current'}_${name}`, work) }) }));
-    return mongoose.mongo.BSON.deserialize(packed).context;
+    return snapshotCodec.deserialize(packed).context;
 }
 
 async function assertActiveEmploymentReviewPeriodReadable(req, branchOverride = '', requiredRange = null) {
