@@ -154,7 +154,7 @@ assert.match(browser, /card mb-0 weekly-hr-stage1-bulk-toolbar/);
 assert.match(browser, /CARD_DATA_FOUND: 'Εντοπίστηκαν δεδομένα Ψηφιακών Καρτών'/);
 assert.match(browser, /NO_CARD_DATA_FOUND: 'Δεν εντοπίστηκαν δεδομένα Ψηφιακών Καρτών'/);
 assert.match(browser, /NOT_REQUIRED: 'Δεν απαιτείται'/);
-assert.match(browser, /showEmploymentReviewBoundaryContextDialog\(\)/);
+assert.match(browser, /showEmploymentReviewBoundaryContextDialog\(detail \+ boundaryHtml\)/);
 assert.match(browser, /confirmButtonText: 'Κλείσιμο',[\s\S]*heightAuto: false/);
 assert.match(browser, /returnFocus: false,[\s\S]*popup: 'employment-review-boundary-popup',[\s\S]*htmlContainer: 'employment-review-boundary-html-container'/);
 assert.match(browser, /const htmlContainer = Swal\.getHtmlContainer\(\);/);
@@ -177,7 +177,7 @@ assert.match(css, /#employmentReviewBoundaryContextButton:not\(:hover\):not\(:fo
 assert.match(css, /\.swal2-popup\.employment-review-boundary-popup\s*\{[\s\S]*max-height: calc\(100vh - 2rem\);[\s\S]*overflow: hidden;/);
 assert.doesNotMatch(css, /\.employment-review-boundary-html-container\s*\{[\s\S]*max-height:/);
 const boundaryDialogSource = browser.match(
-    /function showEmploymentReviewBoundaryContextDialog\(\) \{[\s\S]*?\n\}\n\nfunction renderEmploymentReviewBoundaryContextSummary/
+    /function showEmploymentReviewBoundaryContextDialog\(html = currentEmploymentReviewBoundaryContextDialogHtml\) \{[\s\S]*?\n\}\n\nfunction renderEmploymentReviewBoundaryContextSummary/
 )?.[0].replace(/\n\nfunction renderEmploymentReviewBoundaryContextSummary$/, '');
 assert.ok(boundaryDialogSource);
 const appliedBoundaryStyles = [];
@@ -189,12 +189,13 @@ const boundaryDialogOptions = vm.runInNewContext(`(() => {
     const employmentReviewSwal = (options) => options;
     const requestAnimationFrame = () => {};
     const refreshEmploymentReviewStickyLayout = () => {};
+    ${browser.match(/async function mountDeferredRepoChoices\([\s\S]*?\n}/)[0]}
     ${boundaryDialogSource}
     return showEmploymentReviewBoundaryContextDialog();
 })()`, { appliedBoundaryStyles, Promise });
 boundaryDialogOptions.didOpen();
 assert.deepStrictEqual(JSON.parse(JSON.stringify(appliedBoundaryStyles)), [
-    ['max-height', '18rem', 'important'],
+    ['max-height', 'min(24rem, 55dvh)', 'important'],
     ['overflow-y', 'auto', 'important'],
     ['overflow-x', 'hidden', 'important'],
     ['overscroll-behavior', 'contain']

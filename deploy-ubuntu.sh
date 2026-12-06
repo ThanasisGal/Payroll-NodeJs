@@ -905,6 +905,7 @@ declare -a ergazomenoi=(
     "public/js/ergazomenoi/programmata/wtoDailySubmissionRevisionUi.js"
     "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js"
     "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.orphanQualityCheck.js"
+    "public/js/ergazomenoi/programmata/accountingControlResult.js"
     "public/js/ergazomenoi/programmata/katastashElegxouApologistikouPinaka.js"
     "public/js/ergazomenoi/programmata/ektyposhOristikouApologistikouPinaka.js"
     "public/js/ergazomenoi/programmata/sendApologistikoButton.js"

@@ -89,16 +89,17 @@ test('real search and Excel/PDF exports retain September measurements before and
         const actualIndex = totals.getRow(1).values.indexOf('Πραγματική εργασία');
         assert.equal(totals.getRow(2).getCell(actualIndex).value, 175.5);
         assert.equal(totals.getRow(3).getCell(actualIndex).value, 175.5);
-        const absenceIndex = totals.getRow(1).values.indexOf('Ώρες απουσίας');
+        const absenceIndex = totals.getRow(1).values.indexOf('Απουσίες προς μείωση αποδοχών');
         assert.equal(totals.getRow(2).getCell(absenceIndex).value, 0.5);
-        if (legacy) assert.equal(totals.getRow(2).getCell(totals.getRow(1).values.indexOf('Πρόσθετη εργασία')).value, 'Μη διαθέσιμο');
+        if (legacy) assert.equal(totals.getRow(2).getCell(totals.getRow(1).values.indexOf('Πρόσθετη εργασία')).value, 0);
         for (const suffix of ['/export-pdf', '/export-audit-dossier-pdf']) {
             const response = await data.request(suffix); assert.equal(response.status, 200);
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'payroll-pr380-http-pdf-'));
             const file = path.join(dir, 'report.pdf'); fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
             const text = execFileSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' });
             assert.match(text, /175[.,]50/);
-            assert.doesNotMatch(text, /Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
+            if (legacy) assert.match(text, /προσωριν/i);
+            assert.doesNotMatch(text, /FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
             assert.match(text, /0[.,]00/);
         }
         assert.equal(await data.snapshot(), before, 'Search and exports never write any collection');
@@ -109,7 +110,7 @@ test('real search and Excel/PDF exports retain September measurements before and
     const book = new ExcelJS.Workbook(); await book.xlsx.load(Buffer.from(await response.arrayBuffer()));
     const totals = book.getWorksheet('ΣΥΝΟΛΑ ΑΝΑ ΕΡΓΑΖΟΜΕΝΟ');
     assert.equal(totals.getRow(2).getCell(totals.getRow(1).values.indexOf('Πραγματική εργασία')).value, 'Μη διαθέσιμο');
-    assert.equal(totals.getRow(2).getCell(totals.getRow(1).values.indexOf('Ώρες απουσίας')).value, 0.5);
+    assert.equal(totals.getRow(2).getCell(totals.getRow(1).values.indexOf('Απουσίες προς μείωση αποδοχών')).value, 0.5);
     assert.equal(await data.snapshot(), before);
 });
 
@@ -145,6 +146,10 @@ test('Chromium: independent employee totals, unknown values and responsive Stage
     const loaded = await page.evaluate(() => currentReviewRows.map(row => ({ ...row })));
     assert.equal(loaded.length, 30);
     const originalRows = JSON.stringify(loaded);
+    // Exercise unavailable-hours accessibility explicitly; independent dated
+    // actual work remains available even when historical employment terms are missing.
+    await page.evaluate(rows => renderReviewRows(rows), loaded.map((row, index) => index === 0
+        ? { ...row, ores_ergasias_apologistika: null, ores_pragmatikhs_ergasias_apologistika: null } : row));
     assert.equal(await page.locator('#resultsTable .stage4-hours-unavailable').count() > 0, true);
     const unknown = page.locator('#resultsTable .grand-total-row .stage4-hours-unavailable').first();
     assert.match(await unknown.getAttribute('title'), /δεν είναι τεκμηριωμένη/);
@@ -245,7 +250,7 @@ test('Chromium: independent employee totals, unknown values and responsive Stage
             sum: EmploymentReviewNumbers.sum([8, null]),
             editor: renderApologistikaFields({ ...row, ores_prostheths_ergasias_apologistika: null }) };
     });
-    assert.equal(semantics.value, null); assert.equal(semantics.sum, null);
+    assert.equal(semantics.value, 0); assert.equal(semantics.sum, null);
     assert.doesNotMatch(semantics.editor, /stage4-hours-unavailable/);
     assert.deepEqual(errors, []);
     assert.equal(await data.snapshot(), before);

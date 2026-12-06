@@ -139,7 +139,7 @@ test('Stage 1 completion, pending 12–13 September, approved NON_WORK and fresh
         assert.deepEqual(after.lifecycle_projection.stages.stage1.reviewed_possible_leave_dates, targetDates);
         assert.equal(after.lifecycle_projection.stages.stage3.stage2_automatic_resolution_items.length, 2);
         await search();
-        for (const date of targetDates) assert.match(await page.locator(`[data-guidance-date="${date}"]`).first().innerText(), /ΠΙΘ\. ΑΔΕΙΑ/);
+        for (const date of targetDates) assert.match(await page.locator(`[data-guidance-date="${date}"]`).first().innerText(), /ΜΕ/);
     });
 
     await t.test('already completed is reported separately and writes no second attestation', async () => {
@@ -227,7 +227,7 @@ test('Stage 1 completion, pending 12–13 September, approved NON_WORK and fresh
         assert.match(await page.locator('[data-guidance-date="2026-09-14"]').first().innerText(), /ΑΔΕΙΑ/);
         assert.match(await page.locator('[data-guidance-date="2026-09-15"]').first().innerText(), /ΑΠΟΥΣΙΑ/);
         for (const date of targetDates) assert.match(
-            await page.locator(`[data-guidance-date="${date}"]`).first().innerText(), /ΜΗ ΕΡΓΑΣΙΑ/);
+            await page.locator(`[data-guidance-date="${date}"]`).first().innerText(), /ΜΕ/);
     });
 
     await t.test('partial completion and a real competing input change preserve independent transactions', async () => {

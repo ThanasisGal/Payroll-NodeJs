@@ -9,7 +9,7 @@ function invoke(body, contentType = 'application/json') {
     validateRepoTransferApplyBody(req, res, () => { nextCalled = true; });
     return { result, nextCalled };
 }
-assert.strictEqual(REPO_TRANSFER_APPLY_BODY_LIMIT, '4kb');
+assert.strictEqual(REPO_TRANSFER_APPLY_BODY_LIMIT, '32kb');
 assert.strictEqual(invoke({ request_id: 'request-123' }).nextCalled, true);
 for (const body of [[], 'x', 1, { request_id: 'x', decision_id: 'abc' }, { other: 'x' }, { '$set': 'x' }, { 'a.b': 'x' }, { request_id: {} }, { request_id: [] }]) assert.strictEqual(invoke(body).result.code, 400);
 assert.strictEqual(invoke({ request_id: 'x' }, 'text/plain').result.code, 415);

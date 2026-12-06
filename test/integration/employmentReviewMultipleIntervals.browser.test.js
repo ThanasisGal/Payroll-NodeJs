@@ -314,8 +314,11 @@ test('multiple approved actual intervals survive real HTTP, MongoDB, reload and 
         }, readBack);
         const cell = page.locator('#resultsTable .employee-detail-row > td').nth(5);
         await cell.scrollIntoViewIfNeeded();
-        assert.match(await cell.innerText(), /09:00 - 13:00[\s\S]*16:58 - 20:58[\s\S]*ΟΡΦΑΝΟ ΧΤΥΠΗΜΑ/);
-        assert.match(await cell.locator('[title]').first().getAttribute('title'), /Εγκεκριμένος/);
+        assert.match(await cell.innerText(), /09:00 – 13:00[\s\S]*16:58 – 20:58/);
+        const cardCell = page.locator('#resultsTable .employee-detail-row > td').nth(3);
+        assert.match(await cardCell.innerText(), /09:00 - 13:00[\s\S]*16:45 - 20:45/);
+        assert.equal(readBack.orphan_card_resolution_preview.approvalCurrent, true);
+        assert.deepEqual(readBack.orphan_card_resolution_preview.approvedWorkIntervals, two);
         const fits = await cell.evaluate(node => [...node.querySelectorAll('.review-interval-line,.badge')].every(child => {
             const r = child.getBoundingClientRect(), c = node.getBoundingClientRect();
             return r.left >= c.left && r.right <= c.right + 1 && child.scrollWidth <= child.clientWidth + 1;

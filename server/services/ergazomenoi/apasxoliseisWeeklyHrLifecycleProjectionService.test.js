@@ -108,9 +108,11 @@ const lifecycle0001 = buildWeeklyHrLifecycleProjection({ weekRows: employee0001,
 assert.equal(lifecycle0001.stages.stage1.business_status, 'OPEN');
 assert.equal(lifecycle0001.stages.stage1.presentation_status, 'ACTIVE');
 assert.deepEqual(lifecycle0001.stages.stage1.pending_dates, ['2026-06-16']);
-for (const key of ['stage2', 'stage3', 'stage4']) {
-    assert.equal(lifecycle0001.stages[key].presentation_status, 'LOCKED');
+for (const key of ['stage2', 'stage3']) {
+    assert.equal(lifecycle0001.stages[key].presentation_status, 'ACTIVE');
+    assert.equal(lifecycle0001.stages[key].enabled, true);
 }
+assert.equal(lifecycle0001.stages.stage4.presentation_status, 'LOCKED');
 const lifecycle0001WithIncompleteStage2 = buildWeeklyHrLifecycleProjection({
     weekRows: employee0001, effectiveProfile: profile,
     stage2StateDiagnostic: 'INCOMPLETE_EMPLOYEE_WEEK'
@@ -118,7 +120,7 @@ const lifecycle0001WithIncompleteStage2 = buildWeeklyHrLifecycleProjection({
 assert.equal(lifecycle0001WithIncompleteStage2.stages.stage1.business_status, 'OPEN');
 assert.equal(lifecycle0001WithIncompleteStage2.stages.stage1.presentation_status, 'ACTIVE');
 assert.equal(lifecycle0001WithIncompleteStage2.stages.stage2.business_status, 'BLOCKED');
-assert.equal(lifecycle0001WithIncompleteStage2.stages.stage2.presentation_status, 'LOCKED');
+assert.equal(lifecycle0001WithIncompleteStage2.stages.stage2.presentation_status, 'BLOCKED');
 assert.equal(lifecycle0001WithIncompleteStage2.stages.stage2.stage2_applicability,
     'NOT_APPLICABLE');
 assert.equal(lifecycle0001WithIncompleteStage2.stages.stage2.pending_count, 1);
@@ -353,7 +355,7 @@ assert.equal(stale0014.stages.stage1.business_status, 'OPEN');
 assert.deepEqual(stale0014.stages.stage3.pending_dates, ['2026-06-17']);
 assert.deepEqual(stale0014.stages.stage3.resolved_before_stage3_dates, []);
 assert.equal(stale0014.stages.stage3.business_status, 'OPEN');
-assert.equal(stale0014.stages.stage3.presentation_status, 'LOCKED');
+assert.equal(stale0014.stages.stage3.presentation_status, 'ACTIVE');
 
 // Οι μη πλήρεις ημέρες που εξετάστηκαν στο Στάδιο 1 επιλύονται ως ΜΗ ΕΡΓΑΣΙΑ.
 // Η πλήρης ημέρα παραμένει εξαίρεση όταν δεν υπάρχει ασφαλής επίλυση ρεπό.
@@ -471,7 +473,7 @@ const genuinelyStaleConflict = buildWeeklyHrLifecycleProjection({
 });
 assert.equal(genuinelyStaleConflict.stages.stage1.persisted_status, 'STALE');
 assert.equal(genuinelyStaleConflict.stages.stage1.business_status, 'BLOCKED');
-assert.equal(genuinelyStaleConflict.stages.stage2.presentation_status, 'LOCKED');
+assert.equal(genuinelyStaleConflict.stages.stage2.presentation_status, 'COMPLETED');
 assert.deepEqual(buildStage1NoClassificationPreviewItems({
     rows: deterministicFullRepo, possibleDates: ['2026-06-22'], effectiveProfile: profile,
     repoTransfer: { source: { hmeromhnia: '2026-06-25' },
@@ -574,7 +576,7 @@ const approvedStage2 = buildWeeklyHrLifecycleProjection({ weekRows: stage2Rows,
 assert.equal(approvedStage2.stages.stage2.business_status, 'OPEN');
 assert.equal(approvedStage2.stages.stage2.decision_state, 'APPROVED_PENDING_APPLY');
 assert.equal(approvedStage2.stages.stage2.pending_items[0].apply_state, 'RUNTIME_DISABLED');
-assert.equal(approvedStage2.stages.stage3.presentation_status, 'LOCKED');
+assert.equal(approvedStage2.stages.stage3.presentation_status, 'COMPLETED');
 
 const appliedStage2 = buildWeeklyHrLifecycleProjection({ weekRows: stage2Rows,
     effectiveProfile: profile, scope: stage2Scope,

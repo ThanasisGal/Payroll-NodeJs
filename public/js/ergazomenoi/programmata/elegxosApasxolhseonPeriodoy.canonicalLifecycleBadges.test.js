@@ -28,7 +28,9 @@ assert.doesNotMatch(loadSource, /await renderWeeklyHrStage1\(rows/);
 const updateStart = frontend.indexOf('function updateEmploymentReviewWorkflowPresentation()');
 const updateEnd = frontend.indexOf('function renderWeeklyHrStage1BulkToolbar()', updateStart);
 const updateSource = frontend.slice(updateStart, updateEnd);
-assert.match(updateSource, /const allPayloads = \[\.\.\.currentCanonicalLifecyclePayloads\]/);
+assert.match(updateSource, /const merged = new Map\(currentCanonicalLifecyclePayloads\.map/);
+assert.match(updateSource, /weeklyHrStage1Payloads\.forEach\([\s\S]*if \(payload\.lifecycle_projection\) merged\.set/);
+assert.match(updateSource, /const allPayloads = \[\.\.\.merged\.values\(\)\]\.sort\(compareWeeklyHrStage1Payloads\)/);
 assert.doesNotMatch(updateSource, /previousLifecycle|weeklyHrStage1Payloads\.values/);
 
 const refreshStart = frontend.indexOf('async function refreshWeeklyHrStage1Scope(scope)');

@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
+const { frontendSyntheticFunctions } = require('../../../../test/fixtures/frontendSyntheticFunctions');
 const source = fs.readFileSync(require.resolve('./elegxosApasxolhseonPeriodoy'), 'utf8');
 const extract = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 
@@ -33,7 +34,7 @@ test('Chromium: saved Stage 1 payloads avoid fresh requests; frozen decisions re
         ` });
         // Extract the complete fallback body using its next named function, without evaluating the application.
         const fallback = source.match(/function renderWeeklyHrStage2LifecycleFallback\([\s\S]*?\n}/)[0];
-        await page.addScriptTag({ content: fallback });
+        await page.addScriptTag({ content: frontendSyntheticFunctions(source, ['renderWeeklyHrRepoCandidatesSummary'], ['escapeHtml', 'formatStage1DateKey', 'currentCanonicalLifecyclePayloads', 'weeklyHrStage1Payloads', 'weeklyHrStage1Scopes', 'weeklyHrStage1RowsById', 'weeklyHrStage1Selected', 'weeklyHrStage1DaySelected', 'weeklyHrStage1DayDrafts', 'weeklyHrStage1Page', 'currentReviewLoadGeneration', 'currentReviewLifecycleProjectionReady', 'canonicalDecisionTypeLabel']) + '\n' + fallback });
         await page.evaluate(async () => {
             const payload = { scope: { employee_kodikos: '001', week_start: '2026-08-31' },
                 rows: [{ _id: 'saved', ores_ergasias_apologistika: 6.37 }],

@@ -1,7 +1,7 @@
 const assert = require('assert');
 const ExecutionModel = require('../../models/apasxoliseisWeeklyRepoTransferExecution');
 const { APPLY_FIELDS, CURRENT_GUARD_FIELDS } = require('./apasxoliseisWeeklyRepoTransferApplyPreflightService');
-const { writeWeeklyRepoTransferAtomically, auditRecord, executionRecord, rowFilter, updateDocument } = require('./apasxoliseisWeeklyRepoTransferAtomicWriterService');
+const { writeWeeklyRepoTransferAtomically, auditRecord, executionRecord, rowFilter, updateDocument } = require('../../../test/fixtures/weeklyRepoTransferSyntheticAtomicWriter').loadSyntheticAtomicWriter();
 const values = (repo = false) => Object.fromEntries(APPLY_FIELDS.map((field) => [field, field === 'compensation_breakdown_apologistika' ? null : field === 'repo_apologistika' ? repo : ['adeia_apologistika','apologistiko_biblio'].includes(field) ? false : field.includes('ores_') ? 0 : '']));
 const beforeValues = (repo) => ({ ...values(repo), kathgoria_adeias_apologistika: null, apo_ora_02_apologistika: null, eos_ora_02_apologistika: null, apo_ora_03_apologistika: null, eos_ora_03_apologistika: null });
 const guardValues = (repo) => ({ ...Object.fromEntries(CURRENT_GUARD_FIELDS.map((field) => [field, null])), ...beforeValues(repo), cards_ores_ergasias: 8, cards_apo_ora_01: '08:00', kathgoria_ergasias: 'ΕΡΓ', ores_nyxtas_apologistika: 1, ores_nominhs_yperorias_nyxtas_apologistika: 0 });

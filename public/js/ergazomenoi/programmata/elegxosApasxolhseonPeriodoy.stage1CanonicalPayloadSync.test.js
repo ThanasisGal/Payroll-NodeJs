@@ -27,7 +27,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function harness(canonical, details) {
     const events = [];
     const container = { innerHTML: '', insertAdjacentHTML() { assert.fail('Unexpected detail read error'); } };
-    const sandbox = {
+    const sandbox = { currentDeferredRepoPending: [],
         currentCanonicalLifecyclePayloads: canonical,
         currentReviewLoadGeneration: 1, currentReviewLifecycleProjectionReady: true,
         currentReviewDeviations: [],

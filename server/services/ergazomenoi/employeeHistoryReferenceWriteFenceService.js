@@ -27,8 +27,9 @@ async function fenceEmployeeHistoryReferences({ collectionName, documents, sessi
     for (const target of targets) {
         if (preserveMetadata) {
             const scope = { team: target.team, company_kod: target.company_kod, kodikos: target.kodikos };
-            const row = await historyModel.findOne({ ...scope, _id: target.historyId })
-                .select('+history_reference_fence').session(session).lean();
+            const query = historyModel.findOne({ ...scope, _id: target.historyId });
+            query.mongooseOptions({ includeRedundantHistoryArtifacts: true });
+            const row = await query.select('+history_reference_fence').session(session).lean();
             if (!row) throw Object.assign(new Error('EMPLOYEE_HISTORY_REFERENCE_TARGET_MISSING'),
                 { code: 'EMPLOYEE_HISTORY_REFERENCE_TARGET_MISSING', statusCode: 409 });
             await claimUnchangedHistoryReferences({ historyRows: [row], scope, historyModel, session });

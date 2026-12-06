@@ -69,7 +69,7 @@ function storedReviewBrowserSource() {
         'loadPreparedWeeklyHrStage1', 'fetchWeeklyHrStage1Bulk', 'renderWeeklyHrStage1Error', 'calculateWeeklyHrStage1TooltipPosition', 'renderEmploymentReviewReadWarnings', 'loadResults'].map(fn).join('\n');
     const search = source.indexOf("document.getElementById('searchBtn')?.addEventListener('click'");
     const lazyClick = source.indexOf("document.addEventListener('click', (event) => {\n    const attentionAction");
-    return globals + '\n' +
+    const body = globals + '\n' +
         between('const employmentPeriodModeLabels', 'const employmentSubmissionTimelinessLabels') + '\n' +
         between('const employmentReviewSwalCommonClasses', 'function userCanReviewEdit') + '\n' +
         between('function stage1ClassificationForRow', 'async function loadWeeklyHrLeaveCategories') + '\n' +
@@ -78,6 +78,11 @@ function storedReviewBrowserSource() {
         source.slice(search, source.indexOf('\n});', search) + 4) + '\n' +
         source.slice(lazyClick, source.indexOf("    if (event.target.closest('.weekly-hr-stage1-page-prev'))", lazyClick)) + '\n});\n' +
         'initializeEmploymentReviewGuidancePopover();';
+    const ast = require('acorn').parse(body, { ecmaVersion: 'latest' });
+    const names = ast.body.flatMap(node => node.type === 'FunctionDeclaration' ? [node.id.name]
+        : node.type === 'VariableDeclaration' ? node.declarations.map(declaration => declaration.id.name) : []);
+    names.push(...JSON.parse(globals.match(/for \(const name of (\[[\s\S]*?\])\)/)[1]));
+    return require('../fixtures/frontendSyntheticFunctions').frontendSyntheticFunctions(source, [], names, body) + '\n' + body;
 }
 
 test('Chromium: nonblocking Search keeps weekly history guidance, separate daily issues and unmatched warnings', async t => {
@@ -123,7 +128,7 @@ test('Chromium: nonblocking Search keeps weekly history guidance, separate daily
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         page.setDefaultTimeout(5000);
         const errors = [], requests = [];
-        page.on('pageerror', error => errors.push(error.message));
+        page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.message); });
         await page.route('**/*', route => {
             const req = route.request(), url = new URL(req.url());
             assert.equal(url.origin, 'http://synthetic.invalid');
@@ -131,8 +136,13 @@ test('Chromium: nonblocking Search keeps weekly history guidance, separate daily
             requests.push(url.pathname);
             if (url.pathname.endsWith('/stage1/bulk-review')) return route.fulfill({ json: { success: true, payloads: payload.stage1Payloads } });
             if (url.pathname === '/api/prodhlomena-oraria/review')
-                return route.fulfill({ json: payload });
+                return route.fulfill({ json: { ...payload, storedStage1Payloads: payload.stage1Payloads } });
             if (url.pathname === '/api/dropdown/ergazomenoi/kathgoria_adeias') return route.fulfill({ json: [] });
+            if (['/api/prodhlomena-oraria/review/policies/preview',
+                '/api/prodhlomena-oraria/review/policies/approvals',
+                '/api/prodhlomena-oraria/review/policies/apply-dry-run',
+                '/api/prodhlomena-oraria/review/repo-transfer-decisions/current'].includes(url.pathname))
+                return route.fulfill({ json: { success: true, groups: [], records: [], approvals: [], items: [] } });
             assert.equal(url.pathname, '/');
             return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' });
         });
@@ -152,7 +162,7 @@ test('Chromium: nonblocking Search keeps weekly history guidance, separate daily
             await page.addScriptTag({ path: path.join(root, 'public/js/ergazomenoi/programmata', name + '.js') });
         await page.addScriptTag({ content: storedReviewBrowserSource() });
         await page.click('#searchBtn');
-        await page.locator('.weekly-hr-stage1-lazy-placeholder').waitFor({ state: 'attached' });
+        await page.waitForFunction(() => currentReviewLifecycleProjectionReady === true);
         if (variant === 'independent-warning') {
             assert.match(await page.locator('.swal2-popup').innerText(), /Απαιτείται ανακατασκευή εκπρόθεσμης περιόδου/);
             await page.getByRole('button', { name: 'Κλείσιμο', exact: true }).click();
@@ -242,7 +252,8 @@ test('Chromium: nonblocking Search keeps weekly history guidance, separate daily
             }
         }
         assert.equal(requests.filter(url => url === '/api/prodhlomena-oraria/review').length, 1);
-        assert.equal(requests.filter(url => url.includes('bulk-review')).length, 1, 'Normal Stage 1 bulk read is used');
+        assert.equal(requests.filter(url => url.includes('bulk-review')).length, 0,
+            'Search supplies the prepared Stage 1 payload without a duplicate read');
         assert.deepEqual(await page.evaluate(() => currentReviewReadWarnings), payload.read_warnings, 'Backend warning contract is preserved');
         const hydratedDetails = payload.stage1Payloads.map(detail => ({ ...detail,
             lifecycle_projection: payload.canonicalLifecycleProjections.find(entry =>
@@ -326,7 +337,7 @@ test('Chromium: editor link opens a new tab and skips the layout loader; history
 test('Chromium: unknown work and overtime show accessible zeros while calculations and Excel stay unavailable', async () => {
     const source = fs.readFileSync(path.join(root,
         'public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js'), 'utf8');
-    const names = ['num', 'hours', 'effectiveWorkHoursValue', 'stage4WorkMinutes',
+    const names = ['escapeHtml', 'num', 'hours', 'effectiveWorkHoursValue', 'stage4WorkMinutes',
         'formatStage4HoursMinutes', 'renderStage4DecimalHours', 'renderStage4HoursValue',
         'renderHoursCell', 'createEmptyTotals', 'addRowToTotals',
         'sumYperergasia', 'sumNomimiYperoria', 'sumParanomiYperoria', 'sumUiYperoria'];
@@ -347,7 +358,7 @@ test('Chromium: unknown work and overtime show accessible zeros while calculatio
     const browser = await chromium.launch({ headless: true });
     try {
         const page = await browser.newPage();
-        const errors = []; page.on('pageerror', error => errors.push(error.message));
+        const errors = []; page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.message); });
         await page.setContent('<body></body>');
         await page.addScriptTag({ path: path.join(root,
             'public/js/ergazomenoi/programmata/employmentReviewNumbers.js') });
@@ -418,7 +429,8 @@ test('Chromium: unknown work and overtime show accessible zeros while calculatio
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'payroll-pr381-unknown-export-'));
         const filename = path.join(dir, 'report.pdf'); fs.writeFileSync(filename, Buffer.concat(chunks));
         const text = execFileSync('pdftotext', ['-layout', filename, '-'], { encoding: 'utf8' });
-        assert.doesNotMatch(text, /Μη\s+διαθέσιμο|FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
+        assert.match(text, /Μη\s+διαθέσιμο/);
+        assert.doesNotMatch(text, /FINALIZED_HISTORY_VALUES_UNAVAILABLE/);
         assert.match(text, /0[.,]00/);
         assert.match(text, /7[.,]50/);
     }

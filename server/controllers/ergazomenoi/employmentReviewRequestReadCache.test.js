@@ -1,14 +1,16 @@
 'use strict';
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+const mongoose = require('mongoose');
+const frozenId = new mongoose.Types.ObjectId();
 const source = fs.readFileSync(__dirname + '/erganhController.js', 'utf8');
 const start = source.indexOf('async function readPresentationPeriodControl(');
 const end = source.indexOf('// Only live, unfiltered boundary contexts', start);
 let calls = 0;
 const read = vm.runInNewContext('(' + source.slice(start, end).trim() + ')', {
- require: () => ({ BoundedMemoryCache }), process, performance,
+ require: () => ({ BoundedMemoryCache }), process, performance, mongoose,
  dateKeyUtc: value => String(value).slice(0, 10),
- getPeriodControl: async options => { calls++; return { scope: options.scope, stale: true, can_submit: false }; }
+ getPeriodControl: async options => { calls++; return { scope: options.scope, stale: true, can_submit: false, frozen_snapshot_id: frozenId }; }
 });
 (async () => {
  const req = () => ({ method: 'GET', path: '/api/prodhlomena-oraria/review', session: { userId: 'actual-scope-test', userRole: 'HR', userStatus: 'A' } });
@@ -18,7 +20,12 @@ const read = vm.runInNewContext('(' + source.slice(start, end).trim() + ')', {
  assert.equal(request.__periodReadCounters.misses, 2);
  assert.equal(request.__periodReadCounters.coalesced, 1, 'two misses can represent one shared MongoDB load');
  assert.equal(calls, 1); assert.equal(a.stale, true); assert.equal(b.can_submit, false);
- assert.deepEqual(await read(request, options), a); assert.equal(calls, 1);
+ const cached = await read(request, options);
+ assert.deepEqual(cached, a); assert.equal(calls, 1);
+ for (const state of [a, b, cached]) {
+  assert.ok(state.frozen_snapshot_id instanceof mongoose.Types.ObjectId);
+  assert.equal(state.frozen_snapshot_id.toHexString(), frozenId.toHexString());
+ }
  await read(req(), options); assert.equal(calls, 2, 'a new HTTP request always rereads MongoDB');
  await read(request, { scope: { ...options.scope, team: 'OTHER' } }); assert.equal(calls, 3);
  const write = { ...req(), method: 'POST' }; await read(write,options); await read(write,options); assert.equal(calls,5);

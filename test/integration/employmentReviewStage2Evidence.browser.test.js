@@ -297,13 +297,13 @@ test('Stage 2 requires evidence and explicit bounded HR decisions through produc
         const hovered = await button.evaluate(node => getComputedStyle(node).backgroundColor);
         assert.notEqual(normal.background, hovered);
         assert.ok(normal.radius >= 5 && normal.radius <= 7);
-        assert.equal(normal.whiteSpace, 'normal');
+        assert.equal(normal.whiteSpace, 'nowrap');
         assert.equal(normal.clipped, false, JSON.stringify(normal));
         const select = page.locator('.weekly-hr-stage3-classification').first();
         await select.selectOption('REST_REPO');
         await page.locator('.weekly-hr-stage3-resolve').first().click();
         await page.locator('.swal2-popup').waitFor({ state: 'visible' });
-        assert.match(await page.locator('.swal2-popup').innerText(), /επιβεβαίωση προσωπικού/);
+        assert.match(await page.locator('.swal2-popup').innerText(), /επιβεβαίωση HR/);
         if (dir) await page.screenshot({ path: path.join(dir, `stage2-human-preview-${width}.png`),
             fullPage: true, animations: 'disabled' });
         await page.locator('.swal2-cancel').click();

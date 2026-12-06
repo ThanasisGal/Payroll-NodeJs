@@ -397,7 +397,7 @@ test('το βιβλίο έχει ακριβώς επτά φύλλα, δύο ορ
     assert.equal(sheet.columnCount, 16);
     assert.deepEqual(sheet.getRow(1).values.slice(1), [
         'Εργαζόμενος', 'Ημερομηνία / Καθεστώς', 'Προδηλωμένο', 'Κάρτες',
-        'Κατηγορίες εργασίας', 'Απολογιστικό', 'Πραγματική εργασία', 'Απουσία',
+        'Κατηγορίες εργασίας', 'Απολογιστικό', 'Πληρωτέες ώρες', 'Απουσίες προς μείωση αποδοχών',
         'Νύχτα', 'Αργίες', 'Πρόσθετη εργασία', '6η ημέρα', '7η ημέρα',
         'Υπερεργασία', 'Νόμιμη Υπερωρία', 'Παράνομη Υπερωρία'
     ]);
@@ -423,7 +423,7 @@ test('το βιβλίο έχει ακριβώς επτά φύλλα, δύο ορ
     assert.equal(recap.columnCount, 12);
     assert.equal(recap.getCell('A1').value, 'ΑΝΑΚΕΦΑΛΑΙΩΣΗ ΣΥΝΟΛΩΝ ΑΝΑ ΕΡΓΑΖΟΜΕΝΟ');
     assert.deepEqual(recap.getRow(2).values.slice(1), [
-        'Κωδικός', 'Εργαζόμενος', 'Πραγματική εργασία', 'Απουσία', 'Νύχτα', 'Αργίες',
+        'Κωδικός', 'Εργαζόμενος', 'Πληρωτέες ώρες', 'Απουσίες προς μείωση αποδοχών', 'Νύχτα', 'Αργίες',
         'Πρόσθετη εργασία', '6η ημέρα', '7η ημέρα', 'Υπερεργασία',
         'Νόμιμη Υπερωρία', 'Παράνομη Υπερωρία'
     ]);
@@ -594,98 +594,89 @@ test('τα δύο PDF δημιουργούνται χωρίς μεταβολή �
     assert.deepEqual(report.daily.map((item) => item.source), before);
 });
 
-test('η ανθρώπινη εβδομαδιαία τεκμηρίωση εξηγεί ΑΝ → ΕΡΓ και μεταφορά ρεπό με λόγο', () => {
-    const narrative = buildDossierWeekNarrative({
+function narrativeAudit(date, initial, final, reason, extra = {}) {
+    return { action: 'STAGE3_DAILY_RESOLVED', decision_date: date,
+        previous_classification: initial, final_classification: final,
+        reason_or_notes: reason, performed_by_user_name: 'ΥΠΕΥΘΥΝΟΣ HR',
+        performed_at: '2026-07-15T10:20:30Z', ...extra };
+}
+
+test('η τεκμηρίωση χρησιμοποιεί πραγματικό audit και ρητή προέλευση και προορισμό μεταφοράς', () => {
+    const narrative = buildDossierWeekNarrative({ employeeCode: '0001',
         weekStart: '2026-06-01', weekEnd: '2026-06-07',
-        stage1Decisions: [
-            { date: '2026-06-01', initial: 'ΑΝ', result: 'ΕΡΓ', reason: '' },
-            { date: '2026-06-02', initial: 'ΕΡΓ', result: 'ΑΝ', reason: '' }
-        ],
-        automaticRepoResolutions: [{ sourceDate: '2026-06-01', targetDate: '2026-06-02',
-            reason: 'DETERMINISTIC_STAGE2_REPO_RESOLUTION' }],
-        repoDecisions: [], stage3Decisions: [], sixthDay: '', seventhDay: '',
-        totals: { ores_prostheths_ergasias_apologistika: 0 }
-    }, [
-        { date: '2026-06-01', declaredCategory: 'ΑΝ', finalCategory: 'ΕΡΓ', cards: '09:00–17:00' },
-        { date: '2026-06-02', declaredCategory: 'ΕΡΓ', finalCategory: 'ΑΝ', cards: '' }
-    ]);
+        audits: [narrativeAudit('2026-06-01', 'ΑΝ', 'ΕΡΓ', 'Οι κάρτες επιβεβαίωσαν εργασία')],
+        repoDecisions: [{ sourceDate: '2026-06-01', targetDate: '2026-06-02',
+            result: 'APPROVE_PROPOSAL', reason: 'Μεταφορά κατόπιν ελέγχου',
+            actor: 'ΥΠΕΥΘΥΝΟΣ HR', decidedAt: '2026-07-15T10:20:30Z' }]
+    }, []);
+    const output = narrative.events.join(' ');
     assert.equal(narrative.title, 'Εβδομάδα 01/06/2026 – 07/06/2026');
-    assert.match(narrative.summary, /μεταφορά ρεπό/);
-    assert.equal(narrative.events.length, 1);
-    assert.match(narrative.events[0], /01\/06\/2026[\s\S]*προδηλωθεί ΑΝ[\s\S]*προέκυψε ΕΡΓ/);
-    assert.match(narrative.events[0], /μεταφορά ρεπό από τις 01\/06\/2026 στις 02\/06\/2026/);
-    assert.match(narrative.events[0], /τελική κατάσταση[\s\S]*ΑΝ/);
-    assert.match(narrative.events[0], /Η αλλαγή αυτή έγινε επειδή/);
-    narrative.events.forEach((event) => assert.match(event,
-        /επειδή|βασίστηκε|βασίζεται|προέκυψε/));
+    assert.match(narrative.summary, /Εργαζόμενος 0001/);
+    assert.match(output, /Αρχική κατάσταση ημέρας: ανάπαυση \/ ρεπό.*Τελική κατάσταση ημέρας: εργασία/);
+    assert.match(output, /προέλευση 01\/06\/2026, προορισμός 02\/06\/2026/);
+    assert.match(output, /Ακριβής αιτιολογία χρήστη: «Οι κάρτες επιβεβαίωσαν εργασία»/);
+    assert.match(output, /Ακριβής αιτιολογία χρήστη: «Μεταφορά κατόπιν ελέγχου»/);
+    assert.match(output, /ΥΠΕΥΘΥΝΟΣ HR/);
+    const stamp = new Intl.DateTimeFormat('el-GR', { timeZone: 'Europe/Athens',
+        dateStyle: 'short', timeStyle: 'medium' }).format(new Date('2026-07-15T10:20:30Z'));
+    assert.ok(output.includes('Ημερομηνία και ώρα: ' + stamp + ' (ώρα Ελλάδας)'));
+    assert.match(output, /αριθμητική επίδραση.*δεν μπορεί να απομονωθεί/);
 });
 
-test('εβδομάδα χωρίς ουσιώδη μεταβολή έχει σύντομη καθαρή σύνοψη', () => {
+test('έλλειψη audit δηλώνεται χωρίς αυθαίρετο συμπέρασμα απουσίας ανθρώπινης παρέμβασης', () => {
     const narrative = buildDossierWeekNarrative({ weekStart: '2026-06-22',
         weekEnd: '2026-06-28', stage1Decisions: [
             { date: '2026-06-22', initial: 'ΕΡΓ', result: 'ΕΡΓ', reason: '' }
-        ], automaticRepoResolutions: [], repoDecisions: [], stage3Decisions: [],
-        sixthDay: '', seventhDay: '', totals: {} }, []);
-    assert.deepEqual(narrative.events, []);
-    assert.equal(narrative.summary,
-        'Κατά την εβδομάδα αυτή δεν προέκυψε ουσιώδης μεταβολή μεταξύ των προδηλωμένων ' +
-        'και των τελικών στοιχείων και δεν απαιτήθηκε ανθρώπινη παρέμβαση.');
+        ], totals: {} }, []);
+    const output = narrative.events.join(' ');
+    assert.match(output, /Δεν διατίθενται αναλυτικά γεγονότα ιστορικού/);
+    assert.match(output, /δεν αποδεικνύει απουσία παρεμβάσεων ή διορθώσεων/);
+    assert.match(output, /σύνολα της επιλεγμένης περιόδου εμφανίζονται χωριστά/);
+    assert.doesNotMatch(output, /δεν απαιτήθηκε ανθρώπινη παρέμβαση/);
 });
 
-test('η αφήγηση καλύπτει ορφανά εισόδου/εξόδου, HR, επαναχρησιμοποίηση και 11ωρη ανάπαυση', () => {
-    const narrative = buildDossierWeekNarrative({ weekStart: '2026-06-08',
-        weekEnd: '2026-06-14', stage1Decisions: [], automaticRepoResolutions: [],
-        repoDecisions: [{ sourceDate: '2026-06-08', targetDate: '2026-06-09',
-            result: 'Εγκρίθηκε η πρόταση', reason: 'Οι κάρτες επιβεβαίωσαν εργασία',
-            source: 'HR', actor: 'ΥΠΕΥΘΥΝΟΣ HR', decidedAt: '2026-07-15',
-            reuseScope: 'Επαναχρησιμοποιήσιμη πολιτική ίδιου παραρτήματος' }],
-        stage3Decisions: [], sixthDay: '', seventhDay: '', totals: {}
-    }, [
-        { date: '2026-06-12', orphan: { type: 'START_ONLY', status: 'Επιλυμένο με έγκριση HR',
-            rawPunch: '08:05–—', approvedInterval: '08:05–16:03', approvedBy: 'HR USER',
-            approvedAt: '2026-07-15', reuseScope: 'Μόνο για αυτή την περίπτωση',
-            restResult: 'Δεν διαπιστώθηκε παραβίαση 11ωρης ανάπαυσης' } },
-        { date: '2026-06-13', orphan: { type: 'END_ONLY', status: 'Επιλυμένο από εγκεκριμένη πολιτική',
-            rawPunch: '—–16:10', approvedInterval: '08:10–16:10', approvedBy: '', approvedAt: null,
-            reuseScope: 'Επαναχρησιμοποιήσιμη πολιτική ίδιου παραρτήματος',
-            restResult: 'Παραβίαση 11ωρης ανάπαυσης' } }
-    ]);
+test('η αφήγηση κρατά ακριβείς αιτιολογίες HR και χρονολογική εξέλιξη διορθώσεων', () => {
+    const first = 'Καταγράφηκε μόνο η είσοδος και έλειπε η αντίστοιχη έξοδος: 08:05–16:03. Δεν διαπιστώθηκε παραβίαση 11ωρης ανάπαυσης';
+    const second = 'Καταγράφηκε μόνο η έξοδος και έλειπε η αντίστοιχη είσοδος. Παραβίαση 11ωρης ανάπαυσης';
+    const narrative = buildDossierWeekNarrative({ weekStart: '2026-06-08', weekEnd: '2026-06-14',
+        audits: [narrativeAudit('2026-06-13', 'ΕΡΓ', 'ΕΡΓ', second,
+            { action: 'CORRECTION', performed_at: '2026-07-16T10:20:30Z' }),
+        narrativeAudit('2026-06-12', 'UNCLASSIFIED', 'ΕΡΓ', first)] }, []);
     const output = narrative.events.join(' ');
     assert.match(output, /μόνο η είσοδος[\s\S]*έλειπε η αντίστοιχη έξοδος/);
     assert.match(output, /μόνο η έξοδος[\s\S]*έλειπε η αντίστοιχη είσοδος/);
     assert.match(output, /08:05–16:03/);
-    assert.match(output, /εγκρίθηκε από το HR[\s\S]*ΥΠΕΥΘΥΝΟΣ HR[\s\S]*15\/07\/2026/);
-    assert.match(output, /Επαναχρησιμοποιήσιμη πολιτική ίδιου παραρτήματος/);
+    assert.match(output, /Υπεύθυνος της καταχώρισης ή έγκρισης: ΥΠΕΥΘΥΝΟΣ HR/);
     assert.match(output, /Δεν διαπιστώθηκε παραβίαση 11ωρης ανάπαυσης/);
     assert.match(output, /Παραβίαση 11ωρης ανάπαυσης/);
+    assert.ok(output.indexOf(first) < output.indexOf(second));
+    assert.match(output, /διόρθωση προηγούμενης καταχώρισης/);
 });
 
-test('η αφήγηση καλύπτει άδεια, ασθένεια, απουσία, 6η και σοβαρή 7η ημέρα', () => {
-    const narrative = buildDossierWeekNarrative({ weekStart: '2026-06-22',
-        weekEnd: '2026-06-28', automaticRepoResolutions: [], repoDecisions: [],
-        stage3Decisions: [], stage1Decisions: [
-            { date: '2026-06-22', initial: 'ΕΡΓ', result: 'ΑΔΕΙΑ', reason: 'Εγκρίθηκε αίτημα άδειας' },
-            { date: '2026-06-23', initial: 'ΕΡΓ', result: 'ΑΣΘΕΝΕΙΑ', reason: 'Υποβλήθηκε δικαιολογητικό' },
-            { date: '2026-06-24', initial: 'ΕΡΓ', result: 'ΑΠΟΥΣΙΑ', reason: 'Δεν καταγράφηκε εργασία' }
-        ], sixthDay: '2026-06-27', sixthDayHours: 7.42, sixthDayRate: 40,
-        sixthDayIllegalOvertimeHours: 0, seventhDay: '2026-06-28', seventhDayHours: 6.5,
-        seventhDayIllegalOvertimeHours: 6.5, totals: {
-            ores_yperergasias_apologistika: 1,
-            ores_nominhs_yperorias_apologistika: 2,
-            ores_paranomhs_yperorias_apologistika: 6.5
-        }
-    }, [
-        { date: '2026-06-22', leave: true },
-        { date: '2026-06-23', sickness: true },
-        { date: '2026-06-24', absence: true }
+test('η αφήγηση καλύπτει άδεια, ασθένεια, απουσία και τεκμηριωμένες εβδομαδιαίες ώρες', () => {
+    const rowValues = Object.fromEntries(TOTAL_NUMBER_FIELDS.map(([field]) => [field, 0]));
+    Object.assign(rowValues, { ores_yperergasias_apologistika: 1,
+        ores_nominhs_yperorias_apologistika: 2, ores_paranomhs_yperorias_apologistika: 6.5 });
+    const narrative = buildDossierWeekNarrative({ weekStart: '2026-06-22', weekEnd: '2026-06-28',
+        audits: [narrativeAudit('2026-06-22', 'ΕΡΓ', 'LEAVE', 'Εγκρίθηκε αίτημα άδειας',
+            { leave_category: 'ΑΔΚΑΝ' }),
+        narrativeAudit('2026-06-23', 'ΕΡΓ', 'SICKNESS', 'Υποβλήθηκε δικαιολογητικό'),
+        narrativeAudit('2026-06-24', 'ΕΡΓ', 'ABSENCE', 'Δεν καταγράφηκε εργασία')],
+        sixthDay: '2026-06-27', sixthDayHours: 7.42,
+        seventhDay: '2026-06-28', seventhDayHours: 6.5 }, [
+        { date: '2026-06-22', leave: true, values: rowValues },
+        { date: '2026-06-23', sickness: true, values: Object.fromEntries(TOTAL_NUMBER_FIELDS.map(([field]) => [field, 0])) },
+        { date: '2026-06-24', absence: true, values: Object.fromEntries(TOTAL_NUMBER_FIELDS.map(([field]) => [field, 0])) }
     ]);
     const output = narrative.events.join(' ');
-    assert.match(output, /χαρακτηρίστηκε ως άδεια[\s\S]*Εγκρίθηκε αίτημα άδειας/);
-    assert.match(output, /χαρακτηρίστηκε ως ασθένεια[\s\S]*Υποβλήθηκε δικαιολογητικό/);
-    assert.match(output, /χαρακτηρίστηκε ως απουσία[\s\S]*Δεν καταγράφηκε εργασία/);
-    assert.match(output, /27\/06\/2026[\s\S]*6η ημέρα[\s\S]*7\.42 ώρες[\s\S]*40%/);
-    assert.match(output, /28\/06\/2026[\s\S]*7η ημέρα[\s\S]*σοβαρή παράβαση[\s\S]*6\.50 ώρες/);
-    assert.match(output, /1\.00 ώρες υπερεργασίας[\s\S]*2\.00 ώρες νόμιμης υπερωρίας/);
+    assert.match(output, /Τελική κατάσταση ημέρας: άδεια[\s\S]*Εγκρίθηκε αίτημα άδειας/);
+    assert.match(output, /Κατηγορία άδειας του γεγονότος: ΑΔΚΑΝ/);
+    assert.match(output, /Τελική κατάσταση ημέρας: ασθένεια[\s\S]*Υποβλήθηκε δικαιολογητικό/);
+    assert.match(output, /Τελική κατάσταση ημέρας: απουσία[\s\S]*Δεν καταγράφηκε εργασία/);
+    assert.match(output, /6η ημέρα: 27\/06\/2026, 7,42 ώρες/);
+    assert.match(output, /7η ημέρα: 28\/06\/2026, 6,50 ώρες/);
+    assert.match(output, /Υπερεργασία: 1,00 ώρες[\s\S]*Νόμιμη υπερωρία: 2,00 ώρες/);
+    assert.match(output, /Παράνομη υπερωρία: 6,50 ώρες/);
 });
 
 test('ο Φάκελος Ελέγχου αρχίζει με εξώφυλλο και δεν εμφανίζει τις παλιές τεχνικές λίστες', async () => {
@@ -745,7 +736,7 @@ test('απλό PDF και Φάκελος χρησιμοποιούν κοινές
 test('η απλή PDF ανακεφαλαίωση χρησιμοποιεί τις ίδιες 12 στήλες και συγκεντρωτικές τιμές με το Excel', () => {
     const report = fixture();
     assert.deepEqual(SIMPLE_PDF_SUMMARY_COLUMNS.map((column) => column.label), [
-        'Κωδικός', 'Εργαζόμενος', 'Πραγματική εργασία', 'Απουσία', 'Νύχτα', 'Αργίες',
+        'Κωδικός', 'Εργαζόμενος', 'Πληρωτέες ώρες', 'Απουσίες προς μείωση αποδοχών', 'Νύχτα', 'Αργίες',
         'Πρόσθετη εργασία', '6η ημέρα', '7η ημέρα', 'Υπερεργασία',
         'Νόμιμη Υπερωρία', 'Παράνομη Υπερωρία'
     ]);

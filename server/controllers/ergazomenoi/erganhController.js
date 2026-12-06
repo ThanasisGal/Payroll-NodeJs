@@ -1515,13 +1515,14 @@ async function readPresentationPeriodControl(req, options) {
     const before = cache.stats();
     const result = cache.getOrLoad(key, async () => {
         const started = performance.now();
-        try { return await getPeriodControl({ ...options,
+        try { const state = await getPeriodControl({ ...options,
             recordResolver: options.recordResolver || (options.periodControlModel ? null : input => readPresentationPeriodRecord(req, input)),
             historicalFingerprintResolver: options.historicalFingerprintResolver || (input =>
                 timeReviewRead(req, 'period_fingerprints', () =>
                     require('../../services/ergazomenoi/apasxoliseisHistoricalPeriodReconstructionService')
                         .calculateHistoricalFingerprints({ ...input, requestReadCache: cache,
-                            measureRead: (name, work) => timeReviewRead(req, name, work) }))) }); }
+                            measureRead: (name, work) => timeReviewRead(req, name, work) }))) });
+            return mongoose.mongo.BSON.serialize({ state }); }
         finally { req.__employmentReviewPeriodReadMs = (req.__employmentReviewPeriodReadMs || 0) + performance.now() - started; }
     });
     const after = cache.stats();
@@ -1529,7 +1530,7 @@ async function readPresentationPeriodControl(req, options) {
     for (const name of ['hits', 'misses', 'coalesced']) {
         req.__periodReadCounters[name] += after[name] - before[name];
     }
-    return result;
+    return result.then(packed => mongoose.mongo.BSON.deserialize(packed).state);
 }
 
 // Only live, unfiltered boundary contexts with the exact same scope are shared.
@@ -5975,7 +5976,10 @@ function preparedSearchStage1Payload({ entry, weekRows, state, companySettings, 
                 });
 
     const first = weekRows[0] || {};
-    return { ...entry, success: true, rows: weekRows,
+    return { ...entry, scope: { ...entry.scope,
+        ...(employmentDateScope.context_only_dates?.length ? {
+            period_start: employmentDateScope.period_start, period_end: employmentDateScope.period_end
+        } : {}) }, success: true, rows: weekRows,
         employee_name: first.employeeName || `${first.eponymo || ''} ${first.onoma || ''}`.trim(),
         read_warnings: readWarnings.filter(warning => String(warning.employee_kodikos) === String(first.kodikos)),
         stage1_daily_presentation: stage1DailyPresentation, stage1: state.stage1 || null, ...workflow,
@@ -12570,6 +12574,9 @@ class erganhController {
                 });
                 const first = weekRows[0];
                 payloads.push({ success: true, scope: { ...requested,
+                    ...(employmentDateScope.context_only_dates?.length ? {
+                        period_start: periodStart, period_end: periodEnd
+                    } : {}),
                     employee_id: String(first.employee_id || requested.employee_id || ''),
                     employee_kodikos: String(first.kodikos || requested.employee_kodikos || '') },
                     employee_name: first.employeeName || `${first.eponymo || ''} ${first.onoma || ''}`.trim(),

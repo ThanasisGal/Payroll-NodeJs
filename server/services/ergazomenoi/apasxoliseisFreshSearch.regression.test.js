@@ -30,7 +30,9 @@ test('fresh read exposes the actual pending day instead of obsolete-attestation 
     assert.equal(p.stages.stage1.business_status, 'OPEN');
     assert.deepEqual(p.stages.stage1.pending_dates, ['2026-09-08']);
     assert.ok(p.stages.stage1.pending_reasons.includes('POSSIBLE_LEAVE_REQUIRES_HR_CLASSIFICATION'));
-    assert.equal(p.stages.stage3.presentation_status, 'LOCKED');
+    assert.equal(p.stages.stage3.presentation_status, 'ACTIVE');
+    assert.equal(p.stages.stage3.enabled, true);
+    assert.equal(p.stages.stage4.presentation_status, 'LOCKED');
 });
 test('fresh read retains real conflicts and their exact dates', () => {
     const data = input(); data.weekRows[1].ores_ergasias = -1;

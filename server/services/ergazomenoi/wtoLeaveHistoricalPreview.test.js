@@ -254,7 +254,7 @@ test('partial-week dataset projections retain dated contract evidence and compan
             leave('2026-09-17', { ypokatasthma: '0001' }), leave('2026-09-16', { company_kod: companyB })] };
     const before = JSON.stringify(data);
     const { models, queries } = modelsFor(data);
-    const result = await loadWtoLeaveDataset({ scope: scope(companyA), input, models });
+    const result = await loadWtoLeaveDataset({ scope: scope(companyA), input, models, now: new Date('2026-10-01T10:00:00Z') });
     assert.equal(result.response.blockers.length, 0);
     assert.deepEqual(result.response.rows.map(row => row.date), ['2026-09-16', '2026-09-18']);
     assert.ok(result.response.rows.every(row => row.entitlement_debug.weeklyDays === 5));
@@ -274,7 +274,7 @@ test('same employee codes across companies: actual scoped projections, partial a
     schedules: [leave(), leave('2026-09-17', { kodikos: '0001' }), leave('2026-09-16', { company_kod: companyB })] };
     const before = JSON.stringify(data);
     const { models, queries } = modelsFor(data);
-    const partial = await loadWtoLeaveDataset({ scope: scope(companyA), input, models });
+    const partial = await loadWtoLeaveDataset({ scope: scope(companyA), input, models, now: new Date('2026-10-01T10:00:00Z') });
     assert.equal(partial.response.rows.length, 1);
     assert.equal(partial.response.rows[0].employee_code, '0001');
     assert.equal(partial.response.blockers[0].employee_code, '0002');
@@ -282,14 +282,14 @@ test('same employee codes across companies: actual scoped projections, partial a
     assert.equal(partial.response.blockers[0].code, 'WTOLEAVE_INVALID_WEEKLY_DAYS');
     assert.equal(partial.response.submission_eligible, false);
     assert.equal(partial.payload, null);
-    const other = await loadWtoLeaveDataset({ scope: scope(companyB), input, models });
+    const other = await loadWtoLeaveDataset({ scope: scope(companyB), input, models, now: new Date('2026-10-01T10:00:00Z') });
     assert.equal(other.response.rows.length, 1);
     assert.equal(other.response.rows[0].entitlement_debug.weeklyDays, 6);
     assert.equal(other.response.submission_eligible, true);
     assert.equal(other.parity.exact, true);
     const validModels = modelsFor({ ...data, histories: data.histories.map(row => ({
         ...row, hmeres_ergasias_ebdomadas: 5 })) }).models;
-    const allValid = await loadWtoLeaveDataset({ scope: scope(companyA), input, models: validModels });
+    const allValid = await loadWtoLeaveDataset({ scope: scope(companyA), input, models: validModels, now: new Date('2026-10-01T10:00:00Z') });
     assert.equal(allValid.response.employee_count, 2);
     assert.equal(allValid.response.employee_day_count, 2);
     assert.equal(allValid.response.submission_eligible, true);
@@ -334,7 +334,7 @@ test('historical rotational work loads actual days even when current type is ful
         ores_ergasias: 8, ores_ergasias_apologistika: 8 });
     const { models, queries } = modelsFor({ employees: [employee()],
         histories: [rotationalHistory], schedules: [work, leave()] });
-    const result = await loadWtoLeaveDataset({ scope: scope(companyA), input, models });
+    const result = await loadWtoLeaveDataset({ scope: scope(companyA), input, models, now: new Date('2026-10-01T10:00:00Z') });
     assert.equal(result.response.blockers.length, 0);
     assert.equal(result.response.rows[0].entitlement_debug.employmentType, '2');
     assert.deepEqual(result.response.rows[0].entitlement_debug.segments[0].actual_work_dates, ['2026-09-10']);

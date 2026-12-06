@@ -52,7 +52,17 @@ test('PR365 real transaction wrapper and moved input write fence', { skip: !uri,
             await claim({ rebuilt: x.rebuilt, scope: x.db.scope, session }); });
         assert.deepEqual(await state(x), before);
         const updates = events.slice(start).filter(event => event.commandName === 'update');
-        assert.equal(updates.length, 6);
+        assert.equal(updates.length, 2);
+        assert.deepEqual(updates.map(event => event.command.updates.length).sort(), [2, 4]);
+        for (const event of updates) {
+            assert.equal(event.command.ordered, true);
+            for (let i = 0; i < event.command.updates.length; i += 2) {
+                const increment = event.command.updates[i], restore = event.command.updates[i + 1];
+                assert.deepEqual(increment.q, restore.q);
+                assert.equal(Object.keys(increment.u.$inc).length, 1);
+                assert.ok(restore.u.$set || restore.u.$unset);
+            }
+        }
         for (const event of updates) { assert.equal(event.command.autocommit, false); assert.deepEqual(bson(event.command.lsid), identity); }
         assert.equal(x.db.transactionCallbacks(), 1);
     });

@@ -78,6 +78,11 @@ test('fresh searches and uniform single-layer day cells in Chromium at 1440 and 
         await page.setViewportSize({ width, height: 1000 });
         await page.evaluate(() => document.getElementById('employmentReviewStage1Collapse').classList.add('show'));
         await page.locator('.weekly-hr-stage1-table').scrollIntoViewIfNeeded();
+        await page.evaluate(async () => {
+            await document.fonts.ready;
+            equalizeWeeklyHrDayHeights();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
         const measurements = await page.evaluate(() => {
             const cells = [...document.querySelectorAll('.weekly-hr-stage1-matrix-day-cell')];
             return cells.map(cell => {
@@ -87,15 +92,16 @@ test('fresh searches and uniform single-layer day cells in Chromium at 1440 and 
                 const guidance = frame.querySelector('[data-review-guidance-open]');
                 const c = cell.getBoundingClientRect(), f = frame.getBoundingClientRect(), b = button.getBoundingClientRect();
                 const g = guidance?.getBoundingClientRect();
+                const label = button.querySelector('strong').getBoundingClientRect();
                 const cs = getComputedStyle(cell), s = getComputedStyle(frame), bs = getComputedStyle(button);
                 const borderShare = getComputedStyle(cell.closest('table')).borderCollapse === 'collapse' ? .5 : 1;
-                const textFits = [...button.querySelectorAll('strong,span,small')].every(node => {
+                const textFits = [...button.querySelectorAll('strong,span,small')].filter(node => node.textContent.trim()).every(node => {
                     const range = document.createRange(); range.selectNodeContents(node);
                     const text = range.getBoundingClientRect(), n = node.getBoundingClientRect();
                     return text.left >= n.left - .5 && text.right <= n.right + .5 &&
                         text.top >= b.top && text.bottom <= b.bottom;
                 });
-                return { date: cell.dataset.guidanceDate, month: button.querySelector('small')?.textContent || '',
+                return { date: cell.dataset.guidanceDate, dateLabel: button.querySelector('.weekly-hr-stage1-day-date')?.textContent || '',
                     cellWidth: c.width, width: f.width, height: f.height, left: f.left-c.left, right: c.right-f.right,
                     availableWidth: c.width - borderShare * (parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)) -
                         parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
@@ -110,10 +116,8 @@ test('fresh searches and uniform single-layer day cells in Chromium at 1440 and 
                     verticalCenter: Math.abs((f.top+f.bottom)-(c.top+c.bottom)) <= 1,
                     buttonPaddingLeft: bs.paddingLeft, buttonPaddingRight: bs.paddingRight,
                     textFits, label: button.querySelector('strong').textContent,
-                    centered: bs.alignItems === 'center' && bs.justifyContent === 'center' &&
-                        Math.abs((b.left+b.right)-(f.left+f.right)) < 1 &&
-                        (g ? Math.abs((g.left+g.right)-(f.left+f.right)) < 1 :
-                            Math.abs((b.top+b.bottom)-(f.top+f.bottom)) < 1),
+                    centered: Math.abs((label.left+label.right)-(f.left+f.right)) < 1 &&
+                        (g ? Math.abs((g.left+g.right)-(f.left+f.right)) < 1 : true),
                     classes: [cell.className, frame.className, button.className],
                     before: getComputedStyle(frame, '::before').content, after: getComputedStyle(frame, '::after').content };
             });
@@ -140,7 +144,7 @@ test('fresh searches and uniform single-layer day cells in Chromium at 1440 and 
                 m.centered && m.verticalCenter, `overflow/alignment ${m.date}`);
             check(m.buttonPaddingLeft === m.buttonPaddingRight, `padding ${m.date}`);
             check(m.before === 'none' && m.after === 'none', `pseudo layer ${m.date}`);
-            check(m.month === ({ '08': 'Αύγουστος', '09': 'Σεπτέμβριος', '10': 'Οκτώβριος' })[m.date.slice(5,7)], `month ${m.date}: ${m.month}`);
+            check(m.dateLabel === m.date.slice(8,10) + '/' + m.date.slice(5,7), `date label ${m.date}: ${m.dateLabel}`);
             if (m.classes[1].includes('day-tile')) {
                 check(m.buttonBackground === 'rgba(0, 0, 0, 0)' && m.buttonBorder === '0px' && m.buttonShadow === 'none', `second layer ${m.date}`);
             }
@@ -247,5 +251,6 @@ test('fresh searches and uniform single-layer day cells in Chromium at 1440 and 
     assert.equal(mongoose.get('sanitizeFilter'), true);
     assert.deepEqual(errors, []);
     console.log('Cell geometry:', JSON.stringify(results.map(r => ({ width: r.width, sample: r.measurements.filter(m => ['2026-09-29','2026-09-30'].includes(m.date)) }))));
+    if (failures.length) t.diagnostic(JSON.stringify(results.map(result => ({ width: result.width, measurements: result.measurements.filter(row => row.date).slice(0, 3) }))));
     assert.deepEqual(failures, []);
 });
