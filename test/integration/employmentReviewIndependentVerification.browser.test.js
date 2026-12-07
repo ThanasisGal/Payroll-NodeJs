@@ -210,11 +210,31 @@ test('independent: ordinary Search and weekly/period reads preserve every stored
 
 test('independent: boundary attestations preserve finalized and locked neighbouring periods', { skip: !uri || !vendor }, async t => {
     const data = await setup(t);
+    const Frozen = require('../../server/models/apasxoliseisPeriodFrozenSnapshot');
+    const { buildEmploymentPeriodFrozenSnapshot } = require('../../server/services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService');
+    const augustScope = { ...data.base, period_start: new Date('2026-08-01'), period_end: new Date('2026-08-31') };
+    const employee = await data.E.findById(data.employee._id).lean();
+    const augustRows = await data.D.collection.find({ ...data.base,
+        hmeromhnia: { $gte: augustScope.period_start, $lte: augustScope.period_end } }).toArray();
+    // A finalized neighbour must have real, fingerprinted evidence for 31 August.
+    const built = buildEmploymentPeriodFrozenSnapshot({ scope: augustScope,
+        dailyResults: augustRows.map(row => ({ ...row, effective_profile_resolved: employee })),
+        employees: [employee] });
+    const snapshot = { _id: new mongoose.Types.ObjectId(), ...augustScope,
+        snapshot_schema_version: built.snapshot_schema_version,
+        source_calculation_version: built.source_calculation_version,
+        frozen_snapshot: built.snapshot, frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint,
+        finalized_at: new Date('2026-09-01'), finalized_by_user_id: data.actor,
+        finalized_by_user_name: data.session.userName, finalized_by_user_role: 'HR',
+        finalize_reason: 'Συνθετικό οριστικοποιημένο γειτονικό διάστημα', request_id: 'independent-august-snapshot' };
+    // Preserve the exact canonical snapshot, including its empty context objects.
+    await Frozen.collection.insertOne(snapshot);
+    const snapshotBefore = JSON.stringify(await Frozen.findById(snapshot._id).lean());
     const frozen = new mongoose.Types.ObjectId(), locked = new mongoose.Types.ObjectId();
     await data.Period.collection.insertMany([
         { _id: frozen, ...data.base, period_start: new Date('2026-08-01'), period_end: new Date('2026-08-31'),
             status: 'FINALIZED', version: 3, write_fence_version: 5,
-            frozen_snapshot_id: new mongoose.Types.ObjectId(), frozen_snapshot_fingerprint: 'b'.repeat(64) },
+            frozen_snapshot_id: snapshot._id, frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint },
         { _id: locked, ...data.base, period_start: new Date('2026-10-01'), period_end: new Date('2026-10-31'),
             status: 'LOCKED', version: 2, write_fence_version: 4 }
     ]);
@@ -227,6 +247,7 @@ test('independent: boundary attestations preserve finalized and locked neighbour
         assert.equal((await data.read(scope)).lifecycle_projection.stages.stage1.pending_count, 0);
     }
     assert.equal(await neighbours(), before);
+    assert.equal(JSON.stringify(await Frozen.findById(snapshot._id).lean()), snapshotBefore);
     assert.equal(JSON.stringify(await data.D.find(data.base).sort({ _id: 1 }).lean()), daily);
     assert.equal(await data.Audit.countDocuments({ ...data.base, action: 'STAGE1_PERIOD_SLICE_COMPLETED' }), 2);
 });
