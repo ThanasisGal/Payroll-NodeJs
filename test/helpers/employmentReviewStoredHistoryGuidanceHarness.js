@@ -21,6 +21,33 @@ function query(value) {
 }
 function configureSearch(deps) {
     const empty = { find: () => query([]), findOne: () => query(null) };
+    deps.erganhController ||= { stage3CorrectionBackendValidated:
+        require('../../server/controllers/ergazomenoi/erganhController').stage3CorrectionBackendValidated };
+    deps.assertErganiScopeCurrent ||= (model, filter, options) =>
+        require('../../server/services/ergazomenoi/erganiResultFreshnessService')
+            .assertErganiScopeCurrent(model, filter, options, { companyModel: deps.CompaniesModel });
+    deps.loadWtoDailyDeferredBoundaryContext ||= options =>
+        require('../../server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService')
+            .loadWtoDailyDeferredBoundaryContext({ ...options, models: {
+                workflowModel: empty, decisionModel: empty, rowModel: deps.ProdhlomenaOrariaModel,
+                employeeModel: deps.ErgazomenoiModel, historyModel: deps.IstorikoProslhpseonAllagonModel
+            } });
+    const nativeRequire = require('node:module').createRequire(
+        require.resolve('../../server/controllers/ergazomenoi/erganhController'));
+    // Both open-period Search fixtures retain the real controller/service logic.
+    // Only the newly required collections are supplied by in-memory adapters.
+    deps.composeReviewAuthoritativeRows = bind(section('async function composeReviewAuthoritativeRows(',
+        'async function loadFinalizedWeeklyHrPresentationSnapshot(') + '; return composeReviewAuthoritativeRows;', {
+        ...deps, require: name => {
+            const service = nativeRequire(name);
+            if (name !== '../../services/ergazomenoi/authoritativeCrossPeriodRowsService') return service;
+            return { ...service, composeAuthoritativeCrossPeriodRows: args =>
+                service.composeAuthoritativeCrossPeriodRows({ ...args, models: {
+                    periodControlModel: deps.ApasxoliseisPeriodControlModel || empty,
+                    frozenModel: deps.ApasxoliseisPeriodFrozenSnapshotModel || empty
+                } }) };
+        }
+    });
     Object.assign(deps,
         require('../../server/services/ergazomenoi/employeeHistoryOperationalReadService'),
         require('../../server/controllers/ergazomenoi/erganhController').__stage3DailyEmploymentProfileTestHooks,
@@ -29,6 +56,7 @@ function configureSearch(deps) {
         require('../../server/services/ergazomenoi/apasxoliseisWeeklyHrLifecycleProjectionService'), {
         isFullTimeWorkTerms: require('../../server/services/ergazomenoi/apasxoliseisReviewEmploymentProfileService').resolveFullTimeFromWorkTerms,
         ApasxoliseisWeeklyHrWorkflowAuditModel: empty, ApasxoliseisCompanyPolicyRuleModel: empty,
+        ApasxoliseisWeeklyRepoTransferDecisionModel: deps.ApasxoliseisWeeklyRepoTransferDecisionModel || empty,
         buildWeeklyRepoDeviationPreview: () => ({ deviations: [], pendingWeeks: [] }),
         groupWeeklyReusableCases: () => [], listActiveReusablePolicyDecisionRecords: async () => [],
         attachOrphanResolutionPreviews: ({ rows }) => rows, attachSixthDayPresentationToRows: rows => rows,
@@ -43,6 +71,9 @@ function configureSearch(deps) {
         'async function buildPreparedReviewLifecycleContext(') + '; return stage3AuditDecisionDatesByEmployeeWeek;', deps);
     deps.buildPreparedReviewLifecycleContext = bind(section('async function buildPreparedReviewLifecycleContext(',
         'async function loadStoredFinalizedReview(') + '; return buildPreparedReviewLifecycleContext;', deps);
+    const search = section('static getProdhlomenaOrariaForReview =', 'static getProdhlomenaOrariaOrphanQualityCheck');
+    Object.assign(deps, completeControllerDependencies(
+        'return (' + search.slice(search.indexOf('=') + 1).trim().replace(/;$/, '') + ');', deps));
     return deps;
 }
 async function storedHistorySearchResponse() {
