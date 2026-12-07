@@ -37,7 +37,9 @@ async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cach
     if (rows.some(row => row.team != null && String(row.team) !== String(scope.team) ||
         row.company_kod != null && String(row.company_kod) !== String(scope.company_kod)))
         throw frozenReadError('FINALIZED_SNAPSHOT_SCOPE_MISMATCH');
-    const dates = rows.map(row => day(row.hmeromhnia)).sort();
+    const dates = rows.map(row => day(row.hmeromhnia)).filter(Boolean).sort();
+    // Keep invalid dates available to the existing review diagnostics.
+    if (!dates.length) return { rows: rows.map(row => ({ ...row })), blockedWeeks: [] };
     const start = (day(from) || dates[0]).slice(0, 7) + '-01';
     const last = new Date((day(to) || dates.at(-1)).slice(0, 7) + '-01T00:00:00Z');
     last.setUTCMonth(last.getUTCMonth() + 1); last.setUTCMilliseconds(-1);
