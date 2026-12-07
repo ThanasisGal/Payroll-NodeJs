@@ -4,6 +4,12 @@ const assert = require('assert');
 const mongoose = require('mongoose');
 const PeriodControlModel = require('../../models/apasxoliseisPeriodControl');
 const { ProdhlomenaOrariaModel } = require('../../models/ergazomenoi');
+// The fixture uses a symbolic company and must supply its read-only payable
+// policy as well as synthetic daily rows; never fall through to a real model.
+require('node:test').mock.method(require('../../models/companies').CompaniesModel,
+    'findOne', () => ({ select() { return this; }, session() { return this; },
+        async lean() { return { apoysies_meionoyn_apodoxes: true }; } }));
+
 const {
     EMPLOYMENT_CALCULATION_SEMANTICS_VERSION,
     SOURCE_FIELDS,
@@ -301,10 +307,14 @@ function castFingerprintDateSelector(dateSelector) {
     const juneFingerprints = await calculateHistoricalFingerprints({ scope: juneScope, prodhlomenaModel,
         holidayDependencyResolver: noHolidayDependencies });
     assert.strictEqual(juneFingerprints.dependency_window_start, null);
-    assert.strictEqual(juneFingerprints.dependency_fingerprint,
+    // The row-only value is explicitly exposed as legacy_dependency_fingerprint.
+    // The current dependency fingerprint additionally includes payable policy.
+    assert.strictEqual(juneFingerprints.legacy_dependency_fingerprint,
         fingerprintRows([], DEPENDENCY_FIELDS, {
             calculationSemanticsVersion: EMPLOYMENT_CALCULATION_SEMANTICS_VERSION
         }));
+    assert.notStrictEqual(juneFingerprints.dependency_fingerprint,
+        juneFingerprints.legacy_dependency_fingerprint);
 
     replayStore.record.active_calculation_id = 'historical-calculation-complete-01';
     replayStore.record.last_historical_reconstruction_request_id = 'historical-reassess-02';

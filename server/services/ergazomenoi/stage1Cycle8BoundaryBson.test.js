@@ -1,0 +1,30 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const mongoose=require('mongoose'),{BoundedMemoryCache}=require('../../utils/boundedMemoryCache');
+const source=fs.readFileSync(__dirname+'/wtoDailyDeferredBoundaryContextService.js','utf8');
+const begin=source.indexOf('const read = async (kind, range, load) => {'),end=source.indexOf('// Read a common day envelope',begin);
+assert.ok(begin>0&&end>begin);
+const cache=new BoundedMemoryCache({enabled:true,maxBytes:8*1024*1024});
+const read=vm.runInNewContext('(()=>{'+source.slice(begin,end)+'return read;})()', {mongoose,requestReadCache:cache,base:{team:'SYNTHETIC',company_kod:'company',ypokatasthma:'0000'}});
+(async()=>{
+ const id=new mongoose.Types.ObjectId(),date=new Date('2026-10-01');
+ const rows=Array.from({length:20},(_,i)=>({_id:id,date,value:'x'.repeat(1024*1024),index:i,nested:{empty:null}}));
+ let loads=0;const load=async()=>{loads++;return rows;};
+ const [a,b]=await Promise.all([read('large',['date'],load),read('large',['date'],load)]);
+ assert.equal(loads,1);assert.equal(a.length,20);assert.equal(a[19].index,19);assert.equal(a[0]._id.toHexString(),id.toHexString());assert.equal(+a[0].date,+date);assert.equal(a[0].nested.empty,null);
+ a[0].nested.empty='changed';assert.equal(b[0].nested.empty,null);assert.equal(rows[0].nested.empty,null);assert.ok(cache.stats().estimatedBytes<=cache.maxBytes);
+ console.log('PASS >20 MiB result, per-document BSON, ordered identity/date/null semantics, independent consumers, unchanged 8 MiB cache bound');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+const controllerSource=fs.readFileSync(__dirname+'/../../controllers/ergazomenoi/erganhController.js','utf8');
+const controllerStart=controllerSource.indexOf('async function readPresentationBoundaryContext('),controllerEnd=controllerSource.indexOf('\nasync function ',controllerStart+20);
+const controllerFunction=controllerSource.slice(controllerStart,controllerEnd).trim();
+const wrapperRows=Array.from({length:20},(_,i)=>({_id:new mongoose.Types.ObjectId(),date:new Date('2026-10-01'),value:'x'.repeat(1024*1024),index:i}));
+let wrapperLoads=0;
+const boundaryRead=vm.runInNewContext('('+controllerFunction+')',{mongoose,require:()=>({BoundedMemoryCache}),process,loadWtoDailyDeferredBoundaryContext:async()=>{wrapperLoads++;return {dailyResults:wrapperRows,employees:[],deferredWeeks:[],decisions:[]};},timeReviewRead:(_req,_name,work)=>work()});
+(async()=>{
+ const req={method:'GET',path:'/api/prodhlomena-oraria/review',session:{userId:'synthetic',userRole:'HR',userStatus:'A'}};
+ const options={scope:{team:'SYNTHETIC',company_kod:'company',ypokatasthma:'0000',period_start:new Date('2026-10-01'),period_end:new Date('2026-10-31')}};
+ const [a,b]=await Promise.all([boundaryRead(req,options),boundaryRead(req,options)]);
+ assert.equal(wrapperLoads,1);assert.equal(a.dailyResults.length,20);assert.equal(a.dailyResults[0]._id.toHexString(),wrapperRows[0]._id.toHexString());assert.equal(+a.dailyResults[0].date,+wrapperRows[0].date);a.dailyResults[0].index=-1;assert.equal(b.dailyResults[0].index,0);assert.equal(wrapperRows[0].index,0);
+ console.log('PASS >20 MiB complete controller boundary context, same-request coalescing, independent BSON identities/dates and order');
+})().catch(error=>{console.error(error);process.exitCode=1;});

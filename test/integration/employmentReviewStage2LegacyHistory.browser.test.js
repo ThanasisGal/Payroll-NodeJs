@@ -149,8 +149,29 @@ test('HTTP: ambiguous real days retain Stage 3 decisions and fresh fingerprints'
 for (const mode of ['FINALIZED', 'HISTORICAL_RECONSTRUCTION_REQUIRED']) {
     test(`HTTP: ${mode} still refuses Stage 2 writes`, { skip: !uri || !vendor }, async t => {
         const data = await setup(t);
+        const finalizedEvidence = {};
+        if (mode === 'FINALIZED') {
+            const Frozen = require('../../server/models/apasxoliseisPeriodFrozenSnapshot');
+            const { buildEmploymentPeriodFrozenSnapshot } = require('../../server/services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService');
+            const employee = await data.E.findById(data.employee._id).lean();
+            const dailyRows = await data.D.collection.find({ ...data.base,
+                hmeromhnia: { $gte: data.periodScope.period_start, $lte: data.periodScope.period_end } }).toArray();
+            const built = buildEmploymentPeriodFrozenSnapshot({ scope: data.periodScope,
+                dailyResults: dailyRows.map(row => ({ ...row, effective_profile_resolved: employee })),
+                employees: [employee] });
+            const snapshot = { _id: new mongoose.Types.ObjectId(), ...data.periodScope,
+                snapshot_schema_version: built.snapshot_schema_version,
+                source_calculation_version: built.source_calculation_version,
+                frozen_snapshot: built.snapshot, frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint,
+                finalized_at: new Date('2026-10-01'), finalized_by_user_id: data.actor,
+                finalized_by_user_name: data.session.userName, finalized_by_user_role: 'HR',
+                finalize_reason: 'Συνθετική οριστικοποίηση για έλεγχο προστασίας εγγραφών', request_id: 'stage2-finalized-snapshot' };
+            await Frozen.collection.insertOne(snapshot);
+            Object.assign(finalizedEvidence, { frozen_snapshot_id: snapshot._id,
+                frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint });
+        }
         await data.Period.collection.updateOne(data.periodScope, { $set: mode === 'FINALIZED'
-            ? { status: 'FINALIZED' } : { historical_reconstruction_status: 'NONE', historical_reconstruction_version: 0 } });
+            ? { status: 'FINALIZED', ...finalizedEvidence } : { historical_reconstruction_status: 'NONE', historical_reconstruction_version: 0 } });
         const before = await data.snapshot();
         const denied = await data.request('/weekly-hr-workflow/stage2/complete', {
             ...data.scopes[1], request_id: 'legacy-stage2-protected-period', reason_or_notes: 'Συνθετικός έλεγχος προστασίας' });

@@ -20,10 +20,15 @@ async function getPeriodLifecycleIndexState({ loaders = {
     frozen: () => FrozenModel.collection.indexes(), corrective: () => CorrectiveModel.collection.indexes(),
     posting: () => PostingModel.collection.indexes(), balance: () => BalanceModel.collection.indexes(),
     payroll: () => ApasxolhseisModel.collection.indexes()
-} } = {}) {
+}, parallel = false } = {}) {
     try {
-        const loaded = { frozen: await loaders.frozen(), corrective: await loaders.corrective(),
-            posting: await loaders.posting(), balance: await loaders.balance(), payroll: await loaders.payroll() };
+        // Independent metadata reads; no cached readiness or skipped guard.
+        // Only the Employment Review presentation opts into this bounded fan-out.
+        const loaded = parallel
+            ? Object.fromEntries(await Promise.all(['frozen', 'corrective', 'posting', 'balance', 'payroll']
+                .map(async name => [name, await loaders[name]()])))
+            : { frozen: await loaders.frozen(), corrective: await loaders.corrective(),
+                posting: await loaders.posting(), balance: await loaders.balance(), payroll: await loaders.payroll() };
         const missing = REQUIRED_INDEXES.filter((required) => !loaded[required.model]?.some((index) =>
             index?.name === required.name && index?.unique === required.unique)).map((item) => item.name);
         return Object.freeze({ ready: missing.length === 0, missing });

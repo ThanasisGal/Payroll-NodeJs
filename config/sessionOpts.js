@@ -1,4 +1,5 @@
 const MongoStore = require('connect-mongo');
+const performanceDiagnostics = require('../server/utils/employmentReviewPerformance');
 const {
     automaticDbSchemaOperationsEnabled,
     buildSessionStoreOptions
@@ -17,6 +18,7 @@ const sessionOpts = {
     store: mongoUrl
         ? MongoStore.create(buildSessionStoreOptions({
                 mongoUrl,
+                ...(performanceDiagnostics.enabled() ? { mongoOptions: performanceDiagnostics.mongoOptions() } : {}),
                 ttl: 60 * diarkeia_session,
                 autoRemove: 'native',
                 touchAfter: 60 * 10,
@@ -34,5 +36,10 @@ const sessionOpts = {
     proxy: isProd,  // ✅ CRITICAL: Trust proxy for HTTPS
     unset: 'destroy',  // ✅ Clear session on logout
 };
+
+if (performanceDiagnostics.enabled() && sessionOpts.store?.clientP) {
+    sessionOpts.store.clientP.then(client => performanceDiagnostics.attachMongoClient(client, 'session'))
+        .catch(() => { /* Preserve the store's existing error handling. */ });
+}
 
 module.exports = { sessionOpts, isProd, sessionStoreAutomaticIndexCreationEnabled };

@@ -47,7 +47,19 @@ function request() {
     return { query: {}, body: { scopes: [scope], ypokatasthma: '0000' },
         session: { userTeam: 'synthetic', companyInUse: 'synthetic-company' } };
 }
+const nativeRequire = require('node:module').createRequire(require.resolve('./erganhController'));
+function syntheticRequire(name) {
+    const service = nativeRequire(name);
+    if (name !== '../../services/ergazomenoi/authoritativeCrossPeriodRowsService') return service;
+    // These fixtures have no finalized periods; retain the real composition logic.
+    return { ...service, composeAuthoritativeCrossPeriodRows: args =>
+        service.composeAuthoritativeCrossPeriodRows({ ...args, models: {
+            periodControlModel: { find: () => query([]) },
+            frozenModel: { find: () => query([]) }
+        } }) };
+}
 const common = {
+    require: syntheticRequire,
     weeklyHrStage2LifecycleProfileFromRow: compile(section('function weeklyHrStage2LifecycleProfileFromRow(',
         'function resolveWeeklyHrSearchDailyProfile(') + '; return weeklyHrStage2LifecycleProfileFromRow;', {}), ...dates, ...period, buildWeeklyHrLifecycleProjection,
     ProdhlomenaOrariaAuditModel: { find: () => query([]) },
@@ -337,7 +349,7 @@ test('daily review reads exclude before-hire and post-departure records before p
     const read = compile(`return async () => {
         ${readBody}
         return rows;
-    };`, { ...period, assertErganiResultsCurrent,
+    };`, { ...period, assertErganiResultsCurrent, req: request(), require: syntheticRequire,
         dateKeyUtc: dates.dateKeyUtc, reviewFilter: {}, REVIEW_SELECT_FIELDS: '',
         ProdhlomenaOrariaModel: { find: () => query(loaded) },
         lifecycleEmployees: [{ ...employee, ypokatasthma: '0000' }] });

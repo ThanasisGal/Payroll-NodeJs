@@ -1,0 +1,30 @@
+{
+  "version": "1.11.1",
+  "candidate_base_commit": "2c8d8d0db2749df56e6ee617977db23d30621963",
+  "measurement": {
+    "action_id": "ebcefc9e-d9d6-4834-af21-2702ce39a672",
+    "at": "2026-12-07T20:02:34.778Z",
+    "net_action_ms": 21635.8,
+    "human_wait_ms": 5504.3,
+    "gross_ms": 27140.1,
+    "bulk_post_backend_ms": 17527.31,
+    "bulk_post_mongo_commands": 166,
+    "bulk_post_route": "/api/prodhlomena-oraria/review/weekly-hr-workflow/stage1/bulk-complete",
+    "all_action_mongo_commands": 281,
+    "frontend_http_requests": 7,
+    "reported_mongo_command_lines": 281
+  },
+  "stored_stage1": {
+    "scope": "THA / company 0001 / branch 0000 / employee 0001 / October 2026",
+    "completed_weeks": 5,
+    "audit_records": 5,
+    "readonly_write_commands": 0
+  },
+  "UI_confirmation": "User confirmed stages 1, 2 and 3 complete; stage 4 requires attention. No claim that stage 4 is complete.",
+  "performance_claim": "Current measured result, not a proven speedup against a comparable Stage 1 baseline.",
+  "certification": "78 targeted tests, 16 Chromium combinations, syntax, real isolated MongoDB equivalence/rollback/finalized protections and real HTTP session/CSRF passed previously; unchanged checks not repeated.",
+  "excluded": "RAM/DAG/incremental architecture and uncertified transaction/refresh hooks.",
+  "no_changes": "No payroll formula, business workflow, SUPER RULE, dependencies, Atlas business data, EC2 or PR447 changes.",
+  "ci": "Existing full CI runs once automatically on opening the PR to main; no duplicate dispatch.",
+  "recorded_utc": "2026-12-07T20:09:30.407128+00:00"
+}

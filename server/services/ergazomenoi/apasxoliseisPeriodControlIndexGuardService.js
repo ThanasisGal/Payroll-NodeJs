@@ -10,7 +10,7 @@ function sameKey(actual, expected) {
     const left = Object.entries(actual || {}); const right = Object.entries(expected || {});
     return left.length === right.length && left.every(([key, value], index) => right[index]?.[0] === key && right[index]?.[1] === value);
 }
-async function getPeriodControlIndexState({ indexLoader = () => PeriodControlModel.collection.indexes() } = {}) {
+async function getPeriodControlIndexState({ indexLoader = () => require('../../utils/operationIndexReads').readOperationIndexes(PeriodControlModel.collection) } = {}) {
     try {
         const indexes = await indexLoader();
         const index = Array.isArray(indexes) ? indexes.find((item) => item?.name === REQUIRED_INDEX.name) : null;

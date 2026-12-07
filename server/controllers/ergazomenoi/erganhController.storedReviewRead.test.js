@@ -1,12 +1,17 @@
 'use strict';
-const { test } = require('node:test');
+const { test, before, after, mock } = require('node:test');
+before(() => require('../../../test/fixtures/forbidRealSettlementMongo').forbidRealSettlementMongo(mock));
+after(() => mock.restoreAll());
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const dates = require('../../utils/date/mondaySundayWeek');
 const read = require('../../services/ergazomenoi/apasxoliseisStoredReviewReadService');
 const source = fs.readFileSync(require.resolve('./erganhController'), 'utf8');
 const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
-function bind(code, dependencies) { return Function(...Object.keys(dependencies), code)(...Object.values(dependencies)); }
+function bind(code, dependencies) {
+    const deps = require('../../../test/fixtures/erganhControllerSyntheticDependencies').completeControllerDependencies(code, dependencies);
+    return Function(...Object.keys(deps), code)(...Object.values(deps));
+}
 function handler(name, next, dependencies) {
     const code = section('static ' + name + ' =', 'static ' + next);
     return bind('return (' + code.slice(code.indexOf('=') + 1).trim().replace(/;$/, '') + ');', dependencies);
@@ -50,6 +55,7 @@ function harness({ version = 3, company = 'company-A', branch = '0000', missing 
         activeEmploymentReviewPeriodDates: async () => scope,
         getPeriodControl: async () => ({ stored_status: 'FINALIZED', frozen_snapshot_id: noId ? null : 'snapshot-id',
             frozen_snapshot_fingerprint: 'frozen-fingerprint' }),
+        readPresentationPeriodControl: (_req, options) => dependencies.getPeriodControl(options),
         ApasxoliseisPeriodFrozenSnapshotModel: model('snapshot', missing ? null : document),
         ApasxoliseisPeriodCorrectiveCaseModel: model('corrective', null),
         ApasxoliseisCorrectivePayrollPostingModel: model('postings', []) };
@@ -115,6 +121,7 @@ test('actual draft Search returns both saved employees when one profile is missi
     const rows = [h.snapshot.daily_results[0], { ...h.snapshot.daily_results[0], _id: 'second-row', kodikos: '002' }];
     const deps = { ...h.dependencies, console,
         getPeriodControl: async () => ({ stored_status: 'OPEN' }),
+        readPresentationPeriodControl: async () => ({ stored_status: 'OPEN' }),
         mongoose: { trusted: value => value }, temporalProfile: { profileSelect: value => value, legacyBreakQuery: () => ({}) },
         finalizedEmployeeFilter: value => value,
         applyEmploymentDepartureScopeToFilters: async () => ({ employees }),

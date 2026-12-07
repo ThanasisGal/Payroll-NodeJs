@@ -1,0 +1,374 @@
+{
+  "status": "READY_FOR_FINAL_CERTIFICATION",
+  "activated": false,
+  "base_version": "1.11.0",
+  "base_commit": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+  "branch": "candidate/payroll-1.11.0-verified-fixes-20261207",
+  "recorded_utc": "2026-12-07T19:29:12.485131+00:00",
+  "elapsed_seconds": 568.485131,
+  "runtime_activation": "NONE; candidate worktree only; active DEV byte-for-byte unchanged for all 87 archived local files.",
+  "retained_changes": [
+    {
+      "scope": "Authoritative cross-period reads",
+      "files": [
+        "server/services/ergazomenoi/authoritativeCrossPeriodRowsService.js",
+        "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.js",
+        "server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService.js",
+        "server/controllers/ergazomenoi/erganhController.js",
+        "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js"
+      ],
+      "behavior": "Read finalized prior-period business facts and profiles exclusively from validated frozen snapshots; missing/corrupt/ambiguous evidence blocks the affected week. Preserve read-only editing restrictions. No live fallback into frozen results."
+    },
+    {
+      "scope": "History/freshness/protections",
+      "files": [
+        "server/controllers/ergazomenoi/erganhController.js",
+        "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.js"
+      ],
+      "behavior": "Preserve frozen historical profiles through review, lazy stages and export; keep all existing freshness assertions, write fences, transaction and weekly replacement mechanics. Core history/fingerprint/calculation/reference-fence services identical to 1.11.0."
+    },
+    {
+      "scope": "Expired session",
+      "files": [
+        "server/middlewares/checkValidUser.js"
+      ],
+      "behavior": "Review API returns 401 JSON, authentication_required and changes_saved=false before business handler. Navigation retains login redirect. Existing CSRF validation remains unchanged."
+    },
+    {
+      "scope": "Confirmed Search/read optimizations",
+      "files": [
+        "server/controllers/ergazomenoi/erganhController.js",
+        "server/services/ergazomenoi/apasxoliseisPeriodLifecycleIndexGuardService.js",
+        "server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService.js"
+      ],
+      "behavior": "Same-GET scope-specific date reads; overlap independent read-only boundary checks while preserving failure barriers; existing parallel index metadata option only for presentation; per-record BSON prevents whole-result 16 MiB serialization failure; first-match lookup semantics preserved."
+    },
+    {
+      "scope": "Save/reconstruction sub-operations",
+      "files": [
+        "server/controllers/ergazomenoi/erganhController.js",
+        "server/utils/operationIndexReads.js",
+        "server/utils/invocationReadModels.js",
+        "server/services/ergazomenoi/apasxoliseisPeriodControlIndexGuardService.js",
+        "server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferApplyIndexGuardService.js",
+        "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js"
+      ],
+      "behavior": "Coalesce only pending index reads within one action; guard results still revalidated. Reuse read-only leave-category documents only within one bulk action. Historical reconstruction uses existing fresh loadResults with independent period-control fallback, not the experimental committed-refresh provider."
+    },
+    {
+      "scope": "DEV diagnostics",
+      "files": [
+        "app.js",
+        "config/sessionOpts.js",
+        "server/config/db.js",
+        "server/routes/usersRoute.js",
+        "server/utils/operationTiming.js",
+        "server/utils/employmentReviewPerformance.js",
+        "public/js/ergazomenoi/programmata/employmentReviewPerformance.js",
+        "views/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.ejs"
+      ],
+      "behavior": "Development-only instrumentation, loopback telemetry eligibility, existing role/access checks, correlated HTTP/Mongo spans, private-data filtering and retry-safe browser reporting. Diagnostic failures preserve business results. No general SIGUSR2 handler added."
+    }
+  ],
+  "excluded": [
+    "RAM/DAG/incremental engine and providers",
+    "stage1CommittedRefreshService and builder hook",
+    "batched history-reference fence experiment",
+    "daily/weekly calculation working-set/context changes",
+    "cross-request reuse",
+    "SIGUSR2 global hook",
+    "Undefined phasePreparedRows call in batch-context loader: duplicate authoritative composition omitted; existing targeted.phaseRows composition retained.",
+    "Holiday fingerprint employee/history invocation memo and independent policy-read overlap: no final supported-size/business-flow certification."
+  ],
+  "extraction_manifest": {
+    "base": "1e1dbdc78d3b1d05fecd2577e60c0995fbc735f2",
+    "branch": "candidate/payroll-1.11.0-verified-fixes-20261207",
+    "copied_full_files": [
+      "app.js",
+      "config/sessionOpts.js",
+      "server/config/db.js",
+      "server/middlewares/checkValidUser.js",
+      "server/routes/usersRoute.js",
+      "server/utils/operationTiming.js",
+      "server/services/ergazomenoi/apasxoliseisPeriodControlIndexGuardService.js",
+      "server/services/ergazomenoi/apasxoliseisPeriodLifecycleIndexGuardService.js",
+      "server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferApplyIndexGuardService.js",
+      "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.js",
+      "server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService.js",
+      "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
+      "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.historicalReconstructionRefresh.test.js",
+      "views/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.ejs",
+      "server/controllers/ergazomenoi/erganhController.legacyHistoryCompatibility.http.test.js",
+      "server/controllers/ergazomenoi/erganhController.stage1ClassificationPeriodScope.regression.test.js",
+      "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.test.js",
+      "server/services/ergazomenoi/deferredBoundaryRequestReadBatchService.test.js"
+    ],
+    "copied_new_files": [
+      "server/services/ergazomenoi/authoritativeCrossPeriodRowsService.js",
+      "server/services/ergazomenoi/authoritativeCrossPeriodRowsService.test.js",
+      "server/utils/employmentReviewPerformance.js",
+      "server/utils/employmentReviewPerformance.test.js",
+      "server/utils/operationIndexReads.js",
+      "server/utils/invocationReadModels.js",
+      "server/middlewares/checkValidUser.employmentReview.test.js",
+      "public/js/ergazomenoi/programmata/employmentReviewPerformance.js",
+      "public/js/ergazomenoi/programmata/employmentReviewPerformance.browser.test.js",
+      "test/fixtures/employmentReviewPostWriteOptimization.test.js",
+      "test/fixtures/employmentReviewSearchStateOptimization.test.js",
+      "test/fixtures/employmentReviewBoundaryLookupParity.test.js",
+      "test/integration/employmentReviewIndexReadsOptimization.test.js",
+      "server/services/ergazomenoi/saveClassificationReadPerformance.test.js",
+      "server/services/ergazomenoi/stage1Cycle8BoundaryBson.test.js"
+    ],
+    "controller_excluded_hunks": [
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 2,
+        "header": "@@ -2424,8 +2446,11 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 3,
+        "header": "@@ -2465,7 +2490,18 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 4,
+        "header": "@@ -2479,7 +2515,7 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 5,
+        "header": "@@ -2497,7 +2533,59 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 6,
+        "header": "@@ -2552,7 +2640,7 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 7,
+        "header": "@@ -2576,7 +2664,22 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 8,
+        "header": "@@ -2594,7 +2697,7 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 9,
+        "header": "@@ -2616,7 +2719,16 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 10,
+        "header": "@@ -2626,7 +2738,7 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 11,
+        "header": "@@ -2642,8 +2754,8 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 12,
+        "header": "@@ -2686,8 +2798,8 @@ async function runWeeklyRepoPostCheck({"
+      },
+      {
+        "path": "server/controllers/ergazomenoi/erganhController.js",
+        "hunk": 21,
+        "header": "@@ -5480,6 +5617,7 @@ async function loadWeeklyHrStage2BatchPreparedContexts({ req, input, batchScopes"
+      }
+    ],
+    "controller_partial_hunk": {
+      "35": "Only existing response and concurrent-index scope closure; committed refresh provider excluded."
+    },
+    "historical_service": "UNCHANGED from 1.11.0. Holiday fingerprint invocation memo excluded: complete employee/history arrays use one BSON envelope and the final supported-size bound is not certified. Existing transaction/fingerprint protections preserved.",
+    "explicitly_unchanged": [
+      "server/services/ergazomenoi/employmentPeriodCalculationService.js",
+      "server/services/ergazomenoi/employeeHistoryReferenceWriteFenceService.js",
+      "server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferAuthoritativeContextService.js",
+      "package.json",
+      "package-lock.json"
+    ],
+    "excluded": [
+      "RAM/DAG/incremental engine and providers",
+      "stage1CommittedRefreshService and builder hook",
+      "batched history-reference fence experiment",
+      "daily/weekly calculation working-set/context changes",
+      "cross-request reuse",
+      "SIGUSR2 global hook",
+      "Undefined phasePreparedRows call in batch-context loader: duplicate authoritative composition omitted; existing targeted.phaseRows composition retained.",
+      "Holiday fingerprint employee/history invocation memo and independent policy-read overlap: no final supported-size/business-flow certification."
+    ],
+    "test_maintenance": [
+      "Two parity fixtures read pinned 1.11.0 source from Git instead of temporary paths.",
+      "Historical reconstruction fixture supplies synthetic payable policy and checks legacy row-only fingerprint separately from current policy-sensitive dependency fingerprint; passes on original and candidate services."
+    ]
+  },
+  "all_changed_files": [
+    {
+      "path": "app.js",
+      "sha256": "89894c5b8833aeadb67322eace99d74bc0e998834a098a16c864dcd513f01a85"
+    },
+    {
+      "path": "config/sessionOpts.js",
+      "sha256": "f797796da01823565ae7be2af0e206b47834f3fcb51c1f946fbab415c329b844"
+    },
+    {
+      "path": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.historicalReconstructionRefresh.test.js",
+      "sha256": "014b12651f28771f4da7a9996d336ac3e9d6b935ee77876a3839b3ecd1c5df73"
+    },
+    {
+      "path": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
+      "sha256": "cb2d01ae66832174f9884867782329c448a76603b1f48bbf34e8b0d4dd571782"
+    },
+    {
+      "path": "public/js/ergazomenoi/programmata/employmentReviewPerformance.browser.test.js",
+      "sha256": "a70a89072cdc9c81d9fee71322d86ca552cd1964cf212d0ac5170051e923d4e6"
+    },
+    {
+      "path": "public/js/ergazomenoi/programmata/employmentReviewPerformance.js",
+      "sha256": "b9a1dbc522de3be32749282fb65f7d1e3141b88a49f0133d54a7059b533fc88e"
+    },
+    {
+      "path": "server/config/db.js",
+      "sha256": "28626d881c9f879200c7338895bd608760544d1feac84cc327ca975f451be862"
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.js",
+      "sha256": "ecbf51d273ccf60bab24e5010eef68856ccf81d7cda7e24647e7ef836e1d3d7a"
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.legacyHistoryCompatibility.http.test.js",
+      "sha256": "501800a1608ba2c30d027a525df6708f8156872ce14b9662d6db24e9210f2c51"
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.stage1ClassificationPeriodScope.regression.test.js",
+      "sha256": "caca6d9b75c33f3b096a7d5d82fd1be854e2fe2768798accb4fdc9d49532f2e5"
+    },
+    {
+      "path": "server/middlewares/checkValidUser.employmentReview.test.js",
+      "sha256": "359cd62d3c3792f6d76b31ed7b705648a9695e5ed8820b49d42734517829121a"
+    },
+    {
+      "path": "server/middlewares/checkValidUser.js",
+      "sha256": "2b36217e3fbae3a694617a825332f09ce8126a35f841a20066144cfef1bcbf1c"
+    },
+    {
+      "path": "server/routes/usersRoute.js",
+      "sha256": "8d58721af610d98f015a097a1f678ffc73e961f160f544a907feb0a537cd5483"
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisHistoricalPeriodReconstructionService.test.js",
+      "sha256": "9fb8e55ab13a8283798d28c3f9837cb1f1b92ee6c511ed9634557ff2051f62df"
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisPeriodControlIndexGuardService.js",
+      "sha256": "413b502545fd5acf55658a4f7936deaca4fb73ebdb6abd97294aba3a69d93019"
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisPeriodLifecycleIndexGuardService.js",
+      "sha256": "c573a384317b2961c2006888790af2586e3ab4c769a19cfe78326748ed932f3b"
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferApplyIndexGuardService.js",
+      "sha256": "efecfbf32ab7a4b7282c7bb482adb53643c69bd83bebea618e709a88e0247f36"
+    },
+    {
+      "path": "server/services/ergazomenoi/authoritativeCrossPeriodRowsService.js",
+      "sha256": "e58f6d2af8c26b34df8adb8b0c67120cf8b96e0390dc2b35f213a16081829f1c"
+    },
+    {
+      "path": "server/services/ergazomenoi/authoritativeCrossPeriodRowsService.test.js",
+      "sha256": "41f2c762ad13177cd179a0b7edf81f97e4218c8a0a49ef2c7bde5f6f3f53f821"
+    },
+    {
+      "path": "server/services/ergazomenoi/deferredBoundaryRequestReadBatchService.test.js",
+      "sha256": "cea2c22afebba270766b7e274452486513e3e88f9b88ed4e065046cc6d51d342"
+    },
+    {
+      "path": "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.js",
+      "sha256": "1b6b3036e042ffd2380543b6206bca8916b4979f34ee40a29095a5f3bf1f5875"
+    },
+    {
+      "path": "server/services/ergazomenoi/deferredCrossPeriodRepoAuthoritativeService.test.js",
+      "sha256": "546848050fae06642654be5c81ffaf19bf19a6150e864a8bfbcb3f46e8d5ab9f"
+    },
+    {
+      "path": "server/services/ergazomenoi/saveClassificationReadPerformance.test.js",
+      "sha256": "0490c3dc0a5dfb738dd131b241799909cc32449ca8d86397a7b959db68a07cab"
+    },
+    {
+      "path": "server/services/ergazomenoi/stage1Cycle8BoundaryBson.test.js",
+      "sha256": "1d62e7f1781a4c7010a645b0ded21777d8d2460a1b4bc2b0641479288794dbf9"
+    },
+    {
+      "path": "server/services/ergazomenoi/wtoDailyDeferredBoundaryContextService.js",
+      "sha256": "679452bb9fa6d2768f4f175b02b218e9d1601df15f7e7aa5741fb4ab732c9ae9"
+    },
+    {
+      "path": "server/utils/employmentReviewPerformance.js",
+      "sha256": "362ec2dee4971e3022d0b3b566d2e2b6cb01d75a497688af1aa87fa0ff284dee"
+    },
+    {
+      "path": "server/utils/employmentReviewPerformance.test.js",
+      "sha256": "c5d7b5db384b0c94107a2d8fedb1aa3fa58ea0d9ec69301ebf9e6b073c11e30b"
+    },
+    {
+      "path": "server/utils/invocationReadModels.js",
+      "sha256": "6f95ae8d107ec63176a69f20e5a07ab1f096f15008a9e2c04c4e2d1117a7626c"
+    },
+    {
+      "path": "server/utils/operationIndexReads.js",
+      "sha256": "84e01bcd222cf863cdec8f0d55bd49f125a81d41826ffccfe53ef69e84e180c2"
+    },
+    {
+      "path": "server/utils/operationTiming.js",
+      "sha256": "a1d8d68ed3b51cb09087c8196fba7f1963939feae703f958fc72c2d3da7e6938"
+    },
+    {
+      "path": "test/fixtures/employmentReviewBoundaryLookupParity.test.js",
+      "sha256": "2fb927c67a939ab188b63fa717e9ee5a157d9b898d89593034e81c97e6fac0cd"
+    },
+    {
+      "path": "test/fixtures/employmentReviewPostWriteOptimization.test.js",
+      "sha256": "fd99e3169d5ce6bf68cd42d30784f9710cbed98f2241d3e23a34f6c177673404"
+    },
+    {
+      "path": "test/fixtures/employmentReviewSearchStateOptimization.test.js",
+      "sha256": "f9c5e1a25665e68ecf477812a6b192bccbc8fdba43e274bb96a87d399a656180"
+    },
+    {
+      "path": "test/integration/employmentReviewIndexReadsOptimization.test.js",
+      "sha256": "b240cb15e3be22505aaf5c45d7032fe063355c5eafbdf495b641e63acca6eca1"
+    },
+    {
+      "path": "views/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.ejs",
+      "sha256": "10426b2a25697c259974fae87a0f8062d1c0463f1c63a1be6c1f59b94012bb6e"
+    }
+  ],
+  "checks": {
+    "targeted_final_combination": "PASS 77/77",
+    "additional_frontend_contract": "PASS; see frontend-final.log",
+    "real_chromium": "PASS 16/16 required size/sidebar combinations; cancellation, JSON correlation, privacy, retries and unchanged geometry",
+    "syntax_files": 34,
+    "git_diff_check": "PASS",
+    "experimental_runtime_dependency_scan": "PASS; RAM/context/committed-refresh/batched-fence hooks absent",
+    "core_calculation_history_fence_and_package_diff": "ZERO",
+    "baseline_fixture_issue": "Original historical test failed on original 1.11.0: missing synthetic payable policy, then obsolete expectation of current policy-sensitive dependency as a row-only hash. Only fixture dependency and explicit legacy/current assertion corrected; repaired fixture passes original and candidate services. No business formula changed.",
+    "archival_and_14_fence_checks_repeated": false,
+    "network_database_policy": "External network and all database connection establishment forbidden during tests. Only synthetic loopback HTTP/Chromium used."
+  },
+  "pending_final_certification": [
+    "Complete real-Mongo final-combination save/audit/rollback/locking and finalized cross-period scenarios in an explicitly isolated synthetic database.",
+    "Fresh real DEV performance measurements only after explicit activation authorization; previous reports are not timings of this final combined candidate.",
+    "Final real-session/login/CSRF HTTP acceptance and agreed business cases before activation.",
+    "Production asset procedure remains outside this task; no minified files or package versions changed."
+  ],
+  "limits": "READY means ready for final certification, not production-ready or authorized to activate. No Atlas writes, EC2/PR447/.env access, deployment, push, merge, CI or new optimization.",
+  "active_DEV_unchanged": true,
+  "SUPER_RULE": "Unchanged; no CSS, layout, scaling or payroll formula changes."
+}

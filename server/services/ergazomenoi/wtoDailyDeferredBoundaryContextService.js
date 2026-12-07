@@ -16,8 +16,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             assessor !== assessDeferredCrossPeriodRequirement) return work();
         const key = JSON.stringify([kind, scope.team, String(scope.company_kod), scope.ypokatasthma, identity]);
         const packed = await requestReadCache.getOrLoad(key,
-            async () => mongoose.mongo.BSON.serialize({ rows: await work() }));
-        return mongoose.mongo.BSON.deserialize(packed).rows;
+            async () => (await work()).map(row => mongoose.mongo.BSON.serialize({ row })));
+        return packed.map(bytes => mongoose.mongo.BSON.deserialize(bytes).row);
     };
     if (!frozenSnapshot) {
         const source = require('../../models/ergazomenoi');
@@ -30,8 +30,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             if (!requestReadCache) return load();
             const key = JSON.stringify([kind, base.team, base.company_kod, base.ypokatasthma, ...range]);
             const packed = await requestReadCache.getOrLoad(key,
-                async () => mongoose.mongo.BSON.serialize({ rows: await load() }));
-            return mongoose.mongo.BSON.deserialize(packed).rows;
+                async () => (await load()).map(row => mongoose.mongo.BSON.serialize({ row })));
+            return packed.map(bytes => mongoose.mongo.BSON.deserialize(bytes).row);
         };
         // Read a common day envelope only in this request, then retain each
         // caller's exact timestamps. No row outside its original range escapes.
@@ -53,9 +53,21 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         () => require('./employeeEmploymentCycleContextLoaderService')
         .preloadEmployeeEmploymentCycleContexts({ team: scope.team, company_kod: scope.company_kod,
             employees: frozenSnapshot.employees || [], historyModel: models.historyModel })));
-    const employeeFor = workflow => employees.find(employee => String(employee._id) === String(workflow.employee_id)) ||
-        employees.find(employee => String(employee.kodikos) === String(workflow.employee_kodikos) &&
-            String(employee.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0'));
+    // Preserve Array.find's FIRST-match semantics, including duplicate codes.
+    // These maps belong only to this invocation; no employee data is retained.
+    const employeeById = new Map(), employeeByBranchCode = new Map(), snapshotEmployeeByCode = new Map();
+    for (const employee of employees) {
+        const id = String(employee._id), code = String(employee.kodikos);
+        if (!employeeById.has(id)) employeeById.set(id, employee);
+        if (String(employee.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0') &&
+            !employeeByBranchCode.has(code)) employeeByBranchCode.set(code, employee);
+    }
+    for (const employee of frozenSnapshot.employees || []) {
+        const code = String(employee.kodikos);
+        if (!snapshotEmployeeByCode.has(code)) snapshotEmployeeByCode.set(code, employee);
+    }
+    const employeeFor = workflow => employeeById.get(String(workflow.employee_id)) ||
+        employeeByBranchCode.get(String(workflow.employee_kodikos));
     const ownedDatesFor = workflow => {
         const employee = employeeFor(workflow);
         return datesBetween(dateKeyUtc(workflow.week_start), dateKeyUtc(workflow.week_end))
@@ -76,7 +88,7 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             String(row.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0') &&
             dateKeyUtc(row.hmeromhnia) >= boundary.weekStart && dateKeyUtc(row.hmeromhnia) <= boundary.weekEnd);
         for (const row of ownedRows) {
-            const employeeId = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || (frozenSnapshot.employees || []).find(employee => String(employee.kodikos) === String(row.kodikos))?._id || '').trim();
+            const employeeId = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || snapshotEmployeeByCode.get(String(row.kodikos))?._id || '').trim();
             const key = `${employeeId}|${boundary.weekStart}`;
             if (!employeeId || workflowKeys.has(key)) continue;
             workflows.push({ employee_id: employeeId, employee_kodikos: String(row.kodikos || ''),
@@ -96,7 +108,7 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
     // One fresh snapshot read per source period, confined to this read request.
     const frozenReads = new Map();
     const frozenModel = models.frozenModel || require('../../models/apasxoliseisPeriodFrozenSnapshot');
-    const assessmentModels = { ...models, requestReadCache: suppliedSnapshot ? null : requestReadCache, frozenModel: { findOne(filter) {
+    const assessmentModels = { ...models, authoritativeReadCache: new Map(), requestReadCache: suppliedSnapshot ? null : requestReadCache, frozenModel: { find: filter => frozenModel.find(filter), findOne(filter) {
         return { lean() {
             const key = JSON.stringify(filter);
             if (!frozenReads.has(key)) frozenReads.set(key, Promise.resolve(frozenModel.findOne(filter).lean()));
@@ -110,7 +122,10 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         const defaults = { workflowModel, employeeModel: source.ErgazomenoiModel,
             historyModel: source.IstorikoProslhpseonAllagonModel, rowModel: source.ProdhlomenaOrariaModel,
             companiesModel: require('../../models/companies').CompaniesModel,
-            argiesModel: require('../../models/stathera_arxeia').ArgiesModel };
+            argiesModel: require('../../models/stathera_arxeia').ArgiesModel,
+            // The prior-submission predicate is identical for employees in the
+            // same source period. Keep exact casting/filtering, but read once.
+            submissionModel: source.ErgazomenoiErganhModel };
         for (const [name, fallback] of Object.entries(defaults)) {
             assessmentModels[name] = batchBoundaryReadModel(models[name] || fallback);
         }

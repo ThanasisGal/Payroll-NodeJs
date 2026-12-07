@@ -147,15 +147,35 @@ test('D/E: future October creation preserves September; October attests independ
 test('F: finalized October and its locked daily rows are unchanged', { skip: !uri || !vendor }, async t => {
     const data = await setup(t);
     await data.D.collection.insertMany(data.future.map(row => ({ ...row, is_locked: true })));
+    const Frozen = require('../../server/models/apasxoliseisPeriodFrozenSnapshot');
+    const { buildEmploymentPeriodFrozenSnapshot } = require('../../server/services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService');
+    const octoberScope = { ...data.base, period_start: new Date('2026-10-01'), period_end: new Date('2026-10-31') };
+    const employee = await data.E.findById(data.employee._id).lean();
+    const octoberRows = await data.D.collection.find({ ...data.base,
+        hmeromhnia: { $gte: octoberScope.period_start, $lte: octoberScope.period_end } }).toArray();
+    const built = buildEmploymentPeriodFrozenSnapshot({ scope: octoberScope,
+        dailyResults: octoberRows.map(row => ({ ...row, effective_profile_resolved: employee })),
+        employees: [employee] });
+    const snapshot = { _id: new mongoose.Types.ObjectId(), ...octoberScope,
+        snapshot_schema_version: built.snapshot_schema_version,
+        source_calculation_version: built.source_calculation_version,
+        frozen_snapshot: built.snapshot, frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint,
+        finalized_at: new Date('2026-11-01'), finalized_by_user_id: data.actor,
+        finalized_by_user_name: data.session.userName, finalized_by_user_role: 'HR',
+        finalize_reason: 'Συνθετικό οριστικοποιημένο γειτονικό διάστημα', request_id: 'boundary-october-snapshot' };
+    // Keep the exact canonical payload used by the real fingerprint validator.
+    await Frozen.collection.insertOne(snapshot);
+    const snapshotBefore = JSON.stringify(await Frozen.findById(snapshot._id).lean());
     const neighbour = { _id: new mongoose.Types.ObjectId(), ...data.base,
         period_start: new Date('2026-10-01'), period_end: new Date('2026-10-31'),
         status: 'FINALIZED', version: 3, write_fence_version: 5,
-        frozen_snapshot_id: new mongoose.Types.ObjectId(), frozen_snapshot_fingerprint: 'b'.repeat(64) };
+        frozen_snapshot_id: snapshot._id, frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint };
     await data.Period.collection.insertOne(neighbour);
     const before = JSON.stringify(await data.D.find(data.base).sort({ _id: 1 }).lean());
     const result = await data.bulk();
     assert.equal(result.body.completed_count, 1, JSON.stringify(result.body));
     assert.deepEqual(await data.Period.collection.findOne({ _id: neighbour._id }), neighbour);
+    assert.equal(JSON.stringify(await Frozen.findById(snapshot._id).lean()), snapshotBefore);
     assert.equal(JSON.stringify(await data.D.find(data.base).sort({ _id: 1 }).lean()), before);
 });
 

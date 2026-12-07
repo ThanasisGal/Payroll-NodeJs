@@ -1343,6 +1343,22 @@ function assertReviewDecisionMutualExclusion(row = {}) {
 }
 
 async function activeEmploymentReviewPeriodDates(req, session = null) {
+    // Only repeated reads of the same authenticated GET share a value. Every
+    // mutation, transaction, different scope and new request performs a read.
+    if (!session && req.method === 'GET' && [
+        '/api/prodhlomena-oraria/review', '/api/prodhlomena-oraria/review/period-control/current'
+    ].includes(req.path) && process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED !== 'false') {
+        const { BoundedMemoryCache } = require('../../utils/boundedMemoryCache');
+        const cache = req.__employmentReviewPeriodReadCache ||
+            (req.__employmentReviewPeriodReadCache = new BoundedMemoryCache({ enabled: true }));
+        const key = JSON.stringify(['active_period_dates', req.session.userId, req.session.userRole,
+            req.session.userStatus, req.session.userTeam, String(req.session.companyInUse || ''),
+            req.session.yearInUse, req.session.periodInUse]);
+        const packed = await cache.getOrLoad(key, async () => mongoose.mongo.BSON.serialize({
+            dates: await activeEmploymentReviewPeriodDates({ ...req, method: 'INDEPENDENT_READ' })
+        }));
+        return mongoose.mongo.BSON.deserialize(packed).dates;
+    }
     const query = PeriodsModel.findOne({
         xrhsh: req.session.yearInUse,
         kodikos: req.session.periodInUse
@@ -1550,12 +1566,18 @@ async function readPresentationBoundaryContext(req, options) {
         req.session.userStatus, options.scope.team, String(options.scope.company_kod),
         options.scope.ypokatasthma, new Date(options.scope.period_start).toISOString(),
         new Date(options.scope.period_end).toISOString(), Boolean(options.batchReads)]);
-    const packed = await cache.getOrLoad(key, async () =>
-        mongoose.mongo.BSON.serialize({ context: await loadWtoDailyDeferredBoundaryContext({
+    const packed = await cache.getOrLoad(key, async () => {
+        const context = await loadWtoDailyDeferredBoundaryContext({
             ...options, batchReads: true, requestReadCache: cache,
             measureRead: (name, work) => timeReviewRead(req,
-                `${options.batchReads ? 'review' : 'current'}_${name}`, work) }) }));
-    return mongoose.mongo.BSON.deserialize(packed).context;
+                `${options.batchReads ? 'review' : 'current'}_${name}`, work) });
+        // Every boundary-context member is a document array. Keep identity,
+        // dates and ordering without serializing the whole month in one BSON.
+        return Object.fromEntries(Object.entries(context).map(([name, rows]) =>
+            [name, rows.map(row => mongoose.mongo.BSON.serialize({ row }))]));
+    });
+    return Object.fromEntries(Object.entries(packed).map(([name, rows]) =>
+        [name, rows.map(bytes => mongoose.mongo.BSON.deserialize(bytes).row)]));
 }
 
 async function assertActiveEmploymentReviewPeriodReadable(req, branchOverride = '', requiredRange = null) {
@@ -4166,6 +4188,7 @@ function normalizeReviewNonFullNonWorkRow(row = {}, effectiveProfile = {}, phase
 
 function prepareWeeklyHrStage2LifecycleRow({ row = {}, effectiveProfile = {},
     reviewPhaseCode = '' } = {}) {
+    if (row.authoritative_source === 'FROZEN_FINALIZED') return { ...row };
     // Empty legacy daily snapshots must not hide the explicitly provisional profile.
     const dailyEmploymentType = String(row.kathestos_apasxolhshs_hmeras ?? '').trim()
         ? row.kathestos_apasxolhshs_hmeras : undefined;
@@ -4242,6 +4265,7 @@ function prepareWeeklyHrStage2LifecycleRow({ row = {}, effectiveProfile = {},
 }
 
 function weeklyHrStage2LifecycleProfileFromRow(row = {}) {
+    if (row.authoritative_source === 'FROZEN_FINALIZED') return row.effective_profile_resolved || {};
     return { history_terms_unavailable: row.history_terms_unavailable === true ||
         row.effective_profile_source === 'LEGACY_HISTORY_UNAVAILABLE',
         legacy_fallback_status: row.legacy_fallback_status,
@@ -4275,6 +4299,7 @@ function weeklyHrStage2LifecycleProfileFromRow(row = {}) {
 
 function resolveWeeklyHrSearchDailyProfile({ row = {}, employee = {}, istorikoRows = [],
     resolveProfileForDate = null } = {}) {
+    if (row.authoritative_source === 'FROZEN_FINALIZED') return row.effective_profile_resolved || {};
     return getDailyRepoProfileInfo({ row, istorikoRows, ergazomenos: employee,
         resolveProfileForDate }).profile;
 }
@@ -4937,6 +4962,22 @@ function normalizeNaturalWeek(startValue, endValue) {
     return { start, end, startKey, endKey };
 }
 
+// Shared by Search and lazy stages; transactional re-reads use fresh metadata.
+async function composeReviewAuthoritativeRows(req, rows, { session = null, tolerant = false } = {}) {
+    const cache = session ? new Map() :
+        (req.__authoritativeCrossPeriodReads ||= new Map());
+    const result = await require('../../services/ergazomenoi/authoritativeCrossPeriodRowsService')
+        .composeAuthoritativeCrossPeriodRows({ rows,
+            scope: { team: req.session.userTeam, company_kod: String(req.session.companyInUse || '') },
+            cache, session, tolerant });
+    req.__authoritativeFrozenProfiles ||= new Map();
+    for (const row of result.rows) if (row.authoritative_source === 'FROZEN_FINALIZED')
+        req.__authoritativeFrozenProfiles.set(`${row.kodikos}|${dateKeyUtc(row.hmeromhnia)}`, row.effective_profile_resolved || {});
+    rows.splice(0, rows.length, ...result.rows);
+    if (tolerant && result.blockedWeeks.length) req.__authoritativeBlockedWeeks = result.blockedWeeks;
+    return rows;
+}
+
 async function loadFinalizedWeeklyHrPresentationSnapshot(req, input = {}) {
     if (!input.period_start || !input.period_end || !input.ypokatasthma) return null;
     const scope = await activeEmploymentReviewPeriodScope(req, input.ypokatasthma);
@@ -5013,6 +5054,7 @@ async function loadWeeklyHrContext({ req, input, session = null,
             kodikos: employee.kodikos,
             hmeromhnia: mongoose.trusted({ $gte: week.start, $lte: week.end }) })
             .select(REVIEW_SELECT_FIELDS).sort({ hmeromhnia: 1 })).lean();
+    await composeReviewAuthoritativeRows(req, loadedRows, { session });
     assertErganiResultsCurrent(loadedRows);
     if (!presentationSnapshot && presentationOnly) {
         const boundaryDecisions = await applySession(ApasxoliseisWeeklyRepoTransferDecisionModel.find({
@@ -5037,7 +5079,9 @@ async function loadWeeklyHrContext({ req, input, session = null,
         team: base.team, employees: [employee], session, useCorrections: !presentationSnapshot
     });
     const readWarnings = [];
-    const strictProfileForDate = (reviewDate) => resolveEffectiveEmploymentProfileForReviewDate({
+    const frozenProfilesByDate = new Map(loadedRows.filter(row => row.authoritative_source === 'FROZEN_FINALIZED')
+        .map(row => [dateKeyUtc(row.hmeromhnia), row.effective_profile_resolved]));
+    const strictProfileForDate = (reviewDate) => frozenProfilesByDate.get(dateKeyUtc(reviewDate)) || resolveEffectiveEmploymentProfileForReviewDate({
         reviewDate, normalEmployee: employee, normalHistory: histories,
         borrowedContext: borrowedContexts.get(borrowedProfileEmployeeKey(employee)) || null });
     const resolveProfileForDate = (reviewDate) => presentationOnly
@@ -5146,6 +5190,7 @@ async function loadWeeklyHrStage3DecisionContext({ req, input, session = null })
                 $gte: startOfWeekMondayUtc(weekly.periodScope.period_start),
                 $lte: endOfWeekSundayUtc(weekly.periodScope.period_end) })
         }).sort({ hmeromhnia: 1 }).session(session).lean();
+        await composeReviewAuthoritativeRows(req, phaseRows, { session });
         const employeeByCode = new Map([[String(weekly.employee.kodikos), weekly.employee]]);
         const historyByEmployee = new Map([[String(weekly.employee.kodikos), weekly.histories]]);
         phasePreparedContext = { employeeByCode,
@@ -5446,6 +5491,8 @@ async function loadWeeklyHrStage2BatchPreparedContexts({ req, input, batchScopes
                 week_start: mongoose.trusted({ $lte: rangeEnd }),
                 week_end: mongoose.trusted({ $gte: rangeStart }) }).lean() : []
         } });
+    await composeReviewAuthoritativeRows(req, targeted.freshRows || []);
+    await composeReviewAuthoritativeRows(req, targeted.phaseRows || []);
     const { freshRows, employees, histories, phaseRows, companyPolicyRules, states,
         workflowAudits, rowAudits, decisions } = targeted;
     const companySettings = await loadSuspiciousShortCompanySettings({
@@ -6070,6 +6117,7 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
         .select(REVIEW_SELECT_FIELDS)
         .sort({ ypokatasthma: 1, kodikos: 1, hmeromhnia: 1 })
         .lean();
+    await composeReviewAuthoritativeRows(req, loadedReviewRows);
     assertErganiResultsCurrent(loadedReviewRows);
     const employmentIdentity = row => `${String(row.ypokatasthma || '').padStart(4, '0')}|${String(row.kodikos || '')}`;
     const lifecycleByIdentity = new Map();
@@ -6190,6 +6238,7 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
     });
     const readWarnings = [];
     const resolveReviewProfile = (reviewDate, employee, history) =>
+        req.__authoritativeFrozenProfiles?.get(`${employee.kodikos}|${dateKeyUtc(reviewDate)}`) ||
         resolveProfileForStoredRead(() => resolveEffectiveEmploymentProfileForReviewDate({ reviewDate,
             normalEmployee: employee, normalHistory: history,
             borrowedContext: borrowedProfileContexts.get(
@@ -6246,6 +6295,8 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
             : {};
 
     const enrichReviewRow = (row) => {
+        if (row.authoritative_source === 'FROZEN_FINALIZED') return { ...row,
+            employeeName: `${ergByKodikos.get(row.kodikos)?.eponymo || ''} ${ergByKodikos.get(row.kodikos)?.onoma || ''}`.trim() };
         const erg = ergByKodikos.get(row.kodikos) || {};
         const istorikoRowsForEmployee =
             istorikoRowsByKodikos.get(String(row.kodikos || '').trim()) || [];
@@ -8163,6 +8214,7 @@ class erganhController {
                           .lean()
                     : []
             ]));
+            await composeReviewAuthoritativeRows(req, deviationContextRows, { tolerant: true });
             assertErganiResultsCurrent(rows);
 
             const kodikoiRows = [
@@ -8299,6 +8351,8 @@ class erganhController {
             });
             const readWarnings = [];
             const resolveReviewProfile = (reviewDate, employee, history) => {
+                const frozenProfile = req.__authoritativeFrozenProfiles?.get(`${employee.kodikos}|${dateKeyUtc(reviewDate)}`);
+                if (frozenProfile) return frozenProfile;
                 const resolve = () => resolveEffectiveEmploymentProfileForReviewDate({ reviewDate,
                     normalEmployee: employee, normalHistory: history,
                     borrowedContext: borrowedProfileContexts.get(
@@ -8473,6 +8527,8 @@ class erganhController {
             );
 
             const enrichLoadedReviewRow = (r) => {
+                if (r.authoritative_source === 'FROZEN_FINALIZED') return { ...r,
+                    employeeName: `${ergByKodikos.get(r.kodikos)?.eponymo || ''} ${ergByKodikos.get(r.kodikos)?.onoma || ''}`.trim() };
                 const erg = ergByKodikos.get(r.kodikos);
                 const istorikoRowsForEmployee =
                     istorikoRowsByKodikos.get(String(r.kodikos || '').trim()) || [];
@@ -8907,6 +8963,14 @@ class erganhController {
                     companySettings: preparedLifecycleContext.companySettings, indexState: stage1IndexState,
                     readWarnings });
             });
+            for (const issue of req.__authoritativeBlockedWeeks || []) {
+                const blocked = require('../../services/ergazomenoi/authoritativeCrossPeriodRowsService')
+                    .blockedWeekPayload(issue);
+                canonicalLifecycleProjections.push({ scope: blocked.scope, lifecycle_projection: blocked.lifecycle_projection });
+                storedStage1Payloads?.push(blocked);
+                readWarnings.push({ code: issue.code, employee_kodikos: issue.scope.employee_kodikos,
+                    message: issue.message, blocking: true });
+            }
             return res.json({
                 storedStage1Payloads,
                 period_control: periodControlRead ? await periodControlRead : undefined,
@@ -9575,17 +9639,33 @@ class erganhController {
         beginReviewReadDiagnostics(req, res);
         try {
             const scope = await activeEmploymentReviewPeriodScope(req, req.query?.ypokatasthma);
-            const [state, indexReadiness, latestCorrective] = await Promise.all([
-                readPresentationPeriodControl(req, { scope }),
+            const shareRecord = req.method === 'GET' && [
+                '/api/prodhlomena-oraria/review', '/api/prodhlomena-oraria/review/period-control/current'
+            ].includes(req.path) && process.env.PAYROLL_REQUEST_READ_CACHE_ENABLED !== 'false' &&
+                process.env.PAYROLL_MEMORY_CACHE_ENABLED !== 'false';
+            const recordRead = shareRecord ? readPresentationPeriodRecord(req, { scope }) : null;
+            const stateRead = readPresentationPeriodControl(req, { scope,
+                ...(recordRead ? { recordResolver: () => recordRead } : {}) });
+            // The persisted FINALIZED flag determines the existing live/frozen
+            // branch. Live boundary reads do not depend on fingerprint CPU or
+            // index readiness, so overlap them without omitting either check.
+            const finalizedRead = recordRead
+                ? recordRead.then(record => record?.status === 'FINALIZED')
+                : stateRead.then(state => state.stored_status === 'FINALIZED');
+            const earlyBoundary = finalizedRead.then(async finalized => finalized ? { skipped: true } :
+                { value: await timeReviewRead(req, 'current_boundary', () => assertWtoDailyBoundaryReady({ scope, session: req.session },
+                    options => readPresentationBoundaryContext(req, options))) })
+                .catch(error => ({ error }));
+            const [state, indexReadiness, latestCorrective, lifecycleIndexReadiness, finalSubmissionIndexReadiness] = await Promise.all([
+                stateRead,
                 getPeriodControlIndexState(),
                 ApasxoliseisPeriodCorrectiveCaseModel.findOne({ ...scope }).sort({ opened_at: -1 })
-                    .select('case_id status opened_at reason corrective_delta corrected_result_fingerprint').lean()
-            ]);
-            const [submittedDocument, lifecycleIndexReadiness, finalSubmissionIndexReadiness] = await Promise.all([
-                resolveFinalWtoDailySubmittedDocument({ scope, periodControlResolver: async () => state }),
-                getPeriodLifecycleIndexState(),
+                    .select('case_id status opened_at reason corrective_delta corrected_result_fingerprint').lean(),
+                getPeriodLifecycleIndexState({ parallel: true }),
                 getWtoDailySubmissionIndexState()
             ]);
+            const submittedDocument = await resolveFinalWtoDailySubmittedDocument({ scope,
+                periodControlResolver: async () => state });
             const finalSnapshot = state.stored_status === 'FINALIZED' && state.frozen_snapshot_id
                 ? await ApasxoliseisPeriodFrozenSnapshotModel.findOne({ _id: state.frozen_snapshot_id,
                     ...scope, frozen_snapshot_fingerprint: state.frozen_snapshot_fingerprint })
@@ -9612,8 +9692,14 @@ class erganhController {
                 }
             }
             if (!finalSnapshot?.frozen_snapshot && state.stored_status !== 'FINALIZED') {
-                try { deferredBoundaryReadiness = await timeReviewRead(req, 'current_boundary', () => assertWtoDailyBoundaryReady({ scope, session: req.session },
-                    options => readPresentationBoundaryContext(req, options))); }
+                try {
+                    const boundary = await earlyBoundary;
+                    if (boundary.error) throw boundary.error;
+                    deferredBoundaryReadiness = boundary.skipped
+                        ? await timeReviewRead(req, 'current_boundary', () => assertWtoDailyBoundaryReady({ scope, session: req.session },
+                            options => readPresentationBoundaryContext(req, options)))
+                        : boundary.value;
+                }
                 catch (error) {
                     finalProjectionError = { code: error.code, message: error.message };
                     deferredBoundaryReadiness = error.details || { status: error.code };
@@ -12078,7 +12164,7 @@ class erganhController {
         }
     };
 
-    static employmentPeriodCalculationDependencies = () => ({
+    static employmentPeriodCalculationDependencies = () => require('../../utils/employmentReviewPerformance').instrumentFunctions({
             ATOMIC_REPO_TRANSFER_ROW_FIELDS,
             AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS,
             ErgazomenoiModel,
@@ -12825,6 +12911,7 @@ class erganhController {
     };
 
     static saveWeeklyHrStage1DailyClassificationsBulk = async (req, res) => {
+        return require('../../utils/operationIndexReads').withConcurrentIndexReads(async () => {
         try {
             const classificationPeriodStart = dateKeyUtc(req.body.period_start);
             const classificationPeriodEnd = dateKeyUtc(req.body.period_end);
@@ -12868,6 +12955,10 @@ class erganhController {
                 if(['source','dependency','holiday_dependency','result'].some(kind=>control['historical_'+kind+'_fingerprint']!==fingerprints[kind+'_fingerprint']))
                     throw weeklyHrApiError('REASSESSMENT_BASELINE_INCONSISTENT',409,'Ο χαρακτηρισμός ημερών σταμάτησε επειδή η αποθηκευμένη ανακατασκευή δεν συμφωνεί με τα σημερινά στοιχεία. Δεν αποθηκεύτηκε αλλαγή. 1. Ελέγξτε το ιστορικό αλλαγών. 2. Εκτελέστε εξουσιοδοτημένη επανεκτίμηση της επηρεαζόμενης περιόδου πριν συνεχίσετε. Αναφορά: REASSESSMENT_BASELINE_INCONSISTENT.');
             }
+            // Category documents are read-only throughout this save operation.
+            // Every daily write and period fence still performs its original checks.
+            const leaveCategoryModel = require('../../utils/invocationReadModels')
+                .invocationReadModel(Models_A.KathgoriesAdeiasModel);
             const result = await saveStage1DailyClassificationsBulk({
                 changes: req.body.changes,
                 reason: req.body.reason,
@@ -12885,7 +12976,7 @@ class erganhController {
                     }
                     await assertReviewRowEmploymentDate({ req, row: authoritativeTarget });
                     if (['LEAVE', 'SICKNESS'].includes(classification)) {
-                        const category = await Models_A.KathgoriesAdeiasModel.findOne({
+                        const category = await leaveCategoryModel.findOne({
                             kodikos: String(leave_category || '').trim(),
                             ...buildHrSelectableLeaveCategoryQuery()
                         }).select('_id').lean();
@@ -12974,6 +13065,7 @@ class erganhController {
         } catch (error) {
             return res.status(error.statusCode || 500).json(reviewErrorResponse(error, 'STAGE1_DAILY_CLASSIFICATION_BULK_FAILED'));
         }
+        });
     };
 
     static previewWeeklyHrStage3Bulk = async (req, res) => {
@@ -20114,4 +20206,4 @@ Object.defineProperty(erganhController, '__periodFinalizationTestHooks', {
     value: Object.freeze({ loadEmploymentPeriodFrozenSnapshotInput }), enumerable: false
 });
 
-module.exports = erganhController;
+module.exports = require('../../utils/employmentReviewPerformance').instrumentController(erganhController);

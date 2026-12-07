@@ -62,7 +62,16 @@ async function start({snapshotType=null,finalized=false,badCard=false}={}){
  const nativeRequire=Module.createRequire(require.resolve('./erganhController'));
  const syntheticPeriod={find:()=>q([{...periodScope,status:finalized?'FINALIZED':'OPEN'}])};
  const deps={...dates,...hooks,...lifecycle,...fingerprints,mongoose,console,
- require:name=>name==='../../models/apasxoliseisPeriodControl'?syntheticPeriod:nativeRequire(name),
+ require:name=>{
+  if(name==='../../models/apasxoliseisPeriodControl')return syntheticPeriod;
+  const service=nativeRequire(name);
+  if(name!=='../../services/ergazomenoi/authoritativeCrossPeriodRowsService')return service;
+  // Keep real composition while supplying this fixture's synthetic persistence.
+  return {...service,composeAuthoritativeCrossPeriodRows:args=>service.composeAuthoritativeCrossPeriodRows({...args,models:{
+   periodControlModel:{find:()=>q(finalized?[{...periodScope,status:'FINALIZED'}]:[])},
+   frozenModel:{find:()=>q([])}
+  }})};
+ },
  ...require('../../services/ergazomenoi/apasxoliseisStage1DailyClassificationBulkService'),
  ...require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferAppliedProtectionService'),
  ...require('../../services/ergazomenoi/apasxoliseisOrphanResolutionPersistenceService'),

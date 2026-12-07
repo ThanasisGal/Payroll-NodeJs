@@ -45,4 +45,36 @@ Model.aggregate = async pipeline => {
     assert.equal(other.hours, 9); assert.equal(other.secret, undefined);
     assert.ok(first.every(row => row.secret === undefined));
     console.log('Verified batch query casting, exact projection/order, duplicate removal and company isolation');
+
+    // Same-source submission lookups use this same findOne adapter: one
+    // predicate per source period, although every employee must be assessed.
+    // Exercise genuine Mongoose query casting/projection with a synthetic
+    // collection driver; never connect to a real database.
+    let directReads = 0;
+    Model.collection.findOne = async (filter, options) => {
+        directReads++;
+        return execute(documents, [{ $match: filter }, { $limit: 1 },
+            ...(options?.projection ? [{ $project: options.projection }] : [])])[0] || null;
+    };
+    const scaling = [];
+    for (const employees of [1, 100, 1000]) {
+        directReads = 0;
+        const predicate = { team: 'T', employee_id: String(a) };
+        const expected = await Promise.all(Array.from({ length: employees }, () => Model.findOne(predicate).lean()));
+        assert.equal(directReads, employees);
+        const previousCalls = calls;
+        const requestModel = batchBoundaryReadModel(Model);
+        const actual = await Promise.all(Array.from({ length: employees }, () => requestModel.findOne(predicate).lean()));
+        assert.deepEqual(actual, expected);
+        assert.equal(calls - previousCalls, 1);
+        // A separate request gets a new adapter and must read again.
+        const fresh = batchBoundaryReadModel(Model);
+        await fresh.findOne(predicate).lean();
+        assert.equal(calls - previousCalls, 2);
+        scaling.push({ employees, beforeModelReads: employees, afterAggregateReads: 1 });
+    }
+    const loader = require('node:fs').readFileSync(__dirname + '/wtoDailyDeferredBoundaryContextService.js','utf8');
+    assert.match(loader, /submissionModel: source\.ErgazomenoiErganhModel/);
+    console.log(JSON.stringify({ syntheticModelScaling: scaling, identicalResults: true, freshRequestRereads: true,
+        realDatabaseAccess: false, note: 'Same-predicate read adapter only; not full Search or Atlas timing' }));
 })().catch(error => { console.error(error); process.exitCode = 1; });
