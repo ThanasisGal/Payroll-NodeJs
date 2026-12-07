@@ -78,6 +78,13 @@ const {
     authorizeAntistoixishUpdate
 } = require('../middlewares/companyWriteAccess');
 const requireEmploymentReviewAccess = requireUserPrivilegeForm('ElegxosApasxolhseonPeriodoy');
+const employmentReviewPerformance = require('../utils/employmentReviewPerformance');
+if (employmentReviewPerformance.enabled()) {
+    router.get(employmentReviewPerformance.TELEMETRY_PATH, checkAuth,
+        requireEmploymentReviewAccess, employmentReviewPerformance.health);
+    router.post(employmentReviewPerformance.TELEMETRY_PATH, checkAuth,
+        requireEmploymentReviewAccess, employmentReviewPerformance.telemetry);
+}
 const {
     requireCriticalEmploymentDecisionRole
 } = require('../services/ergazomenoi/apasxoliseisCriticalActionAuthorizationService');

@@ -232,9 +232,16 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  Object.assign(deps,require('../../services/ergazomenoi/savedBoundaryRepoProjectionService'));
  deps.mongoose.mongo=require('mongoose').mongo;
  deps.require=require;
- deps.loadWtoDailyDeferredBoundaryContext=options=>require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService').loadWtoDailyDeferredBoundaryContext({...options,batchReads:false,models:{rowModel:model,employeeModel:deps.ErgazomenoiModel,historyModel:deps.IstorikoProslhpseonAllagonModel,workflowModel:empty,decisionModel:empty,frozenModel:deps.ApasxoliseisPeriodFrozenSnapshotModel}});
+ deps.loadWtoDailyDeferredBoundaryContext=options=>require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService').loadWtoDailyDeferredBoundaryContext({...options,batchReads:false,models:{periodControlModel:empty,rowModel:model,employeeModel:deps.ErgazomenoiModel,historyModel:deps.IstorikoProslhpseonAllagonModel,workflowModel:empty,decisionModel:empty,frozenModel:deps.ApasxoliseisPeriodFrozenSnapshotModel}});
  deps.timeReviewRead=bind(section('async function timeReviewRead(','// Execute the unchanged full period-control read')+';return timeReviewRead;',deps);
  deps.beginReviewReadDiagnostics=bind(section('function beginReviewReadDiagnostics(','// Only these GET presentations')+';return beginReviewReadDiagnostics;',deps);
+ // Keep authoritative composition real; supply the missing isolated collections.
+ deps.composeReviewAuthoritativeRows=async(req,rows,{session=null,tolerant=false}={})=>{
+  const result=await require('../../services/ergazomenoi/authoritativeCrossPeriodRowsService').composeAuthoritativeCrossPeriodRows({
+   rows,scope:{team:req.session.userTeam,company_kod:String(req.session.companyInUse)},session,tolerant,
+   models:{periodControlModel:empty,frozenModel:deps.ApasxoliseisPeriodFrozenSnapshotModel}});
+  rows.splice(0,rows.length,...result.rows);return rows;
+ };
  deps.readPresentationPeriodRecord=async()=>finalized?{status:'FINALIZED'}:null;
  deps.readPresentationPeriodControl=bind(section('async function readPresentationPeriodControl(','// Only live, unfiltered boundary contexts')+';return readPresentationPeriodControl;',deps);
  deps.readPresentationBoundaryContext=bind(section('async function readPresentationBoundaryContext(','async function assertActiveEmploymentReviewPeriodReadable(')+';return readPresentationBoundaryContext;',deps);

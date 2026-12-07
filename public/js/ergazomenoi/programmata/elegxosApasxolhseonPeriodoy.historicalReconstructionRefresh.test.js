@@ -66,14 +66,16 @@ async function run({ reassess = false, editedReason = null } = {}) {
         assert.equal(modal.inputAttributes?.readonly, undefined);
         assert.equal(result.requestBodies[0].reason, expectedReason);
         assert.equal(result.refreshes, 1);
-        assert.equal(result.controlRefreshes, 1);
+        assert.equal(result.controlRefreshes, 0);
     }
 
     const edited = 'Νέα επεξεργασμένη αιτιολογία';
     const editedResult = await run({ reassess: true, editedReason: edited });
     assert.equal(editedResult.requestBodies[0].reason, edited);
-    assert.match(functionSource,
-        /await loadEmploymentPeriodControl\(branch\);\s*await loadResults\(\);/);
+    assert.ok(!functionSource.includes('await loadEmploymentPeriodControl(branch)'));
+    const loading = source.slice(source.indexOf('async function loadResults('), source.indexOf('function pairNo('));
+    assert.ok(loading.includes("include_period_control: 'true'"));
+    assert.match(loading, /period_control\?\.success === true[\s\S]*?: await loadEmploymentPeriodControl\(advancedBranch, \{ render: false \}\)/);
     assert.equal((functionSource.match(/loadResults\(\)/g) || []).length, 1);
     console.log('historical reconstruction refresh/default-reason UI regression: PASS');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

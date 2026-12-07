@@ -14,7 +14,7 @@ function sameKey(actual, expected) {
 }
 
 async function getWeeklyRepoTransferApplyIndexState({
-    indexLoader = () => ExecutionModel.collection.indexes()
+    indexLoader = () => require('../../utils/operationIndexReads').readOperationIndexes(ExecutionModel.collection)
 } = {}) {
     try {
         const indexes = await indexLoader();

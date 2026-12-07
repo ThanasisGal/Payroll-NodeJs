@@ -8512,7 +8512,8 @@ async function runHistoricalReconstruction() {
     });
     const payload = await response.json();
     if (!response.ok || !payload.success) throw new Error(payload.message || 'Η ιστορική ανακατασκευή απέτυχε.');
-    await loadEmploymentPeriodControl(branch);
+    // loadResults performs a fresh post-write read with include_period_control,
+    // and retains its independent fallback if that complete state is absent.
     await loadResults();
     await employmentReviewSwal({ icon: 'success', title: 'Ιστορική ανακατασκευή ολοκληρώθηκε',
         text: `Έκδοση ${authorization.historical_reconstruction_version}` });
@@ -12880,7 +12881,7 @@ function isWeeklyHrStage1DayPending(payload, date) {
     const actionableDates = payload.period_slice?.actionable_dates;
     if (Array.isArray(actionableDates) && !actionableDates.includes(date)) return false;
     const row = stage1RowForDate(payload, date);
-    return Boolean(row) && stage1DayTileState(payload, date, row).classification === 'UNCLASSIFIED';
+    return Boolean(row) && row.authoritative_read_only !== true && stage1DayTileState(payload, date, row).classification === 'UNCLASSIFIED';
 }
 
 function selectVisiblePendingWeeklyHrStage1Days() {
@@ -13002,7 +13003,7 @@ function renderStage1MatrixDayCell(payload, date, relevantDates) {
     const actionableDates = payload.period_slice?.actionable_dates;
     const actionable = Array.isArray(actionableDates)
         ? actionableDates.includes(date) : relevantDates.includes(date);
-    const editable = actionable && relevantDates.includes(date) && Boolean(row);
+    const editable = actionable && relevantDates.includes(date) && Boolean(row) && row.authoritative_read_only !== true;
     const state = stage1DayTileState(payload, date, row);
     const guidanceAttributes = employmentReviewGuidanceAttributes(payload, 'STAGE1', date);
     const context = stage1ContextPeriodPresentation(payload, date);

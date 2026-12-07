@@ -3,6 +3,10 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { performance } = require('node:perf_hooks');
 const context = new AsyncLocalStorage();
 function measure(name, work) {
+    return require('./employmentReviewPerformance').measure('phase.' + name,
+        () => measureExisting(name, work));
+}
+function measureExisting(name, work) {
     const state = context.getStore();
     if (!state) return work();
     const started = performance.now();

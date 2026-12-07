@@ -48,13 +48,25 @@ async function invoke({ body, activeScope = { period_start: '2026-01-01',
 applyOne = false }) {
     const queries = [];
     const activeScopeBranches = [];
-    const model = { findOne(filter) {
+    const model = { find() { return { select() { return this; }, lean: async () => row ? [row] : [] }; }, findOne(filter) {
         queries.push(filter);
         const matchesBranch = !filter.ypokatasthma || filter.ypokatasthma === row?.ypokatasthma;
         const value = matchesBranch ? row : null;
         return { select() { return this; }, lean: async () => value };
     } };
     const sandbox = {
+        require(name) {
+            if (name.endsWith('operationIndexReads')) return require('../../utils/operationIndexReads');
+            if (name.endsWith('invocationReadModels')) return require('../../utils/invocationReadModels');
+            if (name.endsWith('apasxoliseisHistoricalPeriodReconstructionService')) return { dependencyWindow: () => ({}) };
+            if (name.endsWith('apasxoliseisPeriodControl')) return { find: () => ({ lean: async () => [] }) };
+            throw new Error('Unexpected dependency: ' + name);
+        },
+        mongoose: { trusted: value => value },
+        assertCriticalEmploymentDecisionRole() {},
+        assertReviewRowEmploymentDate: async () => {},
+        reviewErrorResponse: error => ({ success: false, code: error.code, message: error.message }),
+        Models_A: {},
         dateKeyUtc,
         weeklyHrApiError,
         REVIEW_SELECT_FIELDS: 'review-fields',

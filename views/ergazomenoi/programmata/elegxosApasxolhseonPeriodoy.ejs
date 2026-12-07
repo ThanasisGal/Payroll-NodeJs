@@ -522,4 +522,7 @@
     <% } %>
     <% const reviewScriptUrl = script('ergazomenoi/programmata/elegxosApasxolhseonPeriodoy'); %>
     <script src="<%= process.env.NODE_ENV === 'production' ? reviewScriptUrl : '/static/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js?' + (reviewScriptUrl.split('?')[1] || '') %>"></script>
+    <% if (process.env.NODE_ENV === 'development' && process.env.PAYROLL_EMPLOYMENT_REVIEW_PERFORMANCE_ENABLED !== 'false') { %>
+    <script src="<%= script('ergazomenoi/programmata/employmentReviewPerformance') %>"></script>
+    <% } %>
 </div>

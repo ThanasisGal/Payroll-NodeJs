@@ -145,12 +145,18 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
             { details: { missing_dates: missing, employee_kodikos: workflow.employee_kodikos } });
         availableRows.sort((a, b) => dateKey(a.hmeromhnia).localeCompare(dateKey(b.hmeromhnia)));
     }
+    availableRows = (await require('./authoritativeCrossPeriodRowsService').composeAuthoritativeCrossPeriodRows({
+        rows: availableRows, scope: deferredWeek, from: deferredWeek.week_start, to: deferredWeek.week_end,
+        cache: models.authoritativeReadCache || new Map(), models, session: dbSession
+    })).rows;
     require('./erganiResultFreshnessService').assertErganiResultsCurrent(availableRows);
     const rows = availableRows.map((row) => ({ ...row, row_id: String(row._id), employee_id: String(workflow.employee_id), employee_kodikos: workflow.employee_kodikos }));
     const borrowedContexts = models.borrowedContexts || await preloadBorrowedEmploymentProfileContexts({ team: deferredWeek.team,
         employees: [employee], session: dbSession, models: { employeeModel, historyModel, companiesModel: models.companiesModel } });
     const borrowedContext = borrowedContexts.get(borrowedProfileEmployeeKey(employee)) || null;
-    const resolveProfileForDate = (reviewDate) => resolveEffectiveEmploymentProfileForReviewDate({
+    const frozenProfilesByDate = new Map(rows.filter(row => row.authoritative_source === 'FROZEN_FINALIZED')
+        .map(row => [dateKey(row.hmeromhnia), row.effective_profile_resolved]));
+    const resolveProfileForDate = (reviewDate) => frozenProfilesByDate.get(dateKey(reviewDate)) || resolveEffectiveEmploymentProfileForReviewDate({
         reviewDate, normalEmployee: employee, normalHistory: history, borrowedContext });
     const weeklyProfile = getWeeklyRepoProfileInfo({ week: { weekStart: new Date(`${deferredWeek.week_start}T00:00:00Z`),
         weekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`), naturalWeekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`) }, istorikoRows: history, ergazomenos: employee });

@@ -7,6 +7,7 @@ const {
     configureMongooseAutomaticSchemaOperations
 } = require('./server/config/automaticDbSchemaOperations');
 const automaticDbSchemaOperations = configureMongooseAutomaticSchemaOperations(mongoose);
+const employmentReviewPerformance = require('./server/utils/employmentReviewPerformance');
 
 const node_env = process.env.NODE_ENV || 'development';
 
@@ -74,6 +75,7 @@ const { startUsageCleanupGuarded } = require('./server/utils/usageCleanupStartup
 
 const app = express();
 app.disable('x-powered-by');
+if (employmentReviewPerformance.enabled()) app.use(employmentReviewPerformance.middleware);
 app.locals.isUserPrivilegesManagerRole = isUserPrivilegesManagerRole;
 app.locals.isAdminOrSupervisorRole = isAdminOrSupervisorRole;
 app.locals.isAdminUserRole = isAdminUserRole;
@@ -932,6 +934,7 @@ async function gracefulShutdown(signal) {
         logger.info('✅ Text cache auto-refresh stopped');
 
         await mongoose.connection.close();
+        await employmentReviewPerformance.flush();
         logger.info('✅ MongoDB connection closed');
 
         logger.info('✅ Graceful shutdown complete');
