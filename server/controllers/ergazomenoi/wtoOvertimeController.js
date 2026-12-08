@@ -155,7 +155,7 @@ function isExpectedClaimDuplicateKeyError(error) {
 }
 function isReusableRecord(record) {
     return record?.submission_status === 'SUCCESS' && record.document_status === 'ACTIVE' &&
-        record.is_final === true && record.reconciliation_required !== true;
+        record.is_final === true && record.reconciliation_required !== true && Boolean(record.protocol);
 }
 function reusedResponse(record) {
     const pdfSaved = hasWtoOvertimePdf(record);
@@ -260,6 +260,9 @@ function createWtoOvertimeController(dependencies = {}) {
     const loadDataset = dependencies.loadWtoOvertimeDataset || loadWtoOvertimeDataset;
     const upload = dependencies.uploadJsonDocumentToErgani || uploadJsonDocumentToErgani;
     const savePdf = dependencies.saveWtoOvertimePdf || saveWtoOvertimePdf;
+    const coverageService = require('../../services/ergazomenoi/wtoSubmissionCoverageService');
+    const loadCoverage = dependencies.loadSubmissionCoverage || coverageService.loadSubmissionCoverage;
+    const claimSubmission = dependencies.claimWtoSubmission || coverageService.claimWtoSubmission;
     const assertClaimIndexReady = dependencies.assertWtoOvertimeClaimIndexReady ||
         (() => assertWtoOvertimeClaimIndexReady({ loader: () => Log.collection.indexes() }));
 
@@ -293,7 +296,10 @@ function createWtoOvertimeController(dependencies = {}) {
                 // This read route uses stored results; submit keeps the default freshness checks.
                 const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body,
                     requireCurrentResults: false });
-                return res.json({ ...dataset.response,
+                const coverage = await loadCoverage({Log,code:SUBMISSION_CODE,scope:dataset.authorized,
+                    branch:String(dataset.branch.kodikos),payload:dataset.payload});
+                return res.json({ ...dataset.response, submission_coverage:coverage,
+                    submission_eligible:dataset.response.submission_eligible && coverage.submission_eligible,
                     preview_fingerprint: dataset.response.submission_eligible
                         ? datasetFingerprint(dataset)
                         : null });
@@ -344,7 +350,8 @@ function createWtoOvertimeController(dependencies = {}) {
                 const outer = dataset.payload.WTOS.WTO[0];
                 const durableRequestId = claimRequestId(fingerprint);
                 try {
-                    claim = await Log.create({ team: scope.team, companykod_object: scope.company,
+                    claim = await claimSubmission({Log,code:SUBMISSION_CODE,scope,branch:branchCode,
+                        payload:dataset.payload,record:{ team: scope.team, companykod_object: scope.company,
                         companykod: company.kod || company.kodikos || '',
                         ypokatasthma_object: dataset.branch._id, ypokatasthma_kodikos: branchCode,
                         submission_code: SUBMISSION_CODE, submission_description: SUBMISSION_DESCRIPTION,
@@ -357,7 +364,7 @@ function createWtoOvertimeController(dependencies = {}) {
                         payload_fingerprint: fingerprint, request_id: durableRequestId,
                         created_by_user: req.session.userId,
                         created_by_username: req.session.userName || req.session.username || '',
-                        actor_role: req.session.userRole });
+                        actor_role: req.session.userRole }});
                 } catch (error) {
                     if (!isExpectedClaimDuplicateKeyError(error)) throw error;
                     const existingClaim = await Log.findOne({ team: scope.team,

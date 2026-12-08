@@ -79,7 +79,7 @@ const displayNumber = value => value === null ? unavailable : number(value).toFi
 const sumDocumented = values => number(reviewNumbers.sum(values));
 function aggregateRows(rows) {
     const totals = Object.fromEntries(TOTAL_NUMBER_FIELDS.map(([field]) => [field,
-        sumDocumented(rows.map(row => row.values[field]))]));
+        sumDocumented(rows.map(row => (row.exactValues || row.values)[field]))]));
     totals.sixthDayHours = sumDocumented(rows.map(row => row.sixthDayHours));
     totals.seventhDayHours = sumDocumented(rows.map(row => row.seventhDayHours));
     const counts = Object.fromEntries(COUNT_FIELDS.map(([key, , rowKey]) => [key,
@@ -247,8 +247,10 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
     });
     const daily = rows.map((row) => {
         const historyPending = reviewNumbers.historyPending(row);
-        const values = Object.fromEntries(DAILY_NUMBER_FIELDS.map(([field]) =>
-            [field, number(reviewNumbers.dailyNumber(row, field))]));
+        const periodFinalized = row.period_finalized === true || metadata.periodStatus === 'FINALIZED';
+        const exactValues = Object.fromEntries(DAILY_NUMBER_FIELDS.map(([field]) =>
+            [field, reviewNumbers.dailyNumber(row, field)]));
+        const values = Object.fromEntries(Object.entries(exactValues).map(([field, value]) => [field, number(value)]));
         const week = getMondaySundayWeekRange(dateKeyUtc(row.hmeromhnia));
         const key = stateKey(row);
         const state = states.get(key);
@@ -310,13 +312,17 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
             sunday: Boolean(row.kyriakes_apologistika), holiday: row.argia === true ||
                 number(row.ores_argion_ergasia_apologistika) > 0 ||
                 number(row.ores_argias_pistomenes_apologistika) > 0,
-            historyPending, allResultsDocumented: !historyPending && Object.values(values).every(value => value !== null),
+            historyPending, periodFinalized,
+            resultStatus: periodFinalized
+                ? (historyPending ? 'Οριστικοποιημένο · εκκρεμεί τεκμηρίωση Ιστορικού' : 'Οριστικοποιημένο')
+                : historyPending ? 'Προσωρινά αποτελέσματα · εκκρεμεί τεκμηρίωση Ιστορικού' : '',
+            allResultsDocumented: !historyPending && Object.values(values).every(value => value !== null),
             unavailableFields: Object.keys(values).filter(field => values[field] === null),
             validity: { ...Object.fromEntries(DAILY_NUMBER_FIELDS.map(([field]) => [field, reviewNumbers.validity(row, field)])),
                 ...(historyPending && row.is_locked !== true ? {
                     seventhDayHours: provisionalSeventhHours === null ? 'UNAVAILABLE' : 'PROVISIONAL'
                 } : {}) },
-            values,
+            values, exactValues,
             sixthDay: historyPending && row.is_locked !== true ? (reviewNumbers.classificationHours(row, 'sixth') === null ? null : reviewNumbers.classificationHours(row, 'sixth') > 0) : sixth, sixthDayRate: premium === null || premium === undefined ? null : number(premium),
             sixthDayHours: historyPending && row.is_locked !== true ? reviewNumbers.classificationHours(row, 'sixth') : sixthFromFinalAnalysis
                 ? number(finalAnalysis.sixthDay?.sixthDayHours)
@@ -658,7 +664,7 @@ function buildEmploymentReviewWorkbook(report) {
         previousEmployee = row.employeeCode;
         const detail = dailySheet.addRow({
             employee: `${row.employeeCode} — ${row.employeeName}`,
-            dateStatus: `${dateLabel(row.date)}\n${row.employmentStatus || '—'}${Object.values(row.validity).includes('PROVISIONAL') ? '\nΠροσωρινά αποτελέσματα' : ''}`,
+            dateStatus: `${dateLabel(row.date)}\n${row.employmentStatus || '—'}${row.resultStatus ? '\n' + row.resultStatus : ''}`,
             declared: row.declared, cards: row.cards, categories: reviewCategoryRichText(row),
             approved: row.approved,
             actual: exportNumber(row.values.ores_ergasias_apologistika),
@@ -1021,7 +1027,7 @@ function writeCompactDailyTable(doc, rows, fonts) {
     };
     header();
     rows.forEach((row, rowIndex) => {
-        const analysis = compactDailyText(row);
+        const analysis = [compactDailyText(row),row.resultStatus].filter(Boolean).join(' · ');
         doc.font(fonts.regular).fontSize(DAILY_DETAIL_FONT_SIZE);
         const analysisHeight = analysis ? Math.max(14,
             doc.heightOfString(`↳ Απολογιστικά: ${analysis}`, { width: width - 12, lineGap: 0 }) + 5) : 0;
@@ -1349,7 +1355,8 @@ function buildDossierWeekNarrative(week = {}, weekRows = []) {
             ? 'Η εβδομάδα εκτείνεται σε δύο μήνες. ' : '') +
         'Δεν διατίθεται ξεχωριστή τεκμηρίωση διαμηνιακών εξαρτήσεων στο υλικό αυτής της ενότητας.');
     const provisional = weekRows.filter(row => row.historyPending || Object.values(row.validity || {}).includes('PROVISIONAL'));
-    events.push(provisional.length ? `Προσωρινά αποτελέσματα λόγω εκκρεμοτήτων στο ιστορικό όρων απασχόλησης: ${dates(provisional)}. ` +
+    const finalizedPending = provisional.filter(row => row.periodFinalized);
+    events.push(finalizedPending.length ? `Οριστικοποιημένο · εκκρεμεί τεκμηρίωση Ιστορικού: ${dates(finalizedPending)}. Τα παγωμένα αποτελέσματα διατηρούνται αμετάβλητα.` : provisional.length ? `Προσωρινά αποτελέσματα λόγω εκκρεμοτήτων στο ιστορικό όρων απασχόλησης: ${dates(provisional)}. ` +
         'Οι σχετικές ώρες και τα αθροίσματά τους δεν αποτελούν οριστικά τεκμηριωμένα αποτελέσματα.'
         : 'Δεν υπάρχει ένδειξη προσωρινών αποτελεσμάτων λόγω ιστορικού όρων απασχόλησης στις διαθέσιμες ημερήσιες εγγραφές.');
     const actionLabels = { STAGE1_COMPLETED: 'ολοκλήρωση ελέγχου ημερήσιων στοιχείων',

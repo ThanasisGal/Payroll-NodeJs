@@ -143,7 +143,7 @@ async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, 
         return mongoose.mongo.BSON.deserialize(packed).value;
     };
     const company = id ? await read(companiesModel, 'company', companyQuery,
-        () => companiesModel.findOne(companyQuery).select('team kod apasxolhsh_kata_tis_argies leitoyrgia_stis_mh_ypoxreotikes_argies').lean()) : null;
+        () => companiesModel.findOne(companyQuery).select('team kod apasxolhsh_kata_tis_argies leitoyrgia_stis_mh_ypoxreotikes_argies apoysies_meionoyn_apodoxes xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta').lean()) : null;
     const resolvedCompanyKodikos = String(company?.kod || '').trim();
     if (!company || String(company.team || '').trim() !== sessionTeam || !resolvedCompanyKodikos) { const error = new Error('Δεν ήταν δυνατή η επίλυση του πλαισίου αργιών.'); error.statusCode = 409; throw error; }
     const startYear = new Date(periodStart).getUTCFullYear();
@@ -162,7 +162,10 @@ async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, 
     const argies = await read(argiesModel, 'calendar', holidayFilter,
         () => argiesModel.find(holidayFilter).select('hmeromhnia ypoxreotikh_argia leitoyrgia_etaireias perigrafh perigrafh_argias').lean());
     const companyFlags = getCompanyHolidayFlags(company);
-    return { companyFlags, company_kodikos: resolvedCompanyKodikos, argiesByDateKey: buildArgiesByDateKey(argies, companyFlags) };
+    return { companyFlags, company_kodikos: resolvedCompanyKodikos,
+        companySettings: {apoysies_meionoyn_apodoxes:company.apoysies_meionoyn_apodoxes,
+            xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta:company.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta},
+        argiesByDateKey: buildArgiesByDateKey(argies, companyFlags) };
 }
 function getEffectiveRepoProfileForDate(date, history = [], employee = {}) {
     return require('./apasxoliseisBorrowedEmploymentProfileResolverService')

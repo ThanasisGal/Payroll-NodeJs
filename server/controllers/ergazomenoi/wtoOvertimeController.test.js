@@ -131,6 +131,8 @@ function dependencies({ store, loadDataset = async () => dataset(), upload, save
     companyModel, passwordModel } = {}) {
     return {
         loadWtoOvertimeDataset: loadDataset,
+        loadSubmissionCoverage: async () => ({status:'NEW',submission_eligible:true,protocols:[]}),
+        claimWtoSubmission: async ({record}) => store.model.create(record),
         uploadJsonDocumentToErgani: upload || (async () => successResult()),
         saveWtoOvertimePdf: savePdf || (async () => ({ pdfSaved: true,
             pdfS3Key: 'ergani-submissions/TEAM1/WTOOvA/result.pdf',

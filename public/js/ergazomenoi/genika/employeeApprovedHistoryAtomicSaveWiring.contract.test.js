@@ -13,7 +13,7 @@ const helper = read('public/js/ergazomenoi/genika/employeeApprovedHistoryAtomicS
 
 test('real Save intercept is earlier than the legacy POST / documents / ERGANI',()=>{
     const entry=save.indexOf('const atomicHistorySave = await window.employeeApprovedHistoryAtomicSaveUi.tryHandle(');
-    const legacy=save.indexOf('const retryEmployeeSave = retryPayload => fetch(');
+    const legacy=save.indexOf('const retryEmployeeSave = retryPayload =>');
     const contract=save.indexOf('const createContract = result.value?.create_contract === true;');
     assert.ok(entry>0 && legacy>entry && contract>entry,'atomic Save must intercept once before existing flow');
     assert.equal(save.split('const atomicHistorySave = await window.employeeApprovedHistoryAtomicSaveUi.tryHandle(').length-1,1);

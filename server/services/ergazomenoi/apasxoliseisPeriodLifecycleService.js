@@ -2,6 +2,7 @@
 
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const correctivePreviewSecret = process.env.SESSION_SECRET || process.env.SECRET || crypto.randomBytes(32);
 const PeriodControlModel = require('../../models/apasxoliseisPeriodControl');
 const FrozenModel = require('../../models/apasxoliseisPeriodFrozenSnapshot');
 const CorrectiveModel = require('../../models/apasxoliseisPeriodCorrectiveCase');
@@ -201,6 +202,8 @@ function buildCorrectiveResult({ baselineSnapshot, correctedRows, correctedConte
 
 async function saveCorrectiveResult({ session: userSession, scope: input, caseId, reason,
     corrections, requestId, requiresNewSubmission = false, now = new Date(),
+    previewOnly = false, confirmed = false, previewFingerprint = null,
+    loadOriginalSubmission = null,
     runAuthoritativeWeek,
     correctiveModel = CorrectiveModel, frozenModel = FrozenModel,
     auditModel = LifecycleAuditModel, transactionRunner = transaction }) {
@@ -218,6 +221,11 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             'Το παγωμένο ιστορικό αποτέλεσμα δεν συμφωνεί με τη διορθωτική υπόθεση.');
         const reconstructed = reconstructCorrectedHistoricalResult({ baselineSnapshot: baseline.frozen_snapshot,
             commands: normalizedCommands, runAuthoritativeWeek });
+        if (normalizedCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS')) {
+            const submission = loadOriginalSubmission ? await loadOriginalSubmission({scope,session:dbSession}) : null;
+            reconstructed.correctedContext.original_submission_comparison = require('./correctiveWtoDailyComparisonService')
+                .compareCorrectiveWtoDaily({submission,baselineSnapshot:baseline.frozen_snapshot,correctedRows:reconstructed.correctedRows});
+        }
         const calculationCommandFingerprint = crypto.createHash('sha256').update(JSON.stringify({
             corrections: normalizedCommands, requires_new_submission: requiresNewSubmission === true
         })).digest('hex');
@@ -231,6 +239,24 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             correctedRows: reconstructed.correctedRows, correctedContext: reconstructed.correctedContext,
             correctedDeviations: reconstructed.correctedDeviations,
             requiresNewSubmission, deadline: calculatePeriodDeadline(scope.period_end), now });
+        const derivedOnly = normalizedCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS');
+        if (derivedOnly) {
+            const binding = JSON.stringify({ scope, actor: by.user_id, caseId,
+                version: correctiveCase.result_version, baseline: correctiveCase.baseline_fingerprint,
+                command: calculationCommandFingerprint, result: built.corrected_result_fingerprint });
+            const fingerprint = crypto.createHmac('sha256', correctivePreviewSecret).update(binding).digest('hex');
+            if (previewOnly) return { preview: true, preview_fingerprint: fingerprint,
+                before: baseline.frozen_snapshot.daily_results, after: reconstructed.correctedRows,
+                delta: built.corrective_delta, baseline_fingerprint: correctiveCase.baseline_fingerprint,
+                original_submission_comparison:reconstructed.correctedContext.original_submission_comparison,
+                corrected_result_fingerprint: built.corrected_result_fingerprint };
+            if (confirmed !== true || typeof previewFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(previewFingerprint) ||
+                !crypto.timingSafeEqual(Buffer.from(previewFingerprint), Buffer.from(fingerprint)))
+                throw periodError('CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED', 409,
+                    'Η αποθήκευση της διόρθωσης σταμάτησε επειδή δεν επιβεβαιώθηκε η ίδια προεπισκόπηση. ' +
+                    '1. Εκτελέστε νέα προεπισκόπηση ΠΡΙΝ/ΜΕΤΑ. 2. Εγκρίνετε τις διαφορές που εμφανίζονται. ' +
+                    'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED.');
+        }
         const updated = await correctiveModel.findOneAndUpdate({ ...scope, case_id: caseId, status: 'ACTIVE',
             result_version: Number(correctiveCase.result_version || 0) },
             { $set: { ...built, calculated_at: now, updated_at: now,

@@ -111,7 +111,7 @@ function createEmploymentPeriodCalculationService(dependencies) {
                     transactionRunner: transactionEvidence.acquisitionRunner } : {}) });
 
             const proorhProseleyshMinutes = parseInt(proorh_proseleysh || 0, 10) || 0;
-            const proorhApoxorhshMinutes = parseInt(proorhApoxorhsh_stathera || 0, 10) || 0;
+            let proorhApoxorhshMinutes = parseInt(proorhApoxorhsh_stathera || 0, 10) || 0;
 
             const employeeQuery = {
                 team: sessionTeam,
@@ -413,6 +413,8 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 periodStart: calculationStartDate,
                 periodEnd: eosDate
             });
+            const recordedTolerance = noCardsDisplayContext.companySettings?.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta;
+            if (Number.isFinite(recordedTolerance)) proorhApoxorhshMinutes = Math.max(0,recordedTolerance);
 
             console.log(
                 `[calcApasxolhseisPeriodoy] Προδηλωμένα προς έλεγχο: ${prodhlomena.length}`

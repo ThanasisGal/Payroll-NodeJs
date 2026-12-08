@@ -303,13 +303,14 @@ function buildWeeklyRepoPostCheckWritePlan({
                     : getEffectiveRepoProfileForDate(day, istorikoRows, erg);
                 const isFullTimeProfile = resolveFullTimeFromWorkTerms(dailyProfile) === true;
                 const update = {};
+                const approvedOrphan = require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(row);
                 const rawUnresolvedCardPair = resolveCardPairVerification(row).hasUnresolvedCardEvidence;
-                const safeOrphan = rawUnresolvedCardPair
+                const safeOrphan = rawUnresolvedCardPair && !approvedOrphan
                     ? resolveSafeStartOnlyOrphan(row, {
                           flexibleArrivalMinutes: dailyProfile.evelikth_proselefsh
                       })
                     : null;
-                const hasUnresolvedCardPair = rawUnresolvedCardPair && !safeOrphan;
+                const hasUnresolvedCardPair = rawUnresolvedCardPair && !safeOrphan && !approvedOrphan;
                 const repoCountState = resolveCanonicalRepoDayCountState({
                     row,
                     dailyProfile,
@@ -330,7 +331,7 @@ function buildWeeklyRepoPostCheckWritePlan({
                     pragmatikaRepo += 1;
                 } else if (!hasUnresolvedCardPair && declaredNonWork && oresErgasiasIsZero && cardsOresIsNonZero) {
                     update.kathgoria_ergasias_apologistika = 'ΕΡΓ';
-                } else if (!hasUnresolvedCardPair && isNoCardDeclaredWorkRow(row) &&
+                } else if (!hasUnresolvedCardPair && !approvedOrphan && isNoCardDeclaredWorkRow(row) &&
                     classifyLeaveProvenance(row) !== LEAVE_PROVENANCE.HR_DECLARED_LEAVE) {
                     const effectiveHolidayContext =
                         typeof resolveHolidayContextForDate === 'function'

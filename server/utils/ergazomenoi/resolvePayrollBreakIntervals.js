@@ -44,6 +44,14 @@ function continuousRuns(intervals) {
 }
 
 function resolvePayrollBreakIntervals({ row = {}, effectiveEmployee = {}, workIntervals = [] } = {}) {
+    const approved = row.orphan_card_resolution;
+    if (approved?.status === 'HR_APPROVED' &&
+        require('../../services/ergazomenoi/apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(row) &&
+        Number.isFinite(approved.approved_interval?.breakMinutes)) {
+        effectiveEmployee = { ...effectiveEmployee, ...(approved.approved_break_configuration || {}),
+            dialleima_se_lepta: approved.approved_interval.breakMinutes,
+            dialleima_entos_ektos_orarioy: approved.approved_interval.breakInsideSchedule === true };
+    }
     const work = normalizeIntervals(workIntervals);
     const declared = normalizeIntervals(clockIntervals(row));
     const splitSchedule = continuousRuns(declared).length > 1;

@@ -69,7 +69,9 @@
             otherLeaveMinutes += Math.max(0, interval.end - Math.max(end, interval.start));
             end = Math.max(end, interval.end);
         }
-        const remaining = Math.max(0, declared - actualWorkMinutes - otherLeaveMinutes);
+        const recognized = numberOrNull(row.ores_ergasias_apologistika);
+        const credit = recognized === null ? 0 : Math.max(0, Math.round(recognized * 60) - actualWorkMinutes);
+        const remaining = Math.max(0, declared - actualWorkMinutes - credit - otherLeaveMinutes);
         return Math.abs(remaining / 60 - absence) <= 0.0051 ? remaining : null;
     }
 
@@ -90,13 +92,19 @@
             numberOrNull(actualWorkMinutes) !== null && numberOrNull(absenceMinutes) !== null;
         const paid = companySettings.apoysies_meionoyn_apodoxes === false && eligible;
         const paidAbsenceMinutes = paid ? Math.max(0, absenceMinutes) : 0;
-        const payableMinutes = fullDayHrAbsence ? 0 : paid ? actualWorkMinutes + paidAbsenceMinutes : work === null ? null : work * 60;
+        const exactAbsenceHours = !eligible || numberOrNull(absenceMinutes) === null ? absence : absenceMinutes / 60;
+        const recognizedWorkMinutes = work === null ? null : Math.round(work * 60);
+        const payableMinutes = fullDayHrAbsence ? 0 : recognizedWorkMinutes === null ? null
+            : recognizedWorkMinutes + paidAbsenceMinutes;
         return Object.freeze({ policyVersion: 'payable-absence:v2',
             reducesPay: companySettings.apoysies_meionoyn_apodoxes !== false,
-            actualHours: work, actualAbsenceHours: absence,
+            actualHours: numberOrNull(actualWorkMinutes) === null ? work : actualWorkMinutes / 60,
+            actualAbsenceHours: exactAbsenceHours,
+            actualMinutes: numberOrNull(actualWorkMinutes), recognizedWorkMinutes,
+            breakToleranceCreditMinutes: eligible ? Math.max(0, recognizedWorkMinutes - actualWorkMinutes) : 0,
             paidAbsenceHours: paidAbsenceMinutes / 60,
             payableMinutes, payableHours: payableMinutes === null ? null : payableMinutes / 60,
-            deductibleAbsenceHours: paid ? 0 : absence });
+            deductibleAbsenceHours: paid ? 0 : exactAbsenceHours });
     }
 
     function dailyNumber(row = {}, field) {
@@ -106,6 +114,8 @@
         const payable = payableResult(row);
         if (payable && field === 'ores_ergasias_apologistika') return numberOrNull(payable.payableHours);
         if (payable && field === 'ores_apoysias_apologistika') return numberOrNull(payable.deductibleAbsenceHours);
+        if (payable && field === 'ores_pragmatikhs_ergasias_apologistika' &&
+            numberOrNull(payable.actualMinutes) !== null) return payable.actualMinutes / 60;
         return numberOrNull(row[field]);
     }
 

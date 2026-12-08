@@ -6,6 +6,7 @@ const { startOfWeekMondayUtc, addDaysUtc, dateKeyUtc } = require('../../utils/da
 
 function fail(code, message) { const error = new Error(message); error.code = code; error.statusCode = 409; throw error; }
 function patchHistoricalCardFacts(row, command) {
+    if (command.type === 'RECALCULATE_DERIVED_RESULTS') return { ...row };
     const patched = { ...row };
     for (let index = 0; index < 3; index += 1) { const suffix = String(index + 1).padStart(2, '0');
         const interval = command.intervals[index];
@@ -39,13 +40,14 @@ function recalculateFrozenCorrectiveWeeks({ baselineSnapshot, commands, runAutho
             .sort((a, b) => dateKeyUtc(a.hmeromhnia).localeCompare(dateKeyUtc(b.hmeromhnia)));
         if (frozenWeek.length !== 7) fail('CORRECTIVE_FROZEN_WEEK_INCOMPLETE',
             'Το παγωμένο αποτέλεσμα δεν περιέχει πλήρη φυσική εβδομάδα.');
-        if (weekCommands.some((command) => frozenWeek.some((row) =>
+        if (weekCommands.some((command) => command.type !== 'RECALCULATE_DERIVED_RESULTS' && frozenWeek.some((row) =>
             dateKeyUtc(row.hmeromhnia) === command.date && row.is_locked === true))) fail(
             'CORRECTIVE_ROW_MANUALLY_LOCKED', 'Η χειροκίνητα κλειδωμένη εγγραφή δεν μπορεί να διορθωθεί.');
         const rawPatchedWeek = frozenWeek.map((row) => commandByDate.has(dateKeyUtc(row.hmeromhnia)) ?
             patchHistoricalCardFacts(row, commandByDate.get(dateKeyUtc(row.hmeromhnia))) : { ...row });
         const planned = runAuthoritativeWeek({ employeeKodikos: employee, weekStart,
-            frozenRows: rawPatchedWeek, baselineSnapshot });
+            frozenRows: rawPatchedWeek, baselineSnapshot,
+            derivedOnly: weekCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS') });
         if (!Array.isArray(planned?.correctedRows) || planned.correctedRows.length !== 7) {
             fail('CORRECTIVE_AUTHORITATIVE_WEEK_INVALID', 'Ο authoritative εβδομαδιαίος υπολογισμός δεν επέστρεψε πλήρη εβδομάδα.');
         }

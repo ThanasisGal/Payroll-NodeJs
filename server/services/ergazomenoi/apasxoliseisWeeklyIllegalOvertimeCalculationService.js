@@ -271,14 +271,14 @@ function getApologistikaIntervals(rec = {}) {
         .filter(Boolean);
 }
 
-function getPayrollCalculationIntervals(rec, ergazomenos = null) {
+function getPayrollCalculationIntervals(rec, ergazomenos = null, { subtractBreak = true } = {}) {
     const verification = resolveCardPairVerification(rec);
     const apologistikaIntervals = getApologistikaIntervals(rec);
-    const resolve = workIntervals => resolvePayrollBreakIntervals({
+    const resolve = workIntervals => !subtractBreak ? workIntervals : resolvePayrollBreakIntervals({
         row: rec, effectiveEmployee: ergazomenos, workIntervals
     }).workIntervals;
 
-    if ((rec?.orphan_card_resolution?.status === 'HR_APPROVED' ||
+    if ((require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(rec) ||
         rec?.zero_length_card_resolution?.status === 'HR_APPROVED' ||
         isApprovedHrDailyActualWorkResolution(rec)) &&
         apologistikaIntervals.length > 0) {

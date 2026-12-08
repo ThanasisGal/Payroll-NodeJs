@@ -35,7 +35,7 @@ function deriveApprovedTimeShift({ row, effectiveEmployee = {}, resolvedArrangem
     const empty = { arrangementEffective: active, eligibleInterruptionIntervals: [], shortageIntervals: [],
         shortageMinutes: 0, eligibleCompensationIntervals: [], matchedCompensationIntervals: [],
         matchedMinutes: 0, unmatchedMinutes: 0, requiresHrReview: false, reason: null, protected: false };
-    if (row.is_locked === true || hrAuthoritative || row.orphan_card_resolution?.status === 'HR_APPROVED' ||
+    if (row.is_locked === true || hrAuthoritative || require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(row) ||
         row.adeia === true || row.hr_declared_leave === true || row.kathgoria_adeias || row.astheneia === true ||
         row.astheneia_apologistika === true || (row.egkekrimenh_oroadeia_apologistika !== true &&
         (row.adeia_apologistika === true || Number(row.explicit_hourly_leave_hours) > 0))) {

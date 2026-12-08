@@ -2709,7 +2709,7 @@ async function runWeeklyRepoPostCheck({
         istorikoRowsByKodikos,
         companyPolicyRules,
         companySettings: await CompaniesModel.findOne({ _id: companyId, team: sessionTeam })
-            .select('apoysies_meionoyn_apodoxes').lean() || {},
+            .select('apoysies_meionoyn_apodoxes xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta').lean() || {},
         resolveWorkMinutes: getPayrollDailyWorkMinutes,
         postCheckArgiesDateSet,
         noCardsDisplayContext,
@@ -3757,95 +3757,22 @@ function approvedLeaveCalculationRow(row, fact, timeShift) {
 }
 
 function checkOresApoysias(context) {
-    if (context.approvedTimeShift?.shortageMinutes > 0) {
-        const remainder = context.approvedTimeShift.unexplainedMinutes;
-        const tolerance = Number(context.proorhApoxorhshMinutes) || 0;
-        return {
-            ores_ergasias_apologistika: +(getPayrollDailyWorkMinutes(context.rec, context.ergazomenos) / 60).toFixed(2),
-            ores_apoysias_apologistika: remainder > tolerance ? +(remainder / 60).toFixed(2) : 0
-        };
-    }
-    if (context.approvedHourlyLeave?.creditedMinutes > 0) {
-        const remainder = context.approvedHourlyLeave.unexplainedMinutes;
-        const tolerance = Number(context.proorhApoxorhshMinutes) || 0;
-        return {
-            ores_ergasias_apologistika: +(getPayrollDailyWorkMinutes(context.rec, context.ergazomenos) / 60).toFixed(2),
-            ores_apoysias_apologistika: remainder > tolerance ? +(remainder / 60).toFixed(2) : 0
-        };
-    }
     const { rec, ergazomenos, proorhApoxorhshMinutes } = context;
-
-    // ============================================================
-    // Έλεγχος αν υπάρχουν καθόλου κάρτες εργασίας.
-    // Αν ΟΛΑ τα πεδία καρτών είναι κενά ή null,
-    // τότε δεν υπολογίζουμε ούτε ώρες εργασίας ούτε απουσίες.
-    // ============================================================
-    const cardFields = [
-        rec.cards_apo_ora_01,
-        rec.cards_apo_ora_02,
-        rec.cards_apo_ora_03,
-        rec.cards_eos_ora_01,
-        rec.cards_eos_ora_02,
-        rec.cards_eos_ora_03
-    ];
-
-    const hasAnyCardTime = cardFields.some(
-        (value) => value !== null && value !== undefined && String(value).trim() !== ''
-    );
-
-    if (!hasAnyCardTime) {
-        return {
-            ores_ergasias_apologistika: 0,
-            ores_apoysias_apologistika: 0
-        };
-    }
-
-    // ============================================================
-    // b = Προδηλωμένες ώρες ημέρας.
-    // Από τα ζεύγη apo/eos ή fallback στο rec.ores_ergasias.
-    // ============================================================
-    const declaredMinutes = getDailyDeclaredMinutes(rec);
-    const declaredHours = toHours(declaredMinutes);
-
-    // ============================================================
-    // Οι πραγματικές ώρες προέρχονται από τα ίδια καθαρά χρονικά διαστήματα
-    // που χρησιμοποιούν νύχτα, αργίες και υπερωρίες. Το μικτό πεδίο καρτών
-    // παραμένει αμετάβλητο και δεν αφαιρείται δεύτερη φορά διάρκεια.
-    const effectiveCardsHours = getPayrollDailyWorkMinutes(rec, ergazomenos) / 60;
-
-    // ============================================================
-    // d = Επιτρεπόμενη πρόωρη αποχώρηση σε ώρες.
-    // Από CompanyModel.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta.
-    // Έρχεται εδώ ως proorhApoxorhshMinutes.
-    // ============================================================
-    const toleranceHours = (Number(proorhApoxorhshMinutes) || 0) / 60;
-
-    // ============================================================
-    // f = ores_apoysias_apologistika
-    //
-    // if (e >= b) -> f = 0
-    // if (e < b)  -> αν (b - e) > d τότε f = b - e, αλλιώς f = 0
-    // ============================================================
-    const absenceDiff = declaredHours - effectiveCardsHours;
-
-    const absenceHours =
-        declaredHours > 0 && absenceDiff > toleranceHours ? +absenceDiff.toFixed(2) : 0;
-
-    // ============================================================
-    // Αυτός ο βοηθητικός υπολογισμός ενημερώνει αποκλειστικά εργασία και απουσία.
-    // Δεν πειράζει:
-    // - υπερεργασίες
-    // - νόμιμες υπερωρίες
-    // - παράνομες υπερωρίες
-    // - apo_ora_yperories / eos_ora_yperories
-    //
-    // Οι παραπάνω κατηγορίες υπολογίζονται από τις εξειδικευμένες υπηρεσίες
-    // ημερήσιας ταξινόμησης και ανάλυσης αποδοχών.
-    // ============================================================
-    return {
-        ores_ergasias_apologistika: +effectiveCardsHours.toFixed(2),
-        ores_apoysias_apologistika: absenceHours
-    };
+    const intervals = getPayrollCalculationIntervals(rec, ergazomenos, { subtractBreak: false });
+    if (!intervals.length) return { ores_ergasias_apologistika: 0,
+        ores_pragmatikhs_ergasias_apologistika: 0, ores_apoysias_apologistika: 0 };
+    const facts = require('../../utils/ergazomenoi/baseWorkMinuteFacts').resolveBaseWorkMinuteFacts({
+        row: rec, effectiveEmployee: ergazomenos, workIntervals: intervals,
+        toleranceMinutes: proorhApoxorhshMinutes });
+    const approved = context.approvedTimeShift?.shortageMinutes > 0 ? context.approvedTimeShift
+        : context.approvedHourlyLeave?.creditedMinutes > 0 ? context.approvedHourlyLeave : null;
+    // Approved leave/replacement already accounts for its own minutes. Only
+    // the external-break credit may reduce the remaining unexplained absence.
+    const absence = approved ? Math.max(0, approved.unexplainedMinutes - facts.breakToleranceCreditMinutes)
+        : facts.absenceMinutes;
+    return { ores_ergasias_apologistika: facts.recognizedWorkMinutes / 60,
+        ores_pragmatikhs_ergasias_apologistika: facts.actualWorkMinutes / 60,
+        ores_apoysias_apologistika: absence / 60 };
 }
 
 function mmToPoints(mm) {
@@ -4894,6 +4821,7 @@ const REVIEW_SELECT_FIELDS = withHrDailyPreviewRowFields(
     'team company_kod updatedAt ypokatasthma kodikos hmeromhnia kathgoria_ergasias kathgoria_ergasias_apologistika apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ores_ergasias cards_apo_ora_01 cards_eos_ora_01 cards_apo_ora_02 cards_eos_ora_02 cards_apo_ora_03 cards_eos_ora_03 cards_ores_ergasias orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution apo_ora_01_apologistika eos_ora_01_apologistika apo_ora_02_apologistika eos_ora_02_apologistika apo_ora_03_apologistika eos_ora_03_apologistika repo adeia kathgoria_adeias ores_apoysias hr_declared_leave argia argia_apologistika perigrafh_argias apologistiko_biblio kyriakes_apologistika repo_apologistika adeia_apologistika kathgoria_adeias_apologistika astheneia astheneia_apologistika apousia_apologistika ores_ergasias_apologistika ores_pragmatikhs_ergasias_apologistika ores_adeias_pistomenes_apologistika egkekrimenh_oroadeia_apologistika ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika ores_argias_pistomenes_apologistika compensation_breakdown_apologistika ores_apoysias_apologistika ores_nyxtas_apologistika ores_argion_prosayxhsh_apologistika ores_argion_ergasia_apologistika ores_prostheths_ergasias_apologistika ores_yperergasias_apologistika ores_yperergasias_nyxtas_apologistika ores_yperergasias_argion_apologistika ores_yperergasias_argion_nyxtas_apologistika ores_nominhs_yperorias_apologistika ores_nominhs_yperorias_nyxtas_apologistika ores_nominhs_yperorias_argion_apologistika ores_nominhs_yperorias_argion_nyxtas_apologistika ores_paranomhs_yperorias_apologistika ores_paranomhs_yperorias_nyxtas_apologistika ores_paranomhs_yperorias_argion_apologistika ores_paranomhs_yperorias_argion_nyxtas_apologistika is_locked locked_by locked_at unlocked_by unlocked_at');
 
 const SUSPICIOUS_SHORT_COMPANY_SELECT_FIELDS =
+    'apoysies_meionoyn_apodoxes xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta ' +
     'elegxos_ypopta_mikron_diastimaton_kartas ' +
     'poly_mikro_diastima_kartas_eos_lepta mikro_diastima_kartas_eos_lepta ' +
     'mikro_diastima_kartas_max_pososto_programmatos ' +
@@ -7004,6 +6932,7 @@ const ORPHAN_DAILY_DERIVED_FIELDS = Object.freeze([
     'kathgoria_ergasias_apologistika', 'repo_apologistika', 'adeia_apologistika',
     'kathgoria_adeias_apologistika', 'astheneia_apologistika', 'apousia_apologistika',
     'kyriakes_apologistika', 'ores_ergasias_apologistika',
+    'ores_pragmatikhs_ergasias_apologistika', 'compensation_breakdown_apologistika',
     'ores_apoysias_apologistika', 'ores_apoysias_base_apologistika',
     'hmeres_apoysias_apologistika', 'ores_nyxtas_apologistika',
     'ores_argion_prosayxhsh_apologistika', 'ores_argion_ergasia_apologistika'
@@ -7043,12 +6972,18 @@ const ORPHAN_WEEKLY_DEPENDENT_FIELDS = Object.freeze([
 function pickOrphanDailyDerivedFields(update = {}) {
     return Object.fromEntries(ORPHAN_DAILY_DERIVED_FIELDS
         .filter((field) => Object.prototype.hasOwnProperty.call(update, field))
+        .filter(field => field !== 'compensation_breakdown_apologistika' ||
+            update[field]?.policyVersion === 'daily-cumulative-compensation-breakdown:v2')
         .map((field) => [field, update[field]]));
 }
 
 function buildApprovedOrphanDailyDerivedUpdate({ row, effectiveEmployee, argiesDateSet,
     approvedOrphanResolution, appliedProtectionContext = null,
-    proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0 }) {
+    proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0, companySettings = {} }) {
+    const approvedBreak = approvedOrphanResolution?.proposal;
+    if (Number.isFinite(approvedBreak?.breakMinutes)) effectiveEmployee = { ...effectiveEmployee,
+        dialleima_se_lepta: approvedBreak.breakMinutes,
+        dialleima_entos_ektos_orarioy: approvedBreak.breakInsideSchedule === true };
     const approvedUpdate = {
         ...buildAutoAttendanceReset(),
         ...(approvedOrphanResolution?.approvedUpdates || {}),
@@ -7056,6 +6991,16 @@ function buildApprovedOrphanDailyDerivedUpdate({ row, effectiveEmployee, argiesD
             status: 'HR_APPROVED',
             policy_version: approvedOrphanResolution?.policyVersion,
             orphan_type: approvedOrphanResolution?.orphanType,
+            approved_interval: approvedOrphanResolution?.proposal,
+            approved_break_configuration: Object.fromEntries(['dialleima_se_lepta','dialleima_entos_ektos_orarioy',
+                ...['01','02','03'].flatMap(pair=>[`dialleima_apo_ora_${pair}`,`dialleima_eos_ora_${pair}`])]
+                .filter(field=>effectiveEmployee?.[field] !== undefined).map(field=>[field,effectiveEmployee[field]])),
+            resolved_pairs: approvedOrphanResolution?.resolvedPairs || [],
+            raw_card_snapshot: Object.fromEntries(RAW_CARD_FIELDS.map(field => [field, row[field] ?? ''])),
+            ...(approvedOrphanResolution?.approvedWorkIntervals ? {
+                approved_work_intervals: approvedOrphanResolution.approvedWorkIntervals,
+                raw_card_snapshot: Object.fromEntries(RAW_CARD_FIELDS.map(field => [field, row[field] ?? '']))
+            } : {}),
             raw_cards_preserved: true
         }
     };
@@ -7065,7 +7010,7 @@ function buildApprovedOrphanDailyDerivedUpdate({ row, effectiveEmployee, argiesD
         ergazomenos: effectiveEmployee,
         argiesDateSet,
         proorhProseleyshMinutes,
-        proorhApoxorhshMinutes,
+        proorhApoxorhshMinutes: Number(companySettings.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta ?? proorhApoxorhshMinutes),
         evelikthProselefshMinutes:
             parseInt(effectiveEmployee?.evelikth_proselefsh || 0, 10) || 0
     };
@@ -7075,6 +7020,15 @@ function buildApprovedOrphanDailyDerivedUpdate({ row, effectiveEmployee, argiesD
     Object.assign(update, checkRepoAdeiaAstheneiaApologistika(context));
     Object.assign(update, checkOresApoysias(context));
     Object.assign(update, applyCardDerivedAbsenceMetrics(row, update));
+    const calculated = { ...workingRow, ...update };
+    const minutes = getPayrollDailyWorkMinutes(calculated, effectiveEmployee);
+    const absence = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers')
+        .remainingAbsenceMinutes(calculated, minutes);
+    update.compensation_breakdown_apologistika = buildDailyCompensationBreakdown({
+        row: calculated, companySettings, actualWorkMinutes: minutes, absenceMinutes: absence,
+        paidHourlyRate: effectiveEmployee?.pragmatikoOromisthio,
+        legalHourlyRate: effectiveEmployee?.nomimoOromisthio,
+        calculatedWorkHoursAuthoritative: true });
     const protectedUpdate = sanitizeAppliedRepoTransferUpdate({
         rowId: row._id,
         currentRow: row,
@@ -7092,10 +7046,10 @@ function buildApprovedOrphanDailyDerivedUpdate({ row, effectiveEmployee, argiesD
 
 function buildApprovedOrphanDerivedPreview({ row, effectiveEmployee, argiesDateSet,
     approvedOrphanResolution, appliedProtectionContext = null,
-    proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0 }) {
+    proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0, companySettings = {} }) {
     const calculation = buildApprovedOrphanDailyDerivedUpdate({
         row, effectiveEmployee, argiesDateSet, approvedOrphanResolution,
-        appliedProtectionContext, proorhProseleyshMinutes, proorhApoxorhshMinutes
+        appliedProtectionContext, proorhProseleyshMinutes, proorhApoxorhshMinutes, companySettings
     });
     const finalApprovedUpdate = {
         ...(approvedOrphanResolution?.approvedUpdates || {}),
@@ -7139,16 +7093,35 @@ function buildStaleZeroLengthResolutionWriteSet({ approvedUpdates = {}, metadata
 }
 
 function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, frozenRows,
-    baselineSnapshot }) {
+    baselineSnapshot, derivedOnly = false }) {
+    const originalFrozenRows = frozenRows;
+    const frozenPolicy = baselineSnapshot.policy_context?.suspicious_short_card_policy || {};
+    if (derivedOnly && (typeof frozenPolicy.apoysies_meionoyn_apodoxes !== 'boolean' ||
+        !Number.isFinite(frozenPolicy.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta)))
+        throw Object.assign(new Error('Η προεπισκόπηση σταμάτησε επειδή δεν έχουν διατηρηθεί οι απαιτούμενες ρυθμίσεις της παγωμένης περιόδου. ' +
+            '1. Ελέγξτε την τεκμηρίωση της περιόδου. 2. Ζητήστε έλεγχο από την τεχνική υποστήριξη. ' +
+            'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_FROZEN_POLICY_REQUIRED.'),
+        { code: 'CORRECTIVE_FROZEN_POLICY_REQUIRED', statusCode: 409 });
+    // Isolated derived-result simulation. Original locked rows, their cards
+    // and the frozen snapshot are never passed to a persistence operation.
+    if (derivedOnly) frozenRows = frozenRows.map(row => ({ ...row, is_locked: false }));
     const employee = (baselineSnapshot.employees || []).find((item) =>
         String(item.kodikos) === String(employeeKodikos)) || {};
-    const effectiveEmployeeForRow = (row) => ({ ...employee,
+    const effectiveEmployeeForRow = (row) => {
+        const effective = { ...employee,
         ...(temporalProfile.versioned(employee, baselineSnapshot.weekly_calculation_context?.profile_history || [])
             ? getEffectiveEmployeeForDate(row, employee, baselineSnapshot.weekly_calculation_context?.profile_history || []) : {}),
         ...(row.effective_profile_resolved || {}),
         ...(row.effective_profile_resolved?.approved_hourly_leave_context?.breakProfile || {}),
         ...(row.effective_profile_resolved?.approved_time_shift_context?.breakProfile || {}),
-        kodikos: employeeKodikos, ypokatasthma: row.ypokatasthma || baselineSnapshot.scope?.ypokatasthma });
+        kodikos: employeeKodikos, ypokatasthma: row.ypokatasthma || baselineSnapshot.scope?.ypokatasthma };
+        if (derivedOnly) {
+            const flexible = require('../../utils/ergazomenoi/recordedFlexibleArrival').recordedFlexibleArrival(
+                row.hmeromhnia, baselineSnapshot.weekly_calculation_context?.profile_history || [], employee);
+            if (flexible !== null) effective.evelikth_proselefsh = flexible;
+        }
+        return effective;
+    };
     const firstEffectiveEmployee = effectiveEmployeeForRow(frozenRows[0] || {});
     const argiesDateSet = new Set((baselineSnapshot.weekly_calculation_context?.calendar_facts || [])
         .filter((fact) => fact.is_holiday === true).map((fact) => dateKeyUtc(fact.hmeromhnia)));
@@ -7178,6 +7151,7 @@ function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, froz
         approvedHourlyLeaveByRowId.set(String(row._id), approvedHourlyLeave);
         const preliminary = buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee,
             approvedHourlyLeave, approvedTimeShift,
+            proorhApoxorhshMinutes: frozenPolicy.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta || 0,
             argiesDateSet, operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
         if (isRegularWorkingDayForOverwork(preliminary.workingRow, effectiveEmployee)) {
             state.weeklyRegularCardsMinutes += getPayrollDailyWorkMinutes(preliminary.workingRow, effectiveEmployee);
@@ -7187,6 +7161,7 @@ function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, froz
         if (row.is_locked === true) return { ...row };
         const effectiveEmployee = effectiveEmployeeForRow(row);
         const plan = buildEmploymentDailyCalculationUpdate({ row, effectiveEmployee, argiesDateSet,
+            proorhApoxorhshMinutes: frozenPolicy.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta || 0,
             approvedHourlyLeave: approvedHourlyLeaveByRowId.get(String(row._id)),
             approvedTimeShift: approvedTimeShiftByRowId.get(String(row._id)),
             weeklyState: state, appliedProtectionContext: protectionContext,
@@ -7223,7 +7198,8 @@ function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, froz
         const target = byId.get(String(operation.updateOne?.filter?._id));
         if (target) Object.assign(target, operation.updateOne.update?.$set || {});
     }
-    return { correctedRows: frozenRows.map((row) => byId.get(String(row._id))),
+    return { correctedRows: originalFrozenRows.map((row) => ({ ...byId.get(String(row._id)),
+        is_locked: row.is_locked })),
         deviations: writePlan.deviations, diagnostics: writePlan.diagnostics,
         canonical: writePlan.deviations.map((item) => ({ week_start: item.week_apo,
             status: item.status, reasons: item.reasons || [] })) };
@@ -10259,8 +10235,18 @@ class erganhController {
             const result = await saveCorrectiveResult({ session: req.session, scope,
                 caseId: req.body?.case_id, reason: req.body?.reason,
                 requestId: req.body?.request_id, corrections,
+                previewOnly: req.body?.preview_only === true, confirmed: req.body?.confirmed === true,
+                previewFingerprint: req.body?.preview_fingerprint,
+                loadOriginalSubmission: async ({scope,session}) => {
+                    const records = await ErgazomenoiErganhModel.find({team:scope.team,companykod_object:scope.company_kod,
+                        ypokatasthma_kodikos:scope.ypokatasthma,submission_code:'WTODailyA',submission_status:'SUCCESS',
+                        is_final:true,document_status:'ACTIVE',employment_period_start:scope.period_start,employment_period_end:scope.period_end})
+                        .select('request_payload protocol submission_status is_final document_status reconciliation_required').limit(2).session(session).lean();
+                    return records.length === 1 ? records[0] : null;
+                },
                 runAuthoritativeWeek: runFrozenAuthoritativeEmploymentWeek,
                 requiresNewSubmission: req.body?.requires_new_submission === true });
+            if (result.preview) return res.json({ success: true, ...result, saved: false });
             const record = result.record;
             return res.status(result.idempotent ? 200 : 201).json({ success: true,
                 idempotent: result.idempotent, case_id: record.case_id,
@@ -13856,7 +13842,9 @@ class erganhController {
                     row, effectiveEmployee,
                     argiesDateSet: new Set(noCardsDisplayContext.argiesByDateKey.keys()),
                     approvedOrphanResolution: calculationPreview,
-                    appliedProtectionContext
+                    appliedProtectionContext,
+                    companySettings: await loadSuspiciousShortCompanySettings({
+                        team: req.session.userTeam, companyId: req.session.companyInUse })
                 });
             }
             return res.json({ success: true, preview, derived_preview: derivedPreview,
@@ -14182,7 +14170,9 @@ class erganhController {
                         row: oldRecord, effectiveEmployee,
                         argiesDateSet: new Set(noCardsDisplayContext.argiesByDateKey.keys()),
                         approvedOrphanResolution,
-                        appliedProtectionContext: orphanProtectionContext
+                        appliedProtectionContext: orphanProtectionContext,
+                        companySettings: await loadSuspiciousShortCompanySettings({
+                            team: sessionTeam, companyId })
                     });
                 }
                 Object.assign(cleanUpdates, approvedOrphanResolution.approvedUpdates);
@@ -14191,6 +14181,8 @@ class erganhController {
                     status: 'HR_APPROVED', policy_version: ORPHAN_CARD_POLICY_VERSION,
                     orphan_type: approvedOrphanResolution.orphanType,
                     resolved_pairs: approvedOrphanResolution.resolvedPairs || [],
+                    approved_break_configuration: dailyDerived.workingRow?.orphan_card_resolution?.approved_break_configuration,
+                    raw_card_snapshot: Object.fromEntries(RAW_CARD_FIELDS.map(field => [field, oldRecord[field] ?? ''])),
                     ...(approvedOrphanResolution.approvedWorkIntervals ? {
                         approved_work_intervals: approvedOrphanResolution.approvedWorkIntervals,
                         raw_card_snapshot: Object.fromEntries([...new Set([

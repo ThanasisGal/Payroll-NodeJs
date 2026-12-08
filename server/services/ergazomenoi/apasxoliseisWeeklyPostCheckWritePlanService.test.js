@@ -432,7 +432,10 @@ const changedHistory = {
     employment_profile_source: 'D3_HISTORY'
 };
 result = plan(profileRows, {
-    istorikoRowsByKodikos: new Map([['D1', [changedHistory]]])
+    istorikoRowsByKodikos: new Map([['D1', [changedHistory]]]),
+    // This policy test supplies already-resolved dated terms; strict raw
+    // History coverage is tested separately.
+    resolveProfileForDate: ({reviewDate}) => new Date(reviewDate) >= new Date('2026-08-06') ? changedHistory : employee()
 });
 deviation = onlyDeviation(result);
 assert.equal(deviation.expected_repo, 1);

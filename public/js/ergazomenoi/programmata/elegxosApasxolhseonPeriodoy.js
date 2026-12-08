@@ -2733,8 +2733,11 @@ function renderStage4StatusCell(dev = {}) {
 
 function renderStage4ClassificationPill(text = '', row = {}) {
     text = AccountingControlResult(row).text;
-    if (row.is_locked !== true && EmploymentReviewNumbers.historyPending(row)) {
-        text += '<div class="small text-warning">Προσωρινά αποτελέσματα · εκκρεμεί τεκμηρίωση</div>';
+    if (EmploymentReviewNumbers.historyPending(row)) {
+        text += '<div class="small text-warning">' + (row.period_finalized === true
+            ? 'Οριστικοποιημένο · εκκρεμεί τεκμηρίωση Ιστορικού'
+            : row.is_locked === true ? 'Κλειδωμένο · εκκρεμεί τεκμηρίωση Ιστορικού'
+                : 'Προσωρινά αποτελέσματα · εκκρεμεί τεκμηρίωση') + '</div>';
     }
     if (!text) return '';
     const palette = {
@@ -6612,7 +6615,7 @@ function renderActionableIssueGroups(issueGroups = []) {
 
 function hasCurrentOrphanResolutionApproval(row = {}) {
     return row.orphan_card_resolution?.status === 'HR_APPROVED' &&
-        row.orphan_card_resolution_preview?.approvalCurrent !== false;
+        row.orphan_card_resolution_preview?.approvalCurrent === true;
 }
 
 function buildPreCalculationDataIssueGroups(rows = []) {
@@ -8378,6 +8381,9 @@ const historicalReconstructionDefaultReasons = Object.freeze({
     reassessment: 'Επανεκτίμηση ανακατασκευασμένης περιόδου μετά από διόρθωση των δεδομένων και πλήρη επανέλεγχο της περιόδου.'
 });
 const correctiveDeltaLabels = Object.freeze({
+    payable_minutes:'Πληρωτέα λεπτά',actual_work_minutes:'Λεπτά πραγματικής εργασίας',
+    paid_absence_minutes:'Λεπτά πληρωτέας απουσίας',deductible_absence_minutes:'Λεπτά εκπιπτόμενης απουσίας',
+    break_tolerance_credit_minutes:'Λεπτά πίστωσης ανοχής διαλείμματος',ores_apoysias_apologistika:'Εκπιπτόμενες ώρες απουσίας',
     ores_ergasias_apologistika: 'Ώρες εργασίας', ores_prostheths_ergasias_apologistika: 'Πρόσθετη εργασία',
     ores_yperergasias_apologistika: 'Υπερεργασία', ores_nominhs_yperorias_apologistika: 'Νόμιμη υπερωρία',
     ores_paranomhs_yperorias_apologistika: 'Παράνομη υπερωρία', ores_nyxtas_apologistika: 'Νυχτερινές ώρες',
@@ -8523,15 +8529,47 @@ function currentCorrectiveBranch() {
     return getActiveEmploymentReviewScope().ypokatasthma;
 }
 
+function buildCorrectiveDerivedPreviewHtml(preview) {
+    const time = minutes => {const value=Math.round(Number(minutes)||0);return Math.floor(value/60)+':'+String(value%60).padStart(2,'0');};
+    const facts = row => {const p=row.compensation_breakdown_apologistika?.payable || {};
+        return {actual:p.actualMinutes ?? Math.round(Number(row.ores_pragmatikhs_ergasias_apologistika||0)*60),
+            payable:p.payableMinutes ?? Math.round(Number(row.ores_ergasias_apologistika||0)*60),
+            tolerance:p.breakToleranceCreditMinutes || 0,paid:Math.round((p.paidAbsenceHours||0)*60),
+            deducted:Math.round((p.deductibleAbsenceHours??row.ores_apoysias_apologistika??0)*60)};};
+    const before=new Map(preview.before.map(row=>[String(row.kodikos)+'|'+String(row.hmeromhnia).slice(0,10),row]));
+    const lines=preview.after.map(row=>{const key=String(row.kodikos)+'|'+String(row.hmeromhnia).slice(0,10);
+        const a=facts(before.get(key)||{}),b=facts(row);
+        return '<tr><td>'+escapeHtml(key)+'</td><td>'+time(a.actual)+' → '+time(b.actual)+'</td><td>'+time(a.payable)+' → '+time(b.payable)+
+            '</td><td>'+time(b.tolerance)+'</td><td>'+time(b.paid)+'</td><td>'+time(b.deducted)+'</td></tr>';}).join('');
+    const total = rows => rows.reduce((sum,row)=>sum+facts(row).payable,0);
+    const changes=Object.entries(preview.delta.totals).filter(([,value])=>value!==0)
+        .map(([field,value])=>'<li>'+escapeHtml(correctiveDeltaLabels[field]||field)+': '+escapeHtml(String(value))+'</li>').join('');
+    const submission=preview.original_submission_comparison;
+    const comparison=submission?.status === 'IDENTICAL' ? 'Η αρχική δήλωση WTODailyA συμφωνεί με το διορθωμένο αποτέλεσμα.'
+        : submission?.status === 'CHANGED' ? 'Απαιτείται έλεγχος της αρχικής δήλωσης WTODailyA για τις ημέρες: '+submission.changed_dates.join(', ')+'. Δεν έγινε ακύρωση ή διορθωτική υποβολή.'
+            : 'Η σύγκριση με την αρχική δήλωση WTODailyA δεν επιβεβαιώθηκε. 1. Ελέγξτε την καταχωρισμένη δήλωση και το πρωτόκολλο. 2. Ζητήστε συμφωνία πριν από οποιαδήποτε ενέργεια στο ΕΡΓΑΝΗ. Η προεπισκόπηση δεν αποθήκευσε αλλαγές. Κωδικός αναφοράς: CORRECTIVE_SUBMISSION_NOT_VERIFIED.';
+    return '<div class="employment-corrective-preview"><p>Το αρχικό παγωμένο αποτέλεσμα και οι κάρτες διατηρούνται αμετάβλητα. ' +
+        'Αποθηκεύεται χωριστό διορθωμένο αποτέλεσμα. Δεν εκτελείται μισθοδοσία ή υποβολή στο ΕΡΓΑΝΗ.</p>' +
+        '<p><strong>Σύνολο πληρωτέων περιόδου: '+time(total(preview.before))+' → '+time(total(preview.after))+'</strong></p>' +
+        '<div class="employment-corrective-preview-table"><table class="table table-sm"><thead><tr><th>Ημέρα</th><th>Πραγματική εργασία ΠΡΙΝ/ΜΕΤΑ</th><th>Πληρωτέες ΠΡΙΝ/ΜΕΤΑ</th><th>Πίστωση ανοχής</th><th>Πληρωτέα απουσία</th><th>Εκπιπτόμενη απουσία</th></tr></thead><tbody>'+lines+'</tbody></table></div>' +
+        '<details><summary>Διαφορές βασικής εργασίας και ανεξάρτητων προσαυξήσεων</summary><ul>'+changes+'</ul></details>' +
+        '<p>'+escapeHtml(comparison)+(submission?.protocol?' Πρωτόκολλο: '+escapeHtml(submission.protocol):'')+'</p></div>';
+}
+
 async function calculateCorrectivePayroll() {
     const state = currentEmploymentPeriodControl;
     if (!state?.corrective_case?.case_id) throw new Error('Δεν υπάρχει ενεργή διορθωτική μισθοδοσία.');
     const result = await employmentReviewSwal({
-        title: 'Καταχώρηση διορθωτικών στοιχείων',
-        html: '<label class="form-label" for="correctiveEmployee">Κωδικός εργαζομένου</label>' +
+        title: 'Διόρθωση αποτελεσμάτων',
+        customClass:{popup:'employment-corrective-popup'},
+        html: '<label class="form-label" for="correctiveType">Είδος διόρθωσης</label>' +
+            '<select id="correctiveType" class="swal2-select"><option value="RECALCULATE_DERIVED_RESULTS">Παράγωγα αποτελέσματα με αμετάβλητες κάρτες</option><option value="REPLACE_HISTORICAL_CARD_INTERVALS">Διόρθωση ιστορικών διαστημάτων</option></select>' +
+            '<label class="form-label" for="correctiveEmployee">Κωδικός εργαζομένου</label>' +
             '<input id="correctiveEmployee" class="swal2-input" autocomplete="off">' +
             '<label class="form-label" for="correctiveDate">Ημερομηνία</label>' +
             '<input id="correctiveDate" type="date" class="swal2-input">' +
+            '<label class="form-label" for="correctiveDateEnd">Έως ημερομηνία (προαιρετικά, για παράγωγα αποτελέσματα)</label>' +
+            '<input id="correctiveDateEnd" type="date" class="swal2-input">' +
             '<label class="form-label" for="correctiveStart">Διορθωμένη είσοδος</label>' +
             '<input id="correctiveStart" type="time" class="swal2-input">' +
             '<label class="form-label" for="correctiveEnd">Διορθωμένη έξοδος</label>' +
@@ -8539,32 +8577,66 @@ async function calculateCorrectivePayroll() {
             '<label class="form-label" for="correctiveReason">Αιτιολογία</label>' +
             '<textarea id="correctiveReason" class="swal2-textarea"></textarea>' +
             '<label class="form-check mt-2"><input id="correctiveSubmission" type="checkbox" class="form-check-input"> Απαιτείται νέα υποβολή</label>',
+        didOpen: () => {
+            const type = document.getElementById('correctiveType');
+            const toggle = () => {for(const id of ['correctiveStart','correctiveEnd']) {
+                const node=document.getElementById(id); const hidden=type.value === 'RECALCULATE_DERIVED_RESULTS';
+                node.hidden=hidden;document.querySelector('label[for="'+id+'"]').hidden=hidden;
+            }
+                const end=document.getElementById('correctiveDateEnd');
+                end.hidden=type.value !== 'RECALCULATE_DERIVED_RESULTS';
+                document.querySelector('label[for="correctiveDateEnd"]').hidden=end.hidden;
+            }; type.addEventListener('change',toggle);toggle();
+        },
         showCancelButton: true,
-        confirmButtonText: 'Υπολογισμός διορθωτικής μισθοδοσίας', cancelButtonText: 'Ακύρωση',
+        confirmButtonText: 'Προεπισκόπηση αποτελεσμάτων', cancelButtonText: 'Ακύρωση',
         preConfirm: () => {
             const employee = String(document.getElementById('correctiveEmployee')?.value || '').trim();
             const date = String(document.getElementById('correctiveDate')?.value || '');
+            const dateEnd = String(document.getElementById('correctiveDateEnd')?.value || '');
             const start = String(document.getElementById('correctiveStart')?.value || '');
             const end = String(document.getElementById('correctiveEnd')?.value || '');
             const reason = String(document.getElementById('correctiveReason')?.value || '').trim();
-            if (!employee || !date || !start || !end || !reason) {
+            const type = document.getElementById('correctiveType')?.value;
+            if (!employee || !date || (type !== 'RECALCULATE_DERIVED_RESULTS' && (!start || !end)) || !reason) {
                 Swal.showValidationMessage('Όλα τα διορθωτικά στοιχεία και η αιτιολογία είναι υποχρεωτικά.'); return false;
             }
-            return { employee, date, start, end, reason,
+            if(type === 'RECALCULATE_DERIVED_RESULTS' && dateEnd && (dateEnd < date ||
+                (new Date(dateEnd)-new Date(date))/86400000>99)) {
+                Swal.showValidationMessage('Επιλέξτε διαδοχικές ημερομηνίες, έως εκατό ημέρες. Δεν αποθηκεύτηκε καμία αλλαγή.');return false;
+            }
+            return { employee, date, dateEnd, start, end, reason, type,
                 requiresNewSubmission: document.getElementById('correctiveSubmission')?.checked === true };
         }
     });
     if (!result.isConfirmed) return;
     const command = result.value;
-    const response = await fetch('/api/prodhlomena-oraria/review/period-control/corrective/calculate', {
+    const dates=[command.date];
+    if(command.type === 'RECALCULATE_DERIVED_RESULTS' && command.dateEnd) {
+        const cursor=new Date(command.date+'T00:00:00Z');
+        while(cursor.toISOString().slice(0,10)<command.dateEnd){cursor.setUTCDate(cursor.getUTCDate()+1);dates.push(cursor.toISOString().slice(0,10));}
+    }
+    const requestBody = { ypokatasthma: currentCorrectiveBranch(), case_id: state.corrective_case.case_id,
+        reason: command.reason, request_id: `corrective-calculate-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        requires_new_submission: command.requiresNewSubmission,
+        corrections: dates.map(date=>({ type: command.type, employee_kodikos: command.employee, date,
+            ...(command.type === 'RECALCULATE_DERIVED_RESULTS' ? {} : {intervals:[{start:command.start,end:command.end}]}) })) };
+    const send = async body => fetch('/api/prodhlomena-oraria/review/period-control/corrective/calculate', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CSRF-Token': csrfToken },
-        body: JSON.stringify({ ypokatasthma: currentCorrectiveBranch(), case_id: state.corrective_case.case_id,
-            reason: command.reason, request_id: `corrective-calculate-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-            requires_new_submission: command.requiresNewSubmission,
-            corrections: [{ type: 'REPLACE_HISTORICAL_CARD_INTERVALS', employee_kodikos: command.employee,
-                date: command.date, intervals: [{ start: command.start, end: command.end }] }] })
+        body: JSON.stringify(body)
     });
-    const payload = await response.json();
+    let response, payload;
+    if (command.type === 'RECALCULATE_DERIVED_RESULTS') {
+        response = await send({...requestBody,preview_only:true}); payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.message || 'Η προεπισκόπηση της διόρθωσης σταμάτησε.');
+        const approval = await employmentReviewSwal({title:'ΠΡΙΝ / ΜΕΤΑ — διορθωμένα αποτελέσματα',
+            customClass:{popup:'employment-corrective-popup'},
+            html:buildCorrectiveDerivedPreviewHtml(payload), showCancelButton:true,focusCancel:true,
+            confirmButtonText:'Έγκριση και αποθήκευση διορθωμένου αποτελέσματος',cancelButtonText:'Ακύρωση'});
+        if(!approval.isConfirmed)return;
+        response=await send({...requestBody,confirmed:true,preview_fingerprint:payload.preview_fingerprint});
+    } else response=await send(requestBody);
+    payload=await response.json();
     if (!response.ok || !payload.success) throw new Error(payload.message || 'Ο διορθωτικός υπολογισμός απέτυχε.');
     await loadEmploymentPeriodControl(currentCorrectiveBranch());
     await loadResults();

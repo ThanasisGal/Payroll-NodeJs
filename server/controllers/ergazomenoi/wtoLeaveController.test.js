@@ -17,8 +17,12 @@ const dataset = { response: { success: true, submission_eligible: true }, payloa
     branch: { _id: 'branch-id', kodikos: '0001' } };
 const uploads = [];
 const records = [];
+let claimedRecord;
 const logFindResults = [null, null];
 const controller = createWtoLeaveController({
+    loadSubmissionCoverage: async () => ({status:'NEW',submission_eligible:true,protocols:[]}),
+    assertClaimIndexReady: async () => {},
+    claimWtoSubmission: async ({record}) => (claimedRecord={_id:'507f1f77bcf86cd799439012',...record}),
     loadWtoLeaveDataset: async () => dataset,
     uploadJsonDocumentToErgani: async (options) => {
         uploads.push(options);
@@ -38,7 +42,7 @@ const controller = createWtoLeaveController({
     YpokatasthmataModel: {}, UserPrivilegesModel: {},
     ErgazomenoiErganhModel: {
         findOne: () => lean(logFindResults.shift() || null),
-        create: async (record) => { records.push(record); return {
+        findOneAndUpdate: async (_filter, update) => {const record={...claimedRecord,...update.$set}; records.push(record); return {
             _id: '507f1f77bcf86cd799439012', ...record
         }; }
     }
@@ -90,7 +94,7 @@ const response = { statusCode: 200, body: null,
     assert.equal(records.length, 1);
     assert.equal(records[0].submission_code, 'WTOLeave');
     assert.equal(records[0].submission_id, 195);
-    assert.equal(records[0].request_id, 'wtoleave-test-0001');
+    assert.equal(records[0].request_id, 'wtoleave:'+records[0].payload_fingerprint);
     assert.match(records[0].payload_fingerprint, /^[a-f0-9]{64}$/);
     assert.deepStrictEqual(records[0].request_payload, payload);
     assert.equal(response.body.pdfSaved, true);
@@ -105,7 +109,7 @@ const response = { statusCode: 200, body: null,
         pdf_s3_url: 'https://private-bucket.example/existing.pdf',
         pdf_deferred: false, pdf_size_bytes: 60887,
         payload_fingerprint: records[0].payload_fingerprint,
-        submission_status: 'SUCCESS', document_status: 'ACTIVE' };
+        submission_status: 'SUCCESS', document_status: 'ACTIVE', is_final:true };
     const reusedController = createWtoLeaveController({
         loadWtoLeaveDataset: async () => dataset,
         uploadJsonDocumentToErgani: async () => { reusedUploaderCalls += 1; },

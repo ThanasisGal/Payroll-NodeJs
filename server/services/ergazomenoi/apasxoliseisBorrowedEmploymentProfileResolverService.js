@@ -194,12 +194,17 @@ function resolveEffectiveEmploymentProfileForReviewDate(args = {}) {
     const borrowing = isActiveLoan(reviewDate, normalEmployee);
     if (borrowing && (!borrowedContext || borrowedContext.reason))
         return resolveStrictEmploymentProfileForReviewDate(args);
-    return require('./apasxoliseisLegacyHistoryCompatibilityService').resolveErganiHistoryProfile({
+    const profile = require('./apasxoliseisLegacyHistoryCompatibilityService').resolveErganiHistoryProfile({
         date: reviewDate,
         employee: borrowing ? borrowedContext.borrowingEmployee : normalEmployee,
         history: borrowing ? borrowedContext.borrowingHistory || [] : normalHistory,
         resolve: () => resolveStrictEmploymentProfileForReviewDate(args)
     });
+    const flexibility = require('../../utils/ergazomenoi/recordedFlexibleArrival').recordedFlexibleArrival(
+        reviewDate, borrowing ? borrowedContext.borrowingHistory || [] : normalHistory,
+        borrowing ? borrowedContext.borrowingEmployee : normalEmployee);
+    return flexibility === null ? profile : { ...profile, evelikth_proselefsh: flexibility,
+        flexible_arrival_recorded_independently: true };
 }
 
 function queryLean(query, fields, session = null, operational = false, useCorrections = true) {

@@ -110,6 +110,11 @@ function createWtoLeaveController(dependencies = {}) {
     const upload = dependencies.uploadJsonDocumentToErgani || uploadJsonDocumentToErgani;
     const savePdf = dependencies.saveWtoLeavePdf || saveWtoLeavePdf;
 
+    const coverageService = require('../../services/ergazomenoi/wtoSubmissionCoverageService');
+    const loadCoverage = dependencies.loadSubmissionCoverage || coverageService.loadSubmissionCoverage;
+    const claimSubmission = dependencies.claimWtoSubmission || coverageService.claimWtoSubmission;
+    const assertClaimIndexReady = dependencies.assertClaimIndexReady ||
+        require('../../services/ergazomenoi/wtoDailySubmissionIndexGuardService').assertWtoDailySubmissionIndexesReady;
     return {
         page: async (req, res) => {
             try {
@@ -137,13 +142,17 @@ function createWtoLeaveController(dependencies = {}) {
                 // This read route uses stored results; submit keeps the default freshness checks.
                 const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body,
                     requireCurrentResults: false });
-                return res.json(dataset.response);
+                const coverage = await loadCoverage({Log,code:'WTOLeave',scope:dataset.authorized,
+                    branch:String(dataset.branch.kodikos),payload:dataset.payload});
+                return res.json({...dataset.response,submission_coverage:coverage,
+                    submission_eligible:dataset.response.submission_eligible && coverage.submission_eligible});
             } catch (error) {
                 return sendControllerError(res, error, 'Η προεπισκόπηση WTOLeave απέτυχε.');
             }
         },
         submit: async (req, res) => {
             let externalSuccess = false;
+            let claim = null;
             try {
                 assertBrowserInput(req.body, { submit: true });
                 const requestId = assertRequestId(req.body.request_id);
@@ -177,6 +186,9 @@ function createWtoLeaveController(dependencies = {}) {
                     submission_code: 'WTOLeave', payload_fingerprint: fingerprint,
                     submission_status: 'SUCCESS', is_final: true, document_status: 'ACTIVE' }).lean();
                 if (existing) {
+                    if (existing.submission_status !== 'SUCCESS' || existing.document_status !== 'ACTIVE' ||
+                        existing.is_final !== true || existing.reconciliation_required === true || !existing.protocol)
+                        throw coverageService.coverageError({status:'UNKNOWN'});
                     const pdfSaved = hasWtoLeavePdf(existing);
                     return res.json({ success: true, idempotent: true,
                         submissionCode: 'WTOLeave', protocol: existing.protocol,
@@ -196,25 +208,26 @@ function createWtoLeaveController(dependencies = {}) {
                     throw controllerError('WTOLEAVE_SUBMISSION_CONTEXT_MISSING',
                         'Λείπουν authoritative στοιχεία εταιρείας ή κωδικοί ΕΡΓΑΝΗ.', 409);
                 }
+                await assertClaimIndexReady();
+                const claimedOuter = dataset.payload.WTOS.WTO[0];
+                claim = await claimSubmission({Log,code:'WTOLeave',scope,branch:branchCode,payload:dataset.payload,
+                    record:{team:scope.team,companykod_object:scope.company,companykod:company.kod || company.kodikos || '',
+                        ypokatasthma_object:dataset.branch._id,ypokatasthma_kodikos:branchCode,
+                        submission_code:'WTOLeave',process_code:'WTOLeave',upload_method:'REST',
+                        environment:String(process.env.ERGANI_ENV || 'trial').toLowerCase(),
+                        submission_status:'TEMPORARY',is_temporary:true,is_final:false,document_status:'ACTIVE',
+                        employment_period_start:payloadDate(claimedOuter.f_from_date),employment_period_end:payloadDate(claimedOuter.f_to_date),
+                        request_payload:dataset.payload,payload_fingerprint:fingerprint,request_id:'wtoleave:'+fingerprint,
+                        created_by_user:req.session.userId,actor_role:req.session.userRole}});
                 const restResult = await upload({ submissionCode: 'WTOLeave', payload: dataset.payload,
                     creds: { username: password.username, password: password.password,
                         userType: process.env.ERGANI_USERTYPE || '01' }, fetchSubmittedPdf: true });
                 if (!restResult?.success) {
-                    await Log.create({ team: scope.team, companykod_object: scope.company,
-                        companykod: company.kod || company.kodikos || '',
-                        ypokatasthma_object: dataset.branch._id, ypokatasthma_kodikos: branchCode,
-                        submission_code: 'WTOLeave', submission_description:
-                            'Οργάνωση Χρόνου Εργασίας - Άδειες', process_code: 'WTOLeave',
-                        process_description: 'Υποβολή Αδειών', upload_method: 'REST',
-                        environment: String(process.env.ERGANI_ENV || 'trial').toLowerCase(),
-                        submission_status: 'FAILED', is_temporary: false, is_final: true,
-                        document_status: 'ACTIVE', request_payload: dataset.payload,
-                        payload_fingerprint: fingerprint, request_id: requestId,
-                        erganh_raw_response: restResult?.raw || null,
-                        error_message: restResult?.error || 'Η υποβολή WTOLeave απέτυχε.',
-                        created_by_user: req.session.userId,
-                        created_by_username: req.session.userName || req.session.username || '',
-                        actor_role: req.session.userRole });
+                    await Log.findOneAndUpdate({_id:claim._id,submission_status:'TEMPORARY'},{$set:{
+                        submission_status:'FAILED',is_temporary:false,is_final:true,
+                        reconciliation_required:restResult?.outcome !== 'REJECTED',
+                        erganh_raw_response:restResult?.raw || null,
+                        error_message:restResult?.error || 'Η υποβολή WTOLeave απέτυχε.'}});
                     throw controllerError('WTOLEAVE_REST_SUBMISSION_FAILED',
                         restResult?.error || 'Η υποβολή WTOLeave απέτυχε.', 502);
                 }
@@ -229,7 +242,7 @@ function createWtoLeaveController(dependencies = {}) {
                     contentType: restResult?.submittedPdf?.contentType || 'application/pdf',
                     team: scope.team, company, restResult });
                 const outer = dataset.payload.WTOS.WTO[0];
-                const record = await Log.create({ team: scope.team,
+                const record = await Log.findOneAndUpdate({_id:claim._id,submission_status:'TEMPORARY'},{$set:{ team: scope.team,
                     companykod_object: scope.company, companykod: company.kod || company.kodikos || '',
                     ypokatasthma_object: dataset.branch._id, ypokatasthma_kodikos: branchCode,
                     submission_code: identity.code, submission_id: identity.id,
@@ -245,14 +258,16 @@ function createWtoLeaveController(dependencies = {}) {
                     employment_period_end: payloadDate(outer.f_to_date),
                     submission_year: submittedAt.getFullYear(), submission_month: submittedAt.getMonth() + 1,
                     submission_day: submittedAt.getDate(), request_payload: dataset.payload,
-                    payload_fingerprint: fingerprint, request_id: requestId,
+                    payload_fingerprint: fingerprint,
                     erganh_raw_response: restResult.raw || null, error_message: pdf.pdfSaveError,
                     pdf_s3_key: pdf.pdfS3Key, pdf_s3_url: pdf.pdfS3Url,
                     pdf_relative_path: pdf.pdfRelativePath, pdf_filename: pdf.pdfFilename,
                     pdf_content_type: pdf.pdfContentType, pdf_size_bytes: pdf.pdfSizeBytes,
                     pdf_deferred: !pdf.pdfSaved, created_by_user: req.session.userId,
                     created_by_username: req.session.userName || req.session.username || '',
-                    actor_role: req.session.userRole });
+                    actor_role: req.session.userRole }},{new:true});
+                if(!record) throw controllerError('WTOLEAVE_LOCAL_FINALIZATION_UNKNOWN',
+                    'Η αποστολή αδειών ολοκληρώθηκε, αλλά δεν επιβεβαιώθηκε η αποθήκευση του αποτελέσματός της στην εφαρμογή. Η νέα αποστολή σταμάτησε για να αποφευχθεί διπλή υποβολή. 1. Ελέγξτε την καταχωρισμένη δήλωση και το πρωτόκολλο στο ΕΡΓΑΝΗ. 2. Ζητήστε επιβεβαίωση από την υποστήριξη πριν δοκιμάσετε ξανά. Δεν επιβεβαιώθηκε τοπική οριστικοποίηση· ενδέχεται να έχει αποθηκευτεί η αρχική καταγραφή αποστολής. Κωδικός αναφοράς: WTOLEAVE_LOCAL_FINALIZATION_UNKNOWN.',502);
                 return res.status(201).json({ success: true, idempotent: false,
                     submissionCode: 'WTOLeave', protocol: record.protocol,
                     submitDate: record.submit_date_text, erganhSubmissionId: record.erganh_submission_id,
@@ -260,6 +275,10 @@ function createWtoLeaveController(dependencies = {}) {
                     pdfUrl: hasWtoLeavePdf(record) ? getWtoLeavePdfRoute(record._id) : '',
                     pdfDeferred: record.pdf_deferred === true });
             } catch (error) {
+                if (externalSuccess && claim) {
+                    try { await Log.findOneAndUpdate({_id:claim._id,submission_status:'TEMPORARY'},{$set:{reconciliation_required:true,
+                        error_message:'EXTERNAL_SUCCESS_LOCAL_FINALIZATION_FAILED'}}); } catch {}
+                }
                 if (externalSuccess && !error.statusCode) {
                     error.code = 'WTOLEAVE_POST_SUBMISSION_LOGGING_FAILED';
                     error.statusCode = 500;

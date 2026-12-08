@@ -37,11 +37,18 @@ function requiredCoverageForCycle({ hire, current = null, members = [], evidence
         contractEnd: null, issue: { reason, from: date, to: date } });
     const observations = [];
     for (const row of rows) {
-        if (!present(row[CONTRACT_END])) continue;
-        const end = recordedDay(row[CONTRACT_END]);
-        if (end === null) return fail('INVALID_RECORDED_CONTRACT_END');
+        const transition = row.employment_contract_end_change;
+        const indefinite = row[CONTRACT_END] === null && transition?.version === 'contract-end-change:v1' &&
+            transition.kind === 'FIXED_TO_INDEFINITE' && key(row[T.START]) === transition.effective_from &&
+            key(row.hmeromhnia_allaghs_symbashs) === transition.effective_from &&
+            rows.some(prior => recordedDay(prior[CONTRACT_END]) !== null &&
+                key(prior[CONTRACT_END]) === transition.previous_end &&
+                T.start(prior) && T.start(prior) < T.start(row));
+        if (!present(row[CONTRACT_END]) && !indefinite) continue;
+        const end = indefinite ? null : recordedDay(row[CONTRACT_END]);
+        if (end === null && !indefinite) return fail('INVALID_RECORDED_CONTRACT_END');
         const event = T.day(row[T.START]) || T.day(row.hmeromhnia_allaghs_symbashs) || T.day(hire);
-        if (end < stamp(hire)) return fail('CONTRACT_END_BEFORE_HIRE', key(end));
+        if (end !== null && end < stamp(hire)) return fail('CONTRACT_END_BEFORE_HIRE', key(end));
         const recordedAt = new Date(row.updatedAt || row.createdAt || 0).getTime();
         observations.push({ end, event: event.getTime(), recordedAt: Number.isFinite(recordedAt) ? recordedAt : 0,
             sequence: Number(row.aa_eggrafhs) || 0 });
@@ -62,7 +69,7 @@ function requiredCoverageForCycle({ hire, current = null, members = [], evidence
             for (const field of [T.START, 'hmeromhnia_allaghs_symbashs',
                 'hmeromhnia_apoxorhshs']) {
                 const event = T.day(row[field]);
-                if (event && event.getTime() > contractEnd) {
+                if (contractEnd !== null && event && event.getTime() > contractEnd) {
                     return fail('CONTRACT_CONTINUATION_NOT_EVIDENCED', key(event));
                 }
             }

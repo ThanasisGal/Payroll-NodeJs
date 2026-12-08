@@ -257,7 +257,7 @@ async function run() {
     assert.strictEqual(revisionState.row.cards_eos_ora_01, '14:04');
     assert.strictEqual(revisionState.row.apo_ora_01_apologistika, '10:00');
     assert.strictEqual(revisionState.row.eos_ora_01_apologistika, '14:04');
-    assert.strictEqual(revisionState.row.ores_ergasias_apologistika, 4.07);
+    assert.strictEqual(revisionState.row.ores_ergasias_apologistika, 244 / 60);
     assert.strictEqual(revisionState.row.ores_pragmatikhs_ergasias_apologistika, 244 / 60);
     assert.strictEqual(revisionState.row.ores_apoysias_apologistika, 0);
     assert.strictEqual(revisionState.row.zero_length_card_resolution.status, 'HR_APPROVED');
@@ -349,6 +349,10 @@ async function run() {
 
     for (const orphanType of ['START_ONLY', 'END_ONLY']) {
         const state = { row: structuredClone(oldRecord), audits: [] };
+        if (orphanType === 'END_ONLY') {
+            state.row.cards_apo_ora_01 = '';
+            state.row.cards_eos_ora_01 = '23:21';
+        }
         const persisted = await invoke((input) => persistOrphanResolutionWrite({
             ...input,
             now: new Date('2026-09-23T05:04:06.842Z'),
@@ -359,7 +363,7 @@ async function run() {
                 return { matchedCount: 1 };
             } },
             auditModel: { async create([audit]) { state.audits.push(structuredClone(audit)); } }
-        }), { orphanType });
+        }), { orphanType, record: state.row });
         assert.strictEqual(persisted.res.statusCode, 200);
         assert.strictEqual(state.row.orphan_card_resolution.status, 'HR_APPROVED');
         assert.strictEqual(state.row.orphan_card_resolution.orphan_type, orphanType);

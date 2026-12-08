@@ -113,7 +113,7 @@ async function run() {
     assert.strictEqual(future.state.reusable.length, 1);
     assert.strictEqual(future.state.audits.length, 1);
 
-    const endOnly = harness();
+    const endOnly = harness({...baseRow,cards_apo_ora_01:'',cards_eos_ora_01:'23:21'});
     await save(endOnly, 'ONE_TIME', structuredClone(endOnly.state.row), 'END_ONLY');
     assert.strictEqual(endOnly.state.row.orphan_card_resolution.orphan_type, 'END_ONLY');
     assert.strictEqual(endOnly.state.row.apologistiko_biblio, true);

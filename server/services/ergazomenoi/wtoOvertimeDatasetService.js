@@ -103,6 +103,8 @@ async function loadWtoOvertimeDataset({ scope, input, models = {}, requireCurren
     const deadline = calculatePeriodDeadline(dates[0] || search.to);
     const pastDeadline = isPastDeadline(deadline);
     const response = {
+        history_documentation_pending: sourceRows.some(row =>
+            require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').historyPending(row)),
         submission_deadline: deadline.toISOString().slice(0, 10), submission_past_deadline: pastDeadline,
         success: true, search_from: search.from, search_to: search.to,
         actual_from: dates.length ? formatDate(dates[0]) : '',

@@ -57,9 +57,9 @@ test('single synthetic absence parameter comparison across shared results and ac
  }
  assert.deepEqual(observed[0].independentHours,observed[1].independentHours);
  assert.deepEqual(observed[0].components,observed[1].components);
- assert.equal(observed[0].grossAmount,79.4); assert.equal(observed[1].grossAmount,83.2);
+ assert.equal(observed[0].grossAmount,79.37); assert.equal(observed[1].grossAmount,83.2);
  const locked={...row,is_locked:true,compensation_breakdown_apologistika:{payable:numbers.buildPayableResult(row,{companySettings:{apoysies_meionoyn_apodoxes:true},actualWorkMinutes:457,absenceMinutes:23})}};
- assert.equal(numbers.buildPayableResult(locked,{companySettings:{apoysies_meionoyn_apodoxes:false}}).payableHours,7.62);
+ assert.equal(numbers.buildPayableResult(locked,{companySettings:{apoysies_meionoyn_apodoxes:false}}).payableMinutes,457);
  for(const extra of [{repo:true},{adeia_apologistika:true},{astheneia_apologistika:true},{kathgoria_ergasias_apologistika:'ΜΕ'},{ores_apoysias_apologistika:null}]) {
   assert.equal(numbers.buildPayableResult({...row,...extra},{companySettings:{apoysies_meionoyn_apodoxes:false},actualWorkMinutes:457,absenceMinutes:23}).paidAbsenceHours,0);
  }
@@ -97,6 +97,6 @@ test('single synthetic absence parameter comparison across shared results and ac
  const basePayable=numbers.buildPayableResult(row,{companySettings:{apoysies_meionoyn_apodoxes:false},actualWorkMinutes:457,absenceMinutes:23});
  assert.match(uiContext.renderHoursCell({...row,compensation_breakdown_apologistika:{payable:basePayable}}),/08:00/);
  console.log('TRUE PASS; FALSE PASS; UI/XLSX/simple PDF/dossier PDF/totals/gross amounts PASS; source and premium facts unchanged; locked snapshot retained');
- assert.equal(observed[0].uiHours,7.62);assert.equal(observed[0].uiAbsence,0.38);
+ assert.equal(observed[0].uiHours,457/60);assert.equal(observed[0].uiAbsence,23/60);
  assert.equal(observed[1].uiHours,8);assert.equal(observed[1].uiAbsence,0);
 });

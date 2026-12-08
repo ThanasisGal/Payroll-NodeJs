@@ -5,6 +5,7 @@ const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { recalculateFrozenCorrectiveWeeks } = require('./apasxoliseisCorrectiveWeeklyRecalculationService');
 
 const COMMAND_TYPE = 'REPLACE_HISTORICAL_CARD_INTERVALS';
+const DERIVED_COMMAND_TYPE = 'RECALCULATE_DERIVED_RESULTS';
 const FORBIDDEN_COMMAND_FIELDS = Object.freeze([
     'correctedRows', 'correctedContext', 'corrected_result', 'corrected_context', 'corrective_delta',
     'baselineSnapshot', 'baseline_snapshot', 'baseline_fingerprint', 'can_submit_correction', 'submitted_at', 'deadline',
@@ -17,9 +18,19 @@ const DELTA_FIELDS = Object.freeze([
     'ores_yperergasias_apologistika', 'ores_nominhs_yperorias_apologistika',
     'ores_paranomhs_yperorias_apologistika', 'ores_nyxtas_apologistika',
     'ores_argion_prosayxhsh_apologistika', 'ores_argion_ergasia_apologistika',
-    'sixth_day_hours', 'seventh_day_hours', 'baseActualWorkAmount', 'premiumTotalAmount', 'grossWorkAmount'
+    'sixth_day_hours', 'seventh_day_hours', 'baseActualWorkAmount', 'premiumTotalAmount', 'grossWorkAmount',
+    'payable_minutes', 'actual_work_minutes', 'paid_absence_minutes',
+    'deductible_absence_minutes', 'break_tolerance_credit_minutes'
 ]);
 function amount(row, field) {
+    const payable = row?.compensation_breakdown_apologistika?.payable;
+    const exact = { payable_minutes: payable?.payableMinutes, actual_work_minutes: payable?.actualMinutes,
+        paid_absence_minutes: payable?.paidAbsenceHours == null ? null : payable.paidAbsenceHours * 60,
+        deductible_absence_minutes: payable?.deductibleAbsenceHours == null ? null : payable.deductibleAbsenceHours * 60,
+        break_tolerance_credit_minutes: payable?.breakToleranceCreditMinutes };
+    if (Object.hasOwn(exact, field)) return Number(exact[field]) || 0;
+    if (['ores_ergasias_apologistika', 'ores_apoysias_apologistika'].includes(field))
+        return require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').dailyNumber(row, field) || 0;
     if (Object.hasOwn(row || {}, field)) return Number(row[field]) || 0;
     return Number(row?.compensation_breakdown_apologistika?.amounts?.[field]) || 0;
 }
@@ -67,7 +78,7 @@ function normalizeCorrectionCommands(input) {
             'Το αίτημα περιέχει πεδίο αποτελέσματος που υπολογίζεται αποκλειστικά από τον server.');
     }
     const allowedBodyFields = new Set(['ypokatasthma', 'case_id', 'reason', 'request_id',
-        'requires_new_submission', 'corrections']);
+        'requires_new_submission', 'corrections', 'preview_only', 'confirmed', 'preview_fingerprint']);
     if (Object.keys(body).some((key) => !allowedBodyFields.has(key))) {
         throw commandError('INVALID_CORRECTIVE_COMMAND_FIELD', 'Το αίτημα περιέχει μη επιτρεπτό πεδίο.');
     }
@@ -84,7 +95,12 @@ function normalizeCorrectionCommands(input) {
         if (Object.keys(command).some((key) => !allowed.has(key))) throw commandError('INVALID_CORRECTIVE_COMMAND_FIELD', 'Η διορθωτική εντολή περιέχει μη επιτρεπτό πεδίο.');
         const type = String(command.type || ''); const employee = String(command.employee_kodikos || '').trim();
         const date = String(command.date || ''); const intervals = command.intervals;
-        if (type !== COMMAND_TYPE || !employee || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(intervals) || intervals.length > 3) {
+        const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00Z') : null;
+        const validDate = parsedDate && Number.isFinite(+parsedDate) && parsedDate.toISOString().slice(0, 10) === date;
+        if (type === DERIVED_COMMAND_TYPE && employee && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+            !Object.hasOwn(command, 'intervals') && validDate)
+            return canonicalize({ type, employee_kodikos: employee, date });
+        if (type !== COMMAND_TYPE || !employee || !validDate || !Array.isArray(intervals) || intervals.length > 3) {
             throw commandError('INVALID_CORRECTIVE_COMMANDS', 'Μη έγκυρα ιστορικά διαστήματα κάρτας.');
         }
         const normalizedIntervals = intervals.map((interval) => {
@@ -116,10 +132,11 @@ function reconstructCorrectedHistoricalResult({ baselineSnapshot, commands, runA
         runAuthoritativeWeek });
     return Object.freeze({ correctedRows: recalculated.correctedRows,
         correctedDeviations: recalculated.correctedDeviations,
-        correctedContext: canonicalize({ ...recalculated.correctedContext, correction_type: COMMAND_TYPE,
+        correctedContext: canonicalize({ ...recalculated.correctedContext,
+            correction_type: normalized.every(command => command.type === DERIVED_COMMAND_TYPE) ? DERIVED_COMMAND_TYPE : COMMAND_TYPE,
             commands: normalized, historical_references: normalized.map((item) => ({
                 employee_kodikos: item.employee_kodikos, date: item.date })) }),
         commandFingerprint: crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex') });
 }
-module.exports = { DELTA_FIELDS, COMMAND_TYPE, FORBIDDEN_COMMAND_FIELDS, buildCorrectiveDelta,
+module.exports = { DELTA_FIELDS, COMMAND_TYPE, DERIVED_COMMAND_TYPE, FORBIDDEN_COMMAND_FIELDS, buildCorrectiveDelta,
     correctionSubmissionCapability, normalizeCorrectionCommands, reconstructCorrectedHistoricalResult };

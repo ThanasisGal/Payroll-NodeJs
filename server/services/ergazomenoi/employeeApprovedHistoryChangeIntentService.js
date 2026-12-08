@@ -52,6 +52,10 @@ function planApprovedHistoryChangeIntent(input, request) {
     const correctedTerms = normalizeProfileChangeTerms(request.correctedTerms,input.currentEmployee);
     if (!effectiveFrom) return status('EXPLICIT_VALID_DATE_REQUIRED');
     if (!correctedTerms) return status('COMPLETE_COHERENT_WORK_TERMS_REQUIRED');
+    if (request.kind === 'NEW_CHANGE' &&
+        ['hmeromhnia_isxyos_oron_ergasias_apo','hmeromhnia_allaghs_symbashs'].some(field =>
+            Object.hasOwn(request.correctedTerms,field) && day(correctedTerms[field]) !== effectiveFrom))
+        return status('EXPLICIT_CHANGE_DATE_CONFLICT');
     const current = input.currentEmployee;
     if (current.employee_pending_history) return status('FIRST_CHANGE_STILL_PENDING');
     const hire = day(current[HIRE]), depart = day(current.hmeromhnia_apoxorhshs);
@@ -60,7 +64,10 @@ function planApprovedHistoryChangeIntent(input, request) {
     if (current.energos === false) return status('CLOSED_EMPLOYMENT_REQUIRES_SEPARATE_WORKFLOW');
     const projected = proposalHistoryState(input);
     const archived = require('./employeeHistoryArchiveStateService').archivedIds(input);
-    if (!projected.decisions.length && !archived.size) return status('NO_VERIFIED_PRIOR_APPROVAL');
+    if (!projected.decisions.length && !archived.size &&
+        require('./employeeHistorySaveValidationService').inspectEmployeeHistorySave({
+            scope: input.scope, currentEmployee: current, historyRows: projected.historyRows,
+            approvedHistoryInput: input }).status !== 'CLEAN') return status('NO_VERIFIED_PRIOR_APPROVAL');
     if (request.kind === 'CORRECT_SAVED_ERROR' && archived.has(request.targetHistoryId)) return status('ARCHIVED_ROW_IMMUTABLE');
     const target = latestCurrentRow(projected.historyRows, current);
     if (!target) return status('UNIQUE_CURRENT_HISTORY_TARGET_REQUIRED');
@@ -69,6 +76,10 @@ function planApprovedHistoryChangeIntent(input, request) {
     if (!Object.keys(changedProfile).length) return status('NO_CHANGE');
     if (request.kind === 'NEW_CHANGE') {
         if (request.targetHistoryId != null) return status('NEW_EVENT_CANNOT_REWRITE_AN_EXISTING_ROW');
+        const eventDates = new Set(['hmeromhnia_allaghs_symbashs', 'hmeromhnia_allaghs_orarioy_apo',
+            'hmeromhnia_allaghs_orarioy_eos', 'hmeromhnia_isxyos_oron_ergasias_apo']);
+        if (!Object.keys(changedProfile).some(field => !eventDates.has(field)))
+            return status('VALID_NEW_PROFILE_CHANGE_REQUIRED');
         const approved = assessApprovedMaintenanceBaseline(input, {
             effectiveFrom, weekDays: correctedTerms[DAYS], profileChanges: changedProfile });
         if (!approved.priorFindingsResolved && !approved.priorGapsPreserved) return status('UNRESOLVED_PREEXISTING_FINDINGS', {

@@ -49,7 +49,11 @@ const automatic = calculate(original, { start: '14:51', end: '22:51' });
 assert.deepStrictEqual(getPayrollCalculationIntervals(automatic.result.workingRow), [{
     index: 1, apo: '14:51', eos: '22:51', start: 891, end: 1371, source: 'APOLOGISTIKA'
 }]);
-assert.deepStrictEqual(automatic.result.derivedUpdate, {
+const {compensation_breakdown_apologistika: freshCompensation, ores_pragmatikhs_ergasias_apologistika: freshActual,
+    ...existingDerived} = automatic.result.derivedUpdate;
+assert.equal(freshActual,8);
+assert.equal(freshCompensation.payable.payableMinutes,480);
+assert.deepStrictEqual(existingDerived, {
     kathgoria_ergasias_apologistika: 'ΕΡΓ', repo_apologistika: false,
     adeia_apologistika: false, kathgoria_adeias_apologistika: '',
     astheneia_apologistika: false, apousia_apologistika: false,
@@ -106,8 +110,8 @@ assert.deepStrictEqual(getPayrollCalculationIntervals(realPairAware.result.worki
         source: 'APOLOGISTIKA' }
 ]);
 assert.strictEqual(getPayrollDailyWorkMinutes(realPairAware.result.workingRow), 479);
-assert.strictEqual(realPairAware.result.derivedUpdate.ores_ergasias_apologistika, 7.98);
-assert.strictEqual(realPairAware.result.derivedUpdate.ores_apoysias_apologistika, 0.02);
+assert.strictEqual(realPairAware.result.derivedUpdate.ores_ergasias_apologistika, 479 / 60);
+assert.strictEqual(realPairAware.result.derivedUpdate.ores_apoysias_apologistika, 1 / 60);
 assert.notStrictEqual(realPairAware.result.derivedUpdate.ores_apoysias_apologistika, 5.07);
 const realPairAwarePreview = buildApprovedOrphanDerivedPreview({
     row: realPairAwareRow,
@@ -117,8 +121,8 @@ const realPairAwarePreview = buildApprovedOrphanDerivedPreview({
     argiesDateSet: new Set(), approvedOrphanResolution: realPairAware.approval,
     proorhApoxorhshMinutes: 0
 });
-assert.strictEqual(realPairAwarePreview.fields.ores_ergasias_apologistika, 7.98);
-assert.strictEqual(realPairAwarePreview.fields.ores_apoysias_apologistika, 0.02);
+assert.strictEqual(realPairAwarePreview.fields.ores_ergasias_apologistika, 479 / 60);
+assert.strictEqual(realPairAwarePreview.fields.ores_apoysias_apologistika, 1 / 60);
 assert.strictEqual(realPairAwarePreview.workingRow.apo_ora_01_apologistika, '09:32');
 assert.strictEqual(realPairAwarePreview.workingRow.apo_ora_02_apologistika, '18:04');
 for (const field of ORPHAN_DERIVED_PREVIEW_FIELDS) {
@@ -190,7 +194,8 @@ assert.deepStrictEqual(externalPreview.weekly_dependent_fields,
 assert.strictEqual(externalPreview.calculation_source,
     'buildApprovedOrphanDailyDerivedUpdate');
 
-const weeklyRow = { ...external.result.workingRow, eos_ora_01_apologistika: '00:21' };
+const weeklyRow = { ...external.result.workingRow, orphan_card_resolution:null,
+    cards_eos_ora_01:'00:21', eos_ora_01_apologistika: '00:21' };
 const weeklyEmployee = { hmeres_ergasias_ebdomadas: 5, ores_ergasias_ebdomadas: 40,
     mo_oron_hmerhsias_ergasias: 8, typos_apasxolhshs: '0',
     dialleima_entos_ektos_orarioy: false, dialleima_se_lepta: 30 };
@@ -205,14 +210,15 @@ assert.strictEqual(weeklyResult.ores_nominhs_yperorias_apologistika +
     weeklyResult.ores_nominhs_yperorias_argion_apologistika +
     weeklyResult.ores_nominhs_yperorias_argion_nyxtas_apologistika, 0);
 const overtimeResult = calculateAdditionalAndOverworkForDay({
-    rec: { ...weeklyRow, eos_ora_01_apologistika: '00:51' },
+    rec: { ...weeklyRow, cards_eos_ora_01:'00:51', eos_ora_01_apologistika: '00:51' },
     ergazomenos: weeklyEmployee, argiesDateSet: new Set()
 }, { weeklyRegularCardsMinutes: 41 * 60, processedRegularMinutes: 0 });
 assert.strictEqual(overtimeResult.ores_nominhs_yperorias_nyxtas_apologistika, 0.5);
 
 const sixDayEmployee = { ...weeklyEmployee, hmeres_ergasias_ebdomadas: 6,
     mo_oron_hmerhsias_ergasias: 40 / 6 };
-const sixDayRow = { ...external.result.workingRow, apo_ora_01_apologistika: '14:51',
+const sixDayRow = { ...external.result.workingRow, orphan_card_resolution:null,
+    cards_eos_ora_01:'22:31', apo_ora_01_apologistika: '14:51',
     eos_ora_01_apologistika: '22:31' };
 const sixDayResult = calculateAdditionalAndOverworkForDay({ rec: sixDayRow,
     ergazomenos: sixDayEmployee, argiesDateSet: new Set() },
@@ -221,7 +227,7 @@ assert.strictEqual(sixDayResult.ores_yperergasias_argion_nyxtas_apologistika, 0.
 
 for (const weeklyField of ['ores_prostheths_ergasias_apologistika',
     'ores_yperergasias_apologistika', 'ores_nominhs_yperorias_apologistika',
-    'ores_paranomhs_yperorias_apologistika', 'compensation_breakdown_apologistika']) {
+    'ores_paranomhs_yperorias_apologistika']) {
     assert.strictEqual(Object.prototype.hasOwnProperty.call(
         automatic.result.derivedUpdate, weeklyField), false, weeklyField);
 }

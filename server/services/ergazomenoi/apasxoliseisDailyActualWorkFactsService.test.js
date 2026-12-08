@@ -175,9 +175,9 @@ const approvedOrphanFacts = resolveDailyActualWorkFacts({
     ...incompleteCardFacts,
     kathgoria_ergasias: 'ΕΡΓ', ores_ergasias: 8,
     cards_apo_ora_01: '09:00', cards_eos_ora_01: '',
-    ores_ergasias_apologistika: 8,
+    ores_ergasias_apologistika: 8, apo_ora_01_apologistika:'09:00', eos_ora_01_apologistika:'17:00',
     orphan_card_resolution: {
-        status: 'HR_APPROVED', policy_version: 'orphan-card-continuous:v1'
+        status: 'HR_APPROVED', policy_version: 'orphan-card-continuous:v1', orphan_type:'START_ONLY', approved_interval:{start:'09:00',end:'17:00'}
     }
 });
 assert.strictEqual(approvedOrphanFacts.cardVerificationStatus, 'HR_APPROVED_ORPHAN');

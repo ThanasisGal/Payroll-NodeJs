@@ -335,7 +335,7 @@ for (const reducesPay of [false, true]) for (const legacy of [false, true]) {
         const update = result.bulkOps.find(op => String(op.updateOne.filter._id) === row._id).updateOne.update.$set;
         const compensation = update.compensation_breakdown_apologistika;
         assert.equal(compensation.payable.payableHours, reducesPay ? 478 / 60 : 8);
-        assert.equal(compensation.payable.deductibleAbsenceHours, reducesPay ? 0.03 : 0);
+        assert.equal(compensation.payable.deductibleAbsenceHours, reducesPay ? 2 / 60 : 0);
         assert.equal(compensation.hours.actualWorkHours, 478 / 60);
         if (legacy) {
             assert.equal(compensation.status, 'LEGACY_FALLBACK_ASSUMED');
@@ -395,7 +395,8 @@ test('legacy compensation retains full absence, approved hourly leave, rest, lea
         const wrapped = wrap({ profile: payableProfile(true), row, hours: calculated.hours, payable: calculated.payable });
         const projected = { ...row, compensation_breakdown_apologistika: wrapped };
         const expectedPaid = reducesPay && !row.apousia_apologistika ? row.ores_ergasias_apologistika : scenario.paid;
-        const expectedDeductible = reducesPay ? row.ores_apoysias_apologistika : scenario.deductible;
+        const excluded = row.repo_apologistika || row.adeia_apologistika || row.astheneia_apologistika;
+        const expectedDeductible = reducesPay && !excluded ? scenario.absence / 60 : reducesPay ? row.ores_apoysias_apologistika : scenario.deductible;
         assert.equal(numbers.dailyNumber(projected, 'ores_ergasias_apologistika'), expectedPaid, scenario.name);
         assert.equal(numbers.dailyNumber(projected, 'ores_apoysias_apologistika'), expectedDeductible, scenario.name);
         assert.deepEqual(row, before);
@@ -444,15 +445,15 @@ test('legacy payable reaches daily and weekly totals, Excel, PDF and downstream 
             row, hours: calculated.hours, payable: calculated.payable }) };
         const report = reports.buildEmploymentReviewReportProjection({ rows: [projected],
             metadata: { companyName: 'Συνθετική εταιρεία', periodStart: '2026-10-01', periodEnd: '2026-10-31' } });
-        const expected = reducesPay ? 478 / 60 : 8, absence = reducesPay ? 0.03 : 0;
+        const expected = reducesPay ? 478 / 60 : 8, absence = reducesPay ? 2 / 60 : 0;
         assert.equal(numbers.dailyNumber(projected, 'ores_ergasias_apologistika'), expected);
         assert.ok(Math.abs(report.summary.totals.ores_ergasias_apologistika - expected) < 0.0051);
-        assert.equal(report.summary.totals.ores_apoysias_apologistika, absence);
+        assert.equal(report.summary.totals.ores_apoysias_apologistika, Number(absence.toFixed(2)));
         assert.ok(Math.abs(report.employees[0].totals.ores_ergasias_apologistika - expected) < 0.0051);
         assert.ok(Math.abs(report.employees[0].weeks[0].totals.ores_ergasias_apologistika - expected) < 0.0051);
         const sheet = reports.buildEmploymentReviewWorkbook(report).getWorksheet('ΗΜΕΡΗΣΙΑ ΣΤΟΙΧΕΙΑ');
         assert.ok(Math.abs(sheet.getRow(2).getCell(7).value - expected) < 0.0051);
-        assert.equal(sheet.getRow(2).getCell(8).value, absence);
+        assert.equal(sheet.getRow(2).getCell(8).value, Number(absence.toFixed(2)));
         const detector = await require('../kinhseis/phaseDetectorService').detectPayrollPhasesForDateRange({
             team: row.team, company_kod: row.company_kod, kodikos: row.kodikos,
             apo: row.hmeromhnia, eos: row.hmeromhnia, asOfDate: '2026-10-31',
@@ -501,7 +502,7 @@ test('frozen corrective calculation uses only captured payable policy and preser
         if (legacy && reducesPay === undefined) assert.equal(Object.hasOwn(compensation, 'payable'), false);
         else if (reducesPay !== undefined) {
             assert.equal(compensation.payable.payableMinutes, reducesPay ? compensation.payable.actualHours * 60 : 480);
-            assert.equal(compensation.payable.deductibleAbsenceHours, reducesPay ? 0.03 : 0);
+            assert.equal(compensation.payable.deductibleAbsenceHours, reducesPay ? 2 / 60 : 0);
         }
         if (legacy) {
             assert.equal(compensation.status, 'LEGACY_FALLBACK_ASSUMED');

@@ -913,7 +913,7 @@ function analyzeWeeklyRepoTransferSinglePairInternal(input = {}, options = {}) {
     );
     const preTransferFacts = rows.map((row) => resolveDailyActualWorkFacts(row));
     const unresolvedSinglePunch = rows.some((row) =>
-        row.orphan_card_resolution?.status !== 'HR_APPROVED' &&
+        !require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(row) &&
         resolveCardPairVerification(row).unresolvedPairs.some((pair) =>
             [CARD_PAIR_STATE.START_ONLY, CARD_PAIR_STATE.END_ONLY].includes(pair.state)));
     if (unresolvedSinglePunch) {

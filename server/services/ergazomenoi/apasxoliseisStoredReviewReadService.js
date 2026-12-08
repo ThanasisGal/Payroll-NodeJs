@@ -90,7 +90,8 @@ function projectStoredFrozenReview({ snapshot, scope, kodikos = '', from = scope
         return { ...frozenProfileFields(row), employee_id: employeeId || null,
             eponymo: employee.eponymo || '', onoma: employee.onoma || '',
             employeeName: `${employee.eponymo || ''} ${employee.onoma || ''}`.trim(),
-            exportYpokatasthma: row.ypokatasthma || scope.ypokatasthma, ...row };
+            exportYpokatasthma: row.ypokatasthma || scope.ypokatasthma, ...row,
+            period_finalized: true };
     };
     const rows = frozen.daily_results.filter(row => inScope(row) && dateKeyUtc(row.hmeromhnia) >= dateKeyUtc(from) &&
         dateKeyUtc(row.hmeromhnia) <= dateKeyUtc(to)).map(decorate);
