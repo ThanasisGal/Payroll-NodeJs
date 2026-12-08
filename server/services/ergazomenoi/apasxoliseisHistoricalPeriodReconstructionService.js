@@ -22,9 +22,9 @@ const { buildNoCardsDisplayContext } =
     require('./apasxoliseisWeeklyRepoTransferAuthoritativeContextService');
 
 const FINGERPRINT_VERSION = 'HISTORICAL_PERIOD_FACTS_V1';
-// Hiring snapshots now establish historical terms, including break/flexibility.
+// Legacy fallback now retains the calculated payable result (PR #450).
 // This identifies calculation semantics, independently of execution counters.
-const EMPLOYMENT_CALCULATION_SEMANTICS_VERSION = 'employment-calculation-semantics:v5';
+const EMPLOYMENT_CALCULATION_SEMANTICS_VERSION = 'employment-calculation-semantics:v6';
 const SOURCE_FIELDS = Object.freeze([
     'team', 'company_kod', 'ypokatasthma', 'kodikos', 'hmeromhnia',
     'kathgoria_ergasias', 'apo_ora_01', 'eos_ora_01', 'apo_ora_02', 'eos_ora_02',

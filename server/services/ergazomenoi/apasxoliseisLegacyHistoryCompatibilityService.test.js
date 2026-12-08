@@ -510,3 +510,142 @@ test('frozen corrective calculation uses only captured payable policy and preser
         assert.deepEqual({ baselineSnapshot, frozenRows }, before);
     }
 });
+
+function semanticsStore(initial) {
+    let record = structuredClone(initial);
+    const audits = [];
+    let writes = 0;
+    const matches = filter => Object.entries(filter).every(([key, value]) => {
+        if (key === '$or') return value.some(matches);
+        if (value && value.$exists !== undefined) return (record[key] !== undefined) === value.$exists;
+        if (value && Array.isArray(value.$in)) return value.$in.includes(record[key] ?? null);
+        if (value instanceof Date) return +new Date(record[key]) === +value;
+        return String(record[key] ?? '') === String(value ?? '');
+    });
+    return { get record() { return record; }, get writes() { return writes; }, audits,
+        model: {
+            findOne(filter) { return { session() { return this; },
+                async lean() { return matches(filter) ? structuredClone(record) : null; } }; },
+            async findOneAndUpdate(filter, update) {
+                if (!matches(filter)) return null;
+                writes += 1;
+                Object.assign(record, structuredClone(update.$set || {}));
+                for (const [field, value] of Object.entries(update.$inc || {})) record[field] = (record[field] || 0) + value;
+                return structuredClone(record);
+            }
+        }, audit: { async create(values) { audits.push(...structuredClone(values)); } }
+    };
+}
+
+async function semanticsFixture() {
+    const H = require('./apasxoliseisHistoricalPeriodReconstructionService');
+    const scope = { team: 'SYNTHETIC', company_kod: 'SYNTHETIC', ypokatasthma: '0000',
+        period_start: new Date('2026-10-01'), period_end: new Date('2026-10-31') };
+    const rows = ['2026-09-29', '2026-10-06', '2026-10-17', '2026-10-28'].map((date, index) =>
+        payableDay({ _id: 'synthetic-semantics-' + index, hmeromhnia: new Date(date),
+            ...(index > 1 ? { adeia_apologistika: true, kathgoria_adeias_apologistika: 'ΑΔΚΑΝ' } : {}) }));
+    const sourceModel = { find(filter) {
+        return { select() { return this; }, sort() { return this; }, session() { return this; },
+            async lean() { return structuredClone(rows.filter(row => row.hmeromhnia >= filter.hmeromhnia.$gte &&
+                row.hmeromhnia <= filter.hmeromhnia.$lte)); } };
+    } };
+    const calculate = options => H.calculateHistoricalFingerprints({ scope, ...options,
+        prodhlomenaModel: sourceModel, models: { companyModel: { findOne() {
+            return { select() { return this; }, session() { return this; },
+                async lean() { return { apoysies_meionoyn_apodoxes: false }; } };
+        } } }, holidayDependencyResolver: async () => ({ fingerprint: 'synthetic-holiday', legacy_compatible: true }) });
+    const current = await calculate();
+    const oldDependency = H.fingerprintRows(rows.filter(row => row.hmeromhnia < scope.period_start), H.DEPENDENCY_FIELDS,
+        { calculationSemanticsVersion: 'employment-calculation-semantics:v5' });
+    const old = { ...current, dependency_fingerprint: require('node:crypto').createHash('sha256')
+        .update(JSON.stringify([oldDependency, false])).digest('hex') };
+    const record = { ...scope, status: 'OPEN', version: 10, active_calculation_id: '',
+        historical_reconstruction_status: 'COMPLETED', historical_reconstruction_version: 3,
+        historical_reconstruction_pending_version: 0,
+        historical_source_fingerprint: old.source_fingerprint,
+        historical_dependency_fingerprint: old.dependency_fingerprint,
+        historical_holiday_dependency_fingerprint: old.holiday_dependency_fingerprint,
+        historical_result_fingerprint: old.result_fingerprint };
+    const command = { scope, session: { userRole: 'HR', userId: '507f1f77bcf86cd799439011', userName: 'Synthetic HR' },
+        reason: 'Payable calculation semantics v6', requestId: 'synthetic-semantics-v6-001', confirmation: true,
+        now: new Date('2026-12-08'), transactionRunner: work => work({ inTransaction: () => true }),
+        fingerprintResolver: calculate };
+    return { H, scope, rows, record, old, current, calculate, command };
+}
+
+test('v6 enables explicit v3 reassessment and successful v4 stays CURRENT without changing HR facts', async () => {
+    const f = await semanticsFixture(), P = require('./apasxoliseisPeriodControlService');
+    assert.equal(f.H.EMPLOYMENT_CALCULATION_SEMANTICS_VERSION, 'employment-calculation-semantics:v6');
+    const before = structuredClone({ record: f.record, rows: f.rows });
+    const project = (record, fingerprints) => P.projectPeriodControl({ scope: f.scope, record,
+        dependencyFingerprint: fingerprints.dependency_fingerprint, now: f.command.now });
+    assert.equal(project(f.record, f.old).can_historical_reassess, false);
+    assert.equal(project(f.record, f.current).effective_mode, 'HISTORICAL_RECONSTRUCTION_STALE');
+    assert.equal(project(f.record, f.current).can_historical_reassess, true);
+    assert.deepEqual({ record: f.record, rows: f.rows }, before);
+    const s = semanticsStore(f.record);
+    assert.equal(s.writes, 0);
+    const command = { ...f.command, periodControlModel: s.model, auditModel: s.audit };
+    const authorization = await f.H.authorizeHistoricalReconstruction(command);
+    assert.equal(authorization.record.historical_reconstruction_pending_version, 4);
+    assert.equal(s.record.historical_dependency_fingerprint, f.old.dependency_fingerprint);
+    const owner = await P.acquirePeriodCalculationOwnership({ ...command,
+        calculationId: 'synthetic-calculation-v4', historicalRequestId: f.command.requestId,
+        indexGuard: async () => ({ ready: true }) });
+    const completed = await f.H.completeHistoricalReconstruction({ ...command,
+        calculationId: owner.calculationId, requestId: f.command.requestId });
+    assert.equal(completed.record.historical_reconstruction_version, 4);
+    assert.equal(completed.record.historical_reconstruction_pending_version, 0);
+    await P.releasePeriodCalculationOwnership({ ...command,
+        calculationId: owner.calculationId, successful: true, indexGuard: async () => ({ ready: true }) });
+    const fresh = await f.calculate();
+    assert.equal(project(s.record, fresh).dependency_status, 'CURRENT');
+    assert.equal(project(s.record, fresh).can_historical_reassess, false);
+    const writes = s.writes;
+    await assert.rejects(f.H.authorizeHistoricalReconstruction({ ...command,
+        requestId: 'synthetic-semantics-v6-second' }), { code: 'HISTORICAL_RECONSTRUCTION_DEPENDENCY_CURRENT' });
+    assert.equal(s.writes, writes);
+    assert.deepEqual(f.rows, before.rows);
+    assert.deepEqual(f.rows.slice(2).map(row => row.kathgoria_adeias_apologistika), ['ΑΔΚΑΝ', 'ΑΔΚΑΝ']);
+});
+
+test('v6 never authorizes locked, finalized, frozen or active periods or bypasses actor confirmation', async () => {
+    const f = await semanticsFixture(), P = require('./apasxoliseisPeriodControlService');
+    const cases = [
+        { patch: { status: 'LOCKED' }, code: 'PERIOD_CONTROL_LOCKED' },
+        { patch: { status: 'FINALIZED', frozen_snapshot_id: 'synthetic-frozen' }, code: 'PERIOD_CONTROL_FINALIZED' },
+        { patch: { frozen_snapshot_id: 'synthetic-frozen' }, code: 'PERIOD_CONTROL_FINALIZED' },
+        { patch: { active_calculation_id: 'synthetic-running' }, code: 'PERIOD_CONTROL_CALCULATION_IN_PROGRESS' },
+        { patch: {}, command: { confirmation: false }, code: 'HISTORICAL_RECONSTRUCTION_CONFIRMATION_REQUIRED' },
+        { patch: {}, command: { session: { ...f.command.session, userRole: 'U' } }, code: 'CRITICAL_EMPLOYMENT_DECISION_NOT_AUTHORIZED' }
+    ];
+    for (const scenario of cases) {
+        const initial = { ...f.record, ...scenario.patch }, s = semanticsStore(initial);
+        await assert.rejects(f.H.authorizeHistoricalReconstruction({ ...f.command,
+            ...scenario.command, periodControlModel: s.model, auditModel: s.audit }), { code: scenario.code });
+        assert.equal(s.writes, 0); assert.deepEqual(s.audits, []); assert.deepEqual(s.record, initial);
+        if (['FINALIZED', 'LOCKED'].includes(initial.status)) {
+            assert.equal(P.projectPeriodControl({ scope: f.scope, record: initial,
+                dependencyFingerprint: f.current.dependency_fingerprint, now: f.command.now }).can_historical_reassess, false);
+        }
+    }
+});
+
+test('v6 preserves September to October dependencies and ignores payable-only output additions', async () => {
+    const f = await semanticsFixture();
+    assert.equal(f.current.dependency_window_start.toISOString().slice(0, 10), '2026-09-28');
+    assert.equal(f.current.dependency_window_end.toISOString().slice(0, 10), '2026-09-30');
+    const before = structuredClone(f.rows);
+    f.rows[0].compensation_breakdown_apologistika = { status: 'LEGACY_FALLBACK_ASSUMED',
+        payable: { policyVersion: 'payable-absence:v2', payableHours: 8, deductibleAbsenceHours: 0 } };
+    const payableOnly = await f.calculate();
+    assert.deepEqual(payableOnly, f.current);
+    f.rows[0].repo_apologistika = true;
+    const changed = await f.calculate();
+    assert.notEqual(changed.dependency_fingerprint, f.current.dependency_fingerprint);
+    assert.equal(changed.source_fingerprint, f.current.source_fingerprint);
+    assert.equal(changed.result_fingerprint, f.current.result_fingerprint);
+    Object.assign(f.rows[0], before[0]); delete f.rows[0].compensation_breakdown_apologistika;
+    assert.deepEqual(await f.calculate(), f.current);
+    assert.deepEqual(f.rows, before);
+});
