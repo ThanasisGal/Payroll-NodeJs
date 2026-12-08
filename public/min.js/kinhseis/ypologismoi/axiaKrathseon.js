@@ -1,1 +1,1 @@
-async function ypologismosAxiasKrathseon(c){}
+async function ypologismosAxiasKrathseon(T){}
