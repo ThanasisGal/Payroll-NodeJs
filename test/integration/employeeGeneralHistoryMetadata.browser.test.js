@@ -47,7 +47,7 @@ test('Chromium: κρυφή κεντρική αντιστοίχιση, ασφαλ
                     hidden:rect.width === 0 && rect.height === 0,calls,result,script:window.unexpectedScript === true,
                     mainWidth:main.width,viewport:innerWidth};
             });
-            assert.equal(state.count,91);
+            assert.equal(state.count,96);
             assert.equal(state.value,employee.stoixeio_symbashs_02);
             assert.equal(state.script,false);
             assert.equal(state.hidden,true);
