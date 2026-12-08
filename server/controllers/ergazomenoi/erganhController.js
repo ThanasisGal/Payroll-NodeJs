@@ -1679,7 +1679,7 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
         () => ApasxolhseisPeriodFactsModel.find({ ...base, apo: mongoose.trusted({ $lte: scope.period_end }), eos: mongoose.trusted({ $gte: scope.period_start }) }).sort({ kodikos: 1, apo: 1 }).session(dbSession).lean(),
         () => ApasxoliseisCompanyPolicyRuleModel.find({ team: scope.team, company_kod: scope.company_kod }).sort({ policy_code: 1, effective_from: 1 }).session(dbSession).lean(),
         () => CompaniesModel.findOne({ _id: scope.company_kod, team: scope.team }).select(
-            'elegxos_ypopta_mikron_diastimaton_kartas ' +
+            'apoysies_meionoyn_apodoxes elegxos_ypopta_mikron_diastimaton_kartas ' +
             'poly_mikro_diastima_kartas_eos_lepta mikro_diastima_kartas_eos_lepta ' +
             'mikro_diastima_kartas_max_pososto_programmatos ' +
             'mikro_diastima_kartas_elaxistos_xronos_pou_leipei_apo_programma_se_lepta').session(dbSession).lean()
@@ -7205,6 +7205,10 @@ function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, froz
         eosDate: new Date(`${plannedEnd}T00:00:00.000Z`), employees: [employee],
         rows: firstStageRows, istorikoRowsByKodikos: new Map([[String(employeeKodikos), historyRows]]),
         companyPolicyRules: baselineSnapshot.policy_context?.rules || [], postCheckArgiesDateSet: argiesDateSet,
+        companySettings: baselineSnapshot.policy_context?.suspicious_short_card_policy || {},
+        // Recalculate from the frozen policy only; never assume today's company setting.
+        resolveWorkMinutes: typeof baselineSnapshot.policy_context?.suspicious_short_card_policy
+            ?.apoysies_meionoyn_apodoxes === 'boolean' ? getPayrollDailyWorkMinutes : undefined,
         noCardsDisplayContext: {}, appliedProtectionContext: protectionContext,
         appliedProtectionReasonsByWeek: new Map(),
         canonicalDecisionsByWeek: groupWeeklyCanonicalDecisions(baselineSnapshot.canonical_decisions || []),

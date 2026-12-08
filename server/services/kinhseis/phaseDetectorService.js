@@ -1062,6 +1062,7 @@ function buildPhaseFromDays(days, index, employee, kartaErgasias) {
             repo_apologistika: day.repo_apologistika,
             isRepoDay: day.isRepoDay,
             absenceHours: day.absenceHours,
+            deductibleAbsenceHours: day.deductibleAbsenceHours ?? day.absenceHours,
             nightHours: day.nightHours,
             holidayHours: day.holidayHours,
             yperergasiaHours: day.yperergasiaHours,
