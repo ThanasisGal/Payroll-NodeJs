@@ -1391,6 +1391,7 @@ jobs:
           # native dependency; keep the application's postinstall disabled.
           npm rebuild libxmljs2 --ignore-scripts=false
           node --test server/services/ergazomenoi/payroll114.functional.test.js server/services/ergazomenoi/payroll114.corrective.test.js
+          git fetch --no-tags --depth=1 origin 222f3184fe27101a2013ffe96b4afd09ffd07812
           node --test server/controllers/ergazomenoi/erganhController.breakPolicy.test.js server/services/ergazomenoi/apasxoliseisApprovedHourlyLeaveService.test.js server/services/ergazomenoi/apasxoliseisApprovedTimeShiftService.test.js server/services/ergazomenoi/apasxoliseisCanonicalDailyClassificationWriterService.test.js server/services/ergazomenoi/apasxoliseisJune2026Employee0004Acceptance.test.js
           node --test server/controllers/ergazomenoi/erganhScheduleDownloadDiagnostics.test.js
           node --test server/controllers/ergazomenoi/erganhImportHistoryBoundary.test.js server/controllers/ergazomenoi/erganhCardsDownloadDiagnostics.test.js server/controllers/ergazomenoi/erganhImportCompanyScope.test.js server/services/ergazomenoi/employeeWorkWriteFenceService.test.js
