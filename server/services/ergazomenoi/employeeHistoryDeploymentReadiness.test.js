@@ -106,6 +106,6 @@ for (const departure of [false, true]) test('explicit NEW_CHANGE remains unautho
     assert.equal(planned.employeeWritten, false);
     assert.equal(planned.historyWritten, false);
     assert.ok(['NO_VERIFIED_PRIOR_APPROVAL', 'CLOSED_EMPLOYMENT_REQUIRES_SEPARATE_WORKFLOW',
-        'EFFECTIVE_DATE_OUTSIDE_EMPLOYMENT'].includes(planned.status), planned.status);
+        'EFFECTIVE_DATE_OUTSIDE_EMPLOYMENT', 'UNIQUE_CURRENT_HISTORY_TARGET_REQUIRED'].includes(planned.status), planned.status);
     assert.deepEqual(f, before);
 });

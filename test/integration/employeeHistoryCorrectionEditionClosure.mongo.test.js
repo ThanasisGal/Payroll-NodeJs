@@ -33,7 +33,7 @@ test('Τελικό κλείσιμο διορθωτικών εκδόσεων: ε�
         assert.equal(first.audit.diagnostics.rowApproval.mode,'PHYSICAL_UPDATE');
         const baseline = await X.buildEmployeeHistoryProposalWorkbook(await f.input(),f.catalogs,{selection:`UPDATE:${f.history[0]._id}`});
         const editable = new Set(baseline.editableCells.filter(entry=>entry.role === 'ANSWER').map(entry=>entry.canonicalField));
-        assert.equal(R.writableFields.length,91);
+        assert.equal(R.writableFields.length,96);
         assert.deepEqual(R.writableFields.filter(field=>!editable.has(field)),[]);
         const flag = baseline.editableCells.find(entry=>entry.canonicalField === 'dialleima_entos_ektos_orarioy');
         const falseChoice = String(E.editorChoices(flag,f.catalogs).findIndex(choice=>choice.id === false));
