@@ -866,10 +866,8 @@ jobs:
             "server/utils/ergazomenoi/employmentHistoryCoverage.test.js"
             "server/services/ergazomenoi/apasxoliseisStoredReviewReadService.test.js"
             "server/services/ergazomenoi/apasxoliseisLegacyHistoryCompatibilityService.test.js"
-            "server/services/ergazomenoi/payroll114.functional.test.js"
             "server/services/ergazomenoi/payroll114.historySave.test.js"
             "server/services/ergazomenoi/payroll114.submissions.test.js"
-            "server/services/ergazomenoi/payroll114.corrective.test.js"
             "server/services/ergazomenoi/payroll114.results.test.js"
             "server/controllers/ergazomenoi/erganhController.legacyHistoryCompatibility.http.test.js"
             "server/controllers/ergazomenoi/erganhController.legacyHistoryFinalClosure.http.test.js"
@@ -1392,6 +1390,7 @@ jobs:
           # The real controller imports XML generators. Build only their existing
           # native dependency; keep the application's postinstall disabled.
           npm rebuild libxmljs2 --ignore-scripts=false
+          node --test server/services/ergazomenoi/payroll114.functional.test.js server/services/ergazomenoi/payroll114.corrective.test.js
           node --test server/controllers/ergazomenoi/erganhScheduleDownloadDiagnostics.test.js
           node --test server/controllers/ergazomenoi/erganhImportHistoryBoundary.test.js server/controllers/ergazomenoi/erganhCardsDownloadDiagnostics.test.js server/controllers/ergazomenoi/erganhImportCompanyScope.test.js server/services/ergazomenoi/employeeWorkWriteFenceService.test.js
           node --test server/controllers/ergazomenoi/erganhController.legacyDailyEmploymentType.test.js
