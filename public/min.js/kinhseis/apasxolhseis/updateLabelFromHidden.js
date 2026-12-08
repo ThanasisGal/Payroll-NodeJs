@@ -1,1 +1,1 @@
-function updateLabelsFromHidden(o,E){const a=document['getElementById'](o)['value'];E['forEach'](g=>{document['getElementById'](g)['textContent']=a;});}
+function updateLabelsFromHidden(x,U){const v=document['getElementById'](x)['value'];U['forEach'](j=>{document['getElementById'](j)['textContent']=v;});}

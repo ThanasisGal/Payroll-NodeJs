@@ -1,1 +1,1 @@
-function convertNumberLocaleToFloat(H,N){return parseFloat(H['replace'](',','.'))['toFixed'](N);}
+function convertNumberLocaleToFloat(j,Q){return parseFloat(j['replace'](',','.'))['toFixed'](Q);}
