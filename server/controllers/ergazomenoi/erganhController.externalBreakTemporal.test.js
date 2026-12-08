@@ -23,13 +23,14 @@ test('controller counts only exact worked minutes; no second subtraction for HR-
     assert.equal(hooks.getPayrollDailyWorkMinutes(row, employee), 480);
     const approved = { ...row, cards_eos_ora_01: '',
         apo_ora_01_apologistika: '23:00', eos_ora_01_apologistika: '07:30',
-        orphan_card_resolution: { status: 'HR_APPROVED' } };
+        orphan_card_resolution: { status: 'HR_APPROVED',policy_version:'orphan-card-continuous:v1',
+            orphan_type:'START_ONLY',approved_interval:{start:'23:00',end:'07:30'} } };
     assert.equal(hooks.getPayrollDailyWorkMinutes(approved, employee), 480);
     const result = hooks.buildApprovedOrphanDailyDerivedUpdate({ row: approved,
         effectiveEmployee: employee, argiesDateSet: new Set(),
-        approvedOrphanResolution: { approvedUpdates: {
-            apo_ora_01_apologistika: '23:00', eos_ora_01_apologistika: '07:30'
-        } } }).derivedUpdate;
+        approvedOrphanResolution: require('../../services/ergazomenoi/apasxoliseisOrphanCardResolutionService')
+            .resolveOrphanCardResolution({row:approved,contextRows:[approved],effectiveEmployee:employee,
+                manualInterval:{start:'23:00',end:'07:30'},riskAcknowledged:true}) }).derivedUpdate;
     assert.equal(result.ores_ergasias_apologistika, 8);
     assert.equal(result.ores_nyxtas_apologistika, 6.5);
     assert.equal(result.ores_argion_prosayxhsh_apologistika, 1);
