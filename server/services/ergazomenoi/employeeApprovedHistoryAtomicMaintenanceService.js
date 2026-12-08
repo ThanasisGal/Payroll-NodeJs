@@ -366,6 +366,7 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         } finally { stopState(); }
     }
     async function prepare(input, request, session, options = {}) {
+        const approvalEvidence = hash(input.approvedHistoryDecisions);
         let inspected, inspectionProof;
         if (options.allowMissing && !options.correctionEdition) {
             inspected = decide(input, request, null, { ...options, inspectOnly:true });
@@ -392,6 +393,8 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             ? null : day(original[C.END]) };
         const protection = await SaveTiming.measure('preparation.period_protection', () =>
             d.periodProtection({ input, period, session, dependencies: d, preserveOriginal: true }));
+        if (approvalEvidence !== hash(input.approvedHistoryDecisions))
+            throw blocked('APPROVAL_EVIDENCE_CHANGED');
         // Keep the completed pure inspection only while its FULL typed evidence
         // and request are unchanged. This is call-local, never a request cache.
         // Period protection is still freshly read and checked; commit retains

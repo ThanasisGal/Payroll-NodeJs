@@ -218,7 +218,8 @@ const approvedStartOnly = { ...safeStartOnly,
     apo_ora_01_apologistika: '09:00', eos_ora_01_apologistika: '17:00',
     ores_ergasias_apologistika: 8,
     orphan_card_resolution: { status: 'HR_APPROVED',
-        policy_version: 'orphan-card-continuous:v1' } };
+        policy_version: 'orphan-card-continuous:v1',orphan_type:'START_ONLY',
+        approved_interval:{start:'09:00',end:'17:00'} } };
 const approvedOrphan = resolve(weekWith(
     repoRow(DATES[2], true), possibleLeaveRow(DATES[3]), approvedStartOnly
 ));
