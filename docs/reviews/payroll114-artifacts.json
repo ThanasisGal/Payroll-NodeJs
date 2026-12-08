@@ -3,6 +3,18 @@
   "procedure": "Changed browser assets only; same Terser, CSP-safe obfuscator and clean-css parameters as deploy-ubuntu.sh. No deployment commands executed.",
   "artifacts": [
     {
+      "path": "build/ergazomenoi/genika/istorikoTable.min.js",
+      "sha256": "6d08e912e3bd193e2e385acdbb960e04c278472b151bc3e04221a0ef22dd5b64",
+      "source": "public/js/ergazomenoi/genika/istorikoTable.js",
+      "source_sha256": "20f0ccbab11202cba53378145fb56c3f8f295009a210eef6950a79682992471f"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/genika/istorikoTable.js",
+      "sha256": "d2a1b3c599f6f47f0fd6b3295d4b42af2fe174354dc5a11483f1aa6ee74cf345",
+      "source": "public/js/ergazomenoi/genika/istorikoTable.js",
+      "source_sha256": "20f0ccbab11202cba53378145fb56c3f8f295009a210eef6950a79682992471f"
+    },
+    {
       "path": "build/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.min.js",
       "sha256": "cb5c9904a7ff3745ac363062518d28343c4515a61165d9f951466402c9362e40",
       "source": "public/js/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.js",
