@@ -398,7 +398,11 @@ function buildWeeklyRepoPostCheckWritePlan({
                         ? buildLegacyFallbackCompensation({ profile: { ...dailyProfile,
                             assumed_work_terms: dailyProfile.assumed_work_terms || effectiveProfile.assumed_work_terms },
                             row: { ...row, ...update },
-                            hours: compensationBreakdown.hours }) : compensationBreakdown;
+                            hours: compensationBreakdown.hours,
+                            payable: Number.isFinite(exactWorkMinutes) &&
+                                exactWorkMinutes >= 0 && Number.isFinite(exactAbsenceMinutes) &&
+                                exactAbsenceMinutes >= 0
+                                ? compensationBreakdown.payable : null }) : compensationBreakdown;
                 if (compensationBreakdown.status === 'READY') compensationBreakdowns.ready += 1;
                 else compensationBreakdowns.needsHrDecision += 1;
                 if (compensationBreakdown.warnings.some((warning) => String(warning).startsWith('REJECTED_'))) {

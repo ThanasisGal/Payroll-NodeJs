@@ -290,3 +290,223 @@ test('temporary assumptions within a week do not invent a change to verified wor
     assert.equal(result.effectiveProfile.legacy_fallback_status, 'LEGACY_FALLBACK_ASSUMED');
     assert.equal(result.effectiveProfile.history_terms_unavailable, true);
 });
+
+function payableDay(extra = {}) {
+    return { _id: '507f1f77bcf86cd799439088', team: 'SYNTHETIC', company_kod: 'SYNTHETIC',
+        ypokatasthma: '0000', kodikos: 'SYNTHETIC', hmeromhnia: '2026-10-06',
+        kathgoria_ergasias: 'ΕΡΓ', kathgoria_ergasias_apologistika: 'ΕΡΓ',
+        apo_ora_01: '10:00', eos_ora_01: '18:00', ores_ergasias: 8,
+        cards_apo_ora_01: '09:56', cards_eos_ora_01: '17:54', cards_ores_ergasias: 478 / 60,
+        apo_ora_01_apologistika: '09:56', eos_ora_01_apologistika: '17:54',
+        ores_ergasias_apologistika: 478 / 60, ores_pragmatikhs_ergasias_apologistika: 478 / 60,
+        ores_apoysias_apologistika: 0.03, repo: false, repo_apologistika: false,
+        adeia: false, adeia_apologistika: false, astheneia: false, astheneia_apologistika: false,
+        apousia_apologistika: false, ...extra };
+}
+
+function payableProfile(legacy = false) {
+    const terms = { hmeres_ergasias_ebdomadas: 5, ores_ergasias_ebdomadas: 40,
+        mo_oron_hmerhsias_ergasias: 8, kathestos_apasxolhshs: '0', typos_apasxolhshs: '0',
+        typos_ebdomadas: '5HMERH', dialleima_se_lepta: 0, evelikth_proselefsh: 0,
+        typos_ergazomenon: 'Μ', pragmatikoOromisthio: 10, nomimoOromisthio: 8 };
+    return legacy ? { ...terms, source: 'LEGACY_FALLBACK_ASSUMED',
+        legacy_fallback_status: 'LEGACY_FALLBACK_ASSUMED', history_terms_unavailable: true,
+        assumed_work_terms: { ...terms }, pragmatikoOromisthio: null, nomimoOromisthio: null,
+        history_warning: { diagnostics: [{ code: 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED' }] } } : terms;
+}
+
+function payableWeeklyPlan(row, reducesPay, legacy = false, resolveWorkMinutes = () => 478) {
+    const effective = payableProfile(legacy);
+    return require('./apasxoliseisWeeklyPostCheckWritePlanService').buildWeeklyRepoPostCheckWritePlan({
+        sessionTeam: row.team, companyId: row.company_kod, apoDate: new Date(row.hmeromhnia),
+        eosDate: new Date(row.hmeromhnia), rows: [row],
+        employees: [{ ...effective, kodikos: row.kodikos, ypokatasthma: row.ypokatasthma,
+            hmeromhnia_proslhpshs: new Date('2026-01-01') }],
+        resolveProfileForDate: () => effective, companySettings: { apoysies_meionoyn_apodoxes: reducesPay },
+        resolveWorkMinutes, appliedProtectionContext: { entriesByRowId: {} },
+        buildWeeklyIllegalOvertimeUpdate: () => { throw new Error('Unexpected overtime in payable fixture'); }
+    });
+}
+
+for (const reducesPay of [false, true]) for (const legacy of [false, true]) {
+    test(`fresh payable survives weekly calculation: reducesPay=${reducesPay}, legacy=${legacy}`, () => {
+        const row = payableDay(), before = structuredClone(row);
+        const result = payableWeeklyPlan(row, reducesPay, legacy);
+        const update = result.bulkOps.find(op => String(op.updateOne.filter._id) === row._id).updateOne.update.$set;
+        const compensation = update.compensation_breakdown_apologistika;
+        assert.equal(compensation.payable.payableHours, reducesPay ? 478 / 60 : 8);
+        assert.equal(compensation.payable.deductibleAbsenceHours, reducesPay ? 0.03 : 0);
+        assert.equal(compensation.hours.actualWorkHours, 478 / 60);
+        if (legacy) {
+            assert.equal(compensation.status, 'LEGACY_FALLBACK_ASSUMED');
+            assert.equal(compensation.history_terms_unavailable, true);
+            assert.equal(compensation.all_results_documented, false);
+            assert.equal(compensation.rates.paidHourlyRate, null);
+            assert.equal(compensation.amounts.grossWorkAmount, null);
+        }
+        assert.deepEqual(row, before);
+    });
+}
+
+test('legacy wrapper accepts only an explicit complete fresh payable, never stale stored evidence', () => {
+    const { buildLegacyFallbackCompensation: wrap } = require('./apasxoliseisLegacyHistoryCompatibilityService');
+    const numbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+    const row = payableDay(), profile = payableProfile(true);
+    const payable = numbers.buildPayableResult(row, { companySettings: { apoysies_meionoyn_apodoxes: false },
+        actualWorkMinutes: 478, absenceMinutes: 2 });
+    const stale = { ...row, compensation_breakdown_apologistika: { payable } };
+    const before = structuredClone(stale);
+    for (const invalid of [undefined, null, {}, { ...payable, payableMinutes: null },
+        { ...payable, actualHours: NaN }, { ...payable, deductibleAbsenceHours: -1 }]) {
+        assert.equal(Object.hasOwn(wrap({ profile, row: stale, payable: invalid }), 'payable'), false);
+    }
+    const wrapped = wrap({ profile, row: stale, payable });
+    assert.equal(wrapped.payable, payable);
+    assert.deepEqual(wrapped.diagnostics, profile.history_warning.diagnostics);
+    assert.equal(wrapped.calculation_executed, true);
+    assert.equal(wrapped.all_results_documented, false);
+    assert.deepEqual(stale, before);
+    for (const resolveMinutes of [() => null, () => NaN, () => -1]) {
+        const plan = payableWeeklyPlan(stale, false, true, resolveMinutes);
+        assert.equal(Object.hasOwn(plan.bulkOps[0].updateOne.update.$set.compensation_breakdown_apologistika, 'payable'), false);
+    }
+});
+
+test('legacy compensation retains full absence, approved hourly leave, rest, leave and sickness semantics', () => {
+    const { buildDailyCompensationBreakdown: calculate } = require('./apasxoliseisDailyCompensationBreakdownService');
+    const { buildLegacyFallbackCompensation: wrap } = require('./apasxoliseisLegacyHistoryCompatibilityService');
+    const numbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+    const cases = [
+        { name: 'full HR absence', row: { apousia_apologistika: true, ores_ergasias_apologistika: 8,
+            ores_pragmatikhs_ergasias_apologistika: 0, ores_apoysias_apologistika: 8 }, minutes: 0, absence: 480, paid: 0, deductible: 8 },
+        { name: 'approved hourly leave with a residual shortage', row: { egkekrimenh_oroadeia_apologistika: true,
+            explicit_hourly_leave_hours: 1, egkekrimena_diastimata_oroadeias_apologistika: [{ apo_lepto: 720, eos_lepto: 780 }],
+            ores_ergasias_apologistika: 6, ores_pragmatikhs_ergasias_apologistika: 6,
+            ores_apoysias_apologistika: 1 }, minutes: 360, absence: 60, paid: 7, deductible: 0 },
+        ...[{ repo_apologistika: true }, { adeia_apologistika: true }, { astheneia_apologistika: true }]
+            .map((row, i) => ({ name: ['rest', 'leave', 'sickness'][i], row, minutes: 478, absence: 2,
+                paid: 478 / 60, deductible: 0.03 }))
+    ];
+    for (const scenario of cases) for (const reducesPay of [false, true]) {
+        const row = payableDay(scenario.row), before = structuredClone(row);
+        const calculated = calculate({ row, companySettings: { apoysies_meionoyn_apodoxes: reducesPay },
+            actualWorkMinutes: scenario.minutes, absenceMinutes: scenario.absence,
+            calculatedWorkHoursAuthoritative: true });
+        const wrapped = wrap({ profile: payableProfile(true), row, hours: calculated.hours, payable: calculated.payable });
+        const projected = { ...row, compensation_breakdown_apologistika: wrapped };
+        const expectedPaid = reducesPay && !row.apousia_apologistika ? row.ores_ergasias_apologistika : scenario.paid;
+        const expectedDeductible = reducesPay ? row.ores_apoysias_apologistika : scenario.deductible;
+        assert.equal(numbers.dailyNumber(projected, 'ores_ergasias_apologistika'), expectedPaid, scenario.name);
+        assert.equal(numbers.dailyNumber(projected, 'ores_apoysias_apologistika'), expectedDeductible, scenario.name);
+        assert.deepEqual(row, before);
+    }
+});
+
+test('locked HR and finalized stored rows retain their existing payable and classifications', () => {
+    const numbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+    const row = payableDay({ is_locked: true, adeia_apologistika: true, kathgoria_adeias_apologistika: 'ΑΔΚΑΝ' });
+    row.compensation_breakdown_apologistika = { payable: numbers.buildPayableResult(
+        payableDay(), { companySettings: { apoysies_meionoyn_apodoxes: true }, actualWorkMinutes: 478, absenceMinutes: 2 }) };
+    const before = structuredClone(row);
+    assert.deepEqual(payableWeeklyPlan(row, false, true).bulkOps, []);
+    assert.deepEqual(daily({ row, effectiveEmployee: payableProfile(true), operations,
+        argiesDateSet: new Set(), weeklyState: {} }).sanitizedUpdate, {});
+    assert.deepEqual(numbers.buildPayableResult(row, { companySettings: { apoysies_meionoyn_apodoxes: false } }),
+        row.compensation_breakdown_apologistika.payable);
+    assert.deepEqual(row, before);
+});
+
+test('daily preliminary legacy calculation cannot reuse payable from an earlier stored calculation', () => {
+    const numbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+    const row = payableDay();
+    row.compensation_breakdown_apologistika = { payable: numbers.buildPayableResult(row, {
+        companySettings: { apoysies_meionoyn_apodoxes: true }, actualWorkMinutes: 478, absenceMinutes: 2 }) };
+    const before = structuredClone(row);
+    const plan = daily({ row, effectiveEmployee: payableProfile(true), operations,
+        argiesDateSet: new Set(), weeklyState: {} });
+    assert.equal(Object.hasOwn(plan.sanitizedUpdate.compensation_breakdown_apologistika, 'payable'), false);
+    assert.equal(plan.sanitizedUpdate.compensation_breakdown_apologistika.status, 'LEGACY_FALLBACK_ASSUMED');
+    assert.deepEqual(row, before);
+});
+
+test('legacy payable reaches daily and weekly totals, Excel, PDF and downstream payroll unchanged', async () => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+    const { execFileSync } = require('node:child_process');
+    const reports = require('./apasxoliseisEmploymentReviewReportService');
+    const numbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+    const { buildDailyCompensationBreakdown: calculate } = require('./apasxoliseisDailyCompensationBreakdownService');
+    const { buildLegacyFallbackCompensation: wrap } = require('./apasxoliseisLegacyHistoryCompatibilityService');
+    for (const reducesPay of [false, true]) {
+        const row = payableDay(), before = structuredClone(row);
+        const calculated = calculate({ row, companySettings: { apoysies_meionoyn_apodoxes: reducesPay },
+            actualWorkMinutes: 478, absenceMinutes: 2, calculatedWorkHoursAuthoritative: true });
+        const projected = { ...row, compensation_breakdown_apologistika: wrap({ profile: payableProfile(true),
+            row, hours: calculated.hours, payable: calculated.payable }) };
+        const report = reports.buildEmploymentReviewReportProjection({ rows: [projected],
+            metadata: { companyName: 'Συνθετική εταιρεία', periodStart: '2026-10-01', periodEnd: '2026-10-31' } });
+        const expected = reducesPay ? 478 / 60 : 8, absence = reducesPay ? 0.03 : 0;
+        assert.equal(numbers.dailyNumber(projected, 'ores_ergasias_apologistika'), expected);
+        assert.ok(Math.abs(report.summary.totals.ores_ergasias_apologistika - expected) < 0.0051);
+        assert.equal(report.summary.totals.ores_apoysias_apologistika, absence);
+        assert.ok(Math.abs(report.employees[0].totals.ores_ergasias_apologistika - expected) < 0.0051);
+        assert.ok(Math.abs(report.employees[0].weeks[0].totals.ores_ergasias_apologistika - expected) < 0.0051);
+        const sheet = reports.buildEmploymentReviewWorkbook(report).getWorksheet('ΗΜΕΡΗΣΙΑ ΣΤΟΙΧΕΙΑ');
+        assert.ok(Math.abs(sheet.getRow(2).getCell(7).value - expected) < 0.0051);
+        assert.equal(sheet.getRow(2).getCell(8).value, absence);
+        const detector = await require('../kinhseis/phaseDetectorService').detectPayrollPhasesForDateRange({
+            team: row.team, company_kod: row.company_kod, kodikos: row.kodikos,
+            apo: row.hmeromhnia, eos: row.hmeromhnia, asOfDate: '2026-10-31',
+            preparedContext: { employee: { ...payableProfile(), kodikos: row.kodikos,
+                karta_ergasias: true, hmeromhnia_proslhpshs: '2020-01-01' },
+            contractStatusHistoryRows: [], workingTermsHistoryRows: [], rows: [projected] }
+        });
+        const payrollDay = detector.phases[0].daily[0];
+        assert.equal(payrollDay.payHours, expected);
+        assert.equal(payrollDay.absenceHours, row.ores_apoysias_apologistika);
+        assert.equal(payrollDay.deductibleAbsenceHours, absence);
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'payable-legacy-'));
+        try {
+            for (const dossier of [false, true]) {
+                const doc = reports.buildEmploymentReviewPdf(report, { dossier }), chunks = [];
+                doc.on('data', chunk => chunks.push(chunk));
+                const done = new Promise((resolve, reject) => { doc.on('end', resolve); doc.on('error', reject); });
+                doc.end(); await done;
+                const filename = path.join(folder, 'report.pdf'); fs.writeFileSync(filename, Buffer.concat(chunks));
+                const text = execFileSync('pdftotext', ['-layout', filename, '-'], { encoding: 'utf8' });
+                assert.match(text, reducesPay ? /7[.,]97/ : /8[.,]00/);
+            }
+        } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+        assert.deepEqual(row, before);
+    }
+});
+
+
+test('frozen corrective calculation uses only captured payable policy and preserves its baseline', () => {
+    const runFrozenWeek = require('../../controllers/ergazomenoi/erganhController')
+        .__orphanDailyCalculationTestHooks.runFrozenAuthoritativeEmploymentWeek;
+    for (const reducesPay of [false, true, undefined]) for (const legacy of [false, true]) {
+        const effective = payableProfile(legacy);
+        const row = payableDay({ kodikos: '0001', effective_profile_resolved: effective });
+        const frozenRows = [row];
+        const baselineSnapshot = { scope: { team: row.team, company_kod: row.company_kod,
+            ypokatasthma: row.ypokatasthma, period_start: row.hmeromhnia, period_end: row.hmeromhnia },
+            employees: [{ ...effective, kodikos: row.kodikos }], daily_results: frozenRows,
+            weekly_calculation_context: { profile_history: [], calendar_facts: [] },
+            policy_context: { rules: [], suspicious_short_card_policy:
+                reducesPay === undefined ? {} : { apoysies_meionoyn_apodoxes: reducesPay } } };
+        const before = structuredClone({ baselineSnapshot, frozenRows });
+        const result = runFrozenWeek({ employeeKodikos: row.kodikos,
+            weekStart: '2026-10-05', frozenRows, baselineSnapshot });
+        const compensation = result.correctedRows[0].compensation_breakdown_apologistika;
+        if (legacy && reducesPay === undefined) assert.equal(Object.hasOwn(compensation, 'payable'), false);
+        else if (reducesPay !== undefined) {
+            assert.equal(compensation.payable.payableMinutes, reducesPay ? compensation.payable.actualHours * 60 : 480);
+            assert.equal(compensation.payable.deductibleAbsenceHours, reducesPay ? 0.03 : 0);
+        }
+        if (legacy) {
+            assert.equal(compensation.status, 'LEGACY_FALLBACK_ASSUMED');
+            assert.equal(compensation.all_results_documented, false);
+        }
+        assert.deepEqual({ baselineSnapshot, frozenRows }, before);
+    }
+});

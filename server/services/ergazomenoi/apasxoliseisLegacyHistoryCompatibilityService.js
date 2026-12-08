@@ -130,8 +130,15 @@ function resolveErganiHistoryProfile({ date, history = [], employee = {}, resolv
     }
 }
 
-function buildLegacyFallbackCompensation({ profile, row, hours = null }) {
+function buildLegacyFallbackCompensation({ profile, row, hours = null, payable = null }) {
     const cards = resolveCardPairVerification(row);
+    // Only the caller's fresh, complete calculation may survive this wrapper.
+    // Never recover payable from the stored row: its inputs or policy may have changed.
+    const hasCalculatedPayable = payable?.policyVersion === 'payable-absence:v2' &&
+        typeof payable.reducesPay === 'boolean' &&
+        ['actualHours', 'actualAbsenceHours', 'paidAbsenceHours', 'payableMinutes',
+            'payableHours', 'deductibleAbsenceHours'].every(field =>
+            typeof payable[field] === 'number' && Number.isFinite(payable[field]) && payable[field] >= 0);
     return { status: LEGACY_FALLBACK_ASSUMED, legacy_fallback_status: LEGACY_FALLBACK_ASSUMED,
         calculation_executed: true, all_results_documented: false, history_terms_unavailable: true,
         assumed_work_terms: profile.assumed_work_terms || {},
@@ -139,6 +146,7 @@ function buildLegacyFallbackCompensation({ profile, row, hours = null }) {
         observed_card_minutes: cards.hasCompleteCardEvidence ? cards.verifiedMinutes : null,
         card_verification_status: cards.status,
         ...(hours ? { hours } : {}),
+        ...(hasCalculatedPayable ? { payable } : {}),
         rates: { paidHourlyRate: null, legalHourlyRate: null }, components: [],
         amounts: { baseActualWorkAmount: null, premiumTotalAmount: null, grossWorkAmount: null },
         total_amount: null, diagnostics: profile.history_warning?.diagnostics || [] };
