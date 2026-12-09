@@ -580,7 +580,9 @@ test('v6 enables explicit v3 reassessment and successful v4 stays CURRENT withou
     const before = structuredClone({ record: f.record, rows: f.rows });
     const project = (record, fingerprints) => P.projectPeriodControl({ scope: f.scope, record,
         dependencyFingerprint: fingerprints.dependency_fingerprint, now: f.command.now });
-    assert.equal(project(f.record, f.old).can_historical_reassess, false);
+    // CURRENT remains eligible for an explicit, impact-documented request;
+    // authorization without that evidence still rejects unchanged inputs.
+    assert.equal(project(f.record, f.old).can_historical_reassess, true);
     assert.equal(project(f.record, f.current).effective_mode, 'HISTORICAL_RECONSTRUCTION_STALE');
     assert.equal(project(f.record, f.current).can_historical_reassess, true);
     assert.deepEqual({ record: f.record, rows: f.rows }, before);
@@ -601,7 +603,7 @@ test('v6 enables explicit v3 reassessment and successful v4 stays CURRENT withou
         calculationId: owner.calculationId, successful: true, indexGuard: async () => ({ ready: true }) });
     const fresh = await f.calculate();
     assert.equal(project(s.record, fresh).dependency_status, 'CURRENT');
-    assert.equal(project(s.record, fresh).can_historical_reassess, false);
+    assert.equal(project(s.record, fresh).can_historical_reassess, true);
     const writes = s.writes;
     await assert.rejects(f.H.authorizeHistoricalReconstruction({ ...command,
         requestId: 'synthetic-semantics-v6-second' }), { code: 'HISTORICAL_RECONSTRUCTION_DEPENDENCY_CURRENT' });
