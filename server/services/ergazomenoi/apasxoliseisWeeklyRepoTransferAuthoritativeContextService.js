@@ -163,8 +163,9 @@ async function buildNoCardsDisplayContext({ team, companyId, etos, periodStart, 
         () => argiesModel.find(holidayFilter).select('hmeromhnia ypoxreotikh_argia leitoyrgia_etaireias perigrafh perigrafh_argias').lean());
     const companyFlags = getCompanyHolidayFlags(company);
     return { companyFlags, company_kodikos: resolvedCompanyKodikos,
-        companySettings: {apoysies_meionoyn_apodoxes:company.apoysies_meionoyn_apodoxes,
-            xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta:company.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta},
+        companySettings: require('./correctiveHistoricalPolicyService').withCurrentCompanyDefaults({
+            apoysies_meionoyn_apodoxes:company.apoysies_meionoyn_apodoxes,
+            xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta:company.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta}),
         argiesByDateKey: buildArgiesByDateKey(argies, companyFlags) };
 }
 function getEffectiveRepoProfileForDate(date, history = [], employee = {}) {

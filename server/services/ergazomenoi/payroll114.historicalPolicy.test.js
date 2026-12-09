@@ -96,3 +96,13 @@ test('SUPER RULE: explicit policy supplement does not block provisional history 
     assert.equal(row.compensation_breakdown_apologistika.history_terms_unavailable,true);
     assert.equal(row.is_locked,true);assert.equal(sha(f.baseline),before);
 });
+test('current lean company defaults are explicit for new captures, never historical frozen evidence',()=>{
+    const company={_id:'synthetic'},before=sha(company);
+    const current=policy.captureCurrentCompanyPolicy(company);
+    assert.equal(current.apoysies_meionoyn_apodoxes,false);assert.equal(current[policy.FIELD],0);assert.equal(sha(company),before);
+    assert.deepEqual(policy.captureCurrentCompanyPolicy({apoysies_meionoyn_apodoxes:true,[policy.FIELD]:30}),{apoysies_meionoyn_apodoxes:true,[policy.FIELD]:30});
+    for(const bad of [{apoysies_meionoyn_apodoxes:null},{[policy.FIELD]:null},{[policy.FIELD]:-1}])assert.throws(()=>policy.captureCurrentCompanyPolicy(bad));
+    assert.throws(()=>policy.capture({apoysies_meionoyn_apodoxes:false}),{code:'CORRECTIVE_SNAPSHOT_POLICY_REQUIRED'});
+    const frozen=fixture().baseline;assert.equal(policy.missing(frozen),true);
+    assert.equal(policy.missing({...frozen,policy_context:{suspicious_short_card_policy:current}}),false);
+});

@@ -1800,7 +1800,7 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
             before_snapshot: execution.before_snapshot, after_snapshot: execution.after_snapshot,
             execution_status: execution.execution_status })) },
         payrollResults, payrollPhaseFacts, policyContext: { rules: policyRules,
-            suspicious_short_card_policy: require('../../services/ergazomenoi/correctiveHistoricalPolicyService').capture(companySettings) },
+            suspicious_short_card_policy: require('../../services/ergazomenoi/correctiveHistoricalPolicyService').captureCurrentCompanyPolicy(companySettings) },
         sourceCalculationVersion: 'employment-calculation:v2' };
 }
 
@@ -2708,8 +2708,7 @@ async function runWeeklyRepoPostCheck({
         weeklyContextRows,
         istorikoRowsByKodikos,
         companyPolicyRules,
-        companySettings: await CompaniesModel.findOne({ _id: companyId, team: sessionTeam })
-            .select('apoysies_meionoyn_apodoxes xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta').lean() || {},
+        companySettings: await loadSuspiciousShortCompanySettings({ team: sessionTeam, companyId }),
         resolveWorkMinutes: getPayrollDailyWorkMinutes,
         postCheckArgiesDateSet,
         noCardsDisplayContext,
@@ -4850,7 +4849,8 @@ async function loadSuspiciousShortCompanySettings({ team, companyId, session = n
     let query = CompaniesModel.findOne({ _id: companyId, team })
         .select(SUSPICIOUS_SHORT_COMPANY_SELECT_FIELDS);
     if (session) query = query.session(session);
-    return await query.lean() || {};
+    return require('../../services/ergazomenoi/correctiveHistoricalPolicyService')
+        .withCurrentCompanyDefaults(await query.lean() || {});
 }
 
 function weeklyHrApiError(code, statusCode, message) {

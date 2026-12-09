@@ -47,4 +47,15 @@ function capture(policy) {
         { code: 'CORRECTIVE_SNAPSHOT_POLICY_REQUIRED', statusCode: 409 });
     return canonicalize(policy);
 }
-module.exports = { FIELD, missing, coverage, supplement, capture };
+// Current company reads may be lean/native, so Mongoose has not applied its
+// existing defaults. This is never used to repair a historical frozen policy.
+function withCurrentCompanyDefaults(policy) {
+    if (!policy || typeof policy !== 'object') return policy;
+    const copy = { ...policy };
+    const schema = require('../../models/companies').CompaniesModel.schema;
+    for (const field of ['apoysies_meionoyn_apodoxes', FIELD])
+        if (copy[field] === undefined) copy[field] = schema.path(field).getDefault();
+    return copy;
+}
+function captureCurrentCompanyPolicy(policy) { return capture(withCurrentCompanyDefaults(policy)); }
+module.exports = { FIELD, missing, coverage, supplement, capture, withCurrentCompanyDefaults, captureCurrentCompanyPolicy };
