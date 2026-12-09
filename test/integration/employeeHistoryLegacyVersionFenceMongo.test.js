@@ -370,7 +370,8 @@ test('#358 permanent sequence fence: actual old writer in independent processes 
 
         await t.test('temporary guard cause: autocommit is absent before driver preparation despite active transaction', async st => {
             const x = await functional(st), preview = await F.previewLegacyApproval(x.input);
-            const { Connection } = require(require.resolve('mongoose').replace(/index\.js$/, 'node_modules/mongodb/lib/cmap/connection'));
+            const mongooseRequire = require('node:module').createRequire(require.resolve('mongoose'));
+            const { Connection } = require(path.join(path.dirname(mongooseRequire.resolve('mongodb')), 'cmap/connection'));
             const original = Connection.prototype.command;
             let seen = 0, transmitted = 0;
             const monitor = event => { if (event.commandName === 'update' && event.command.update === 'Ergazomenoi') transmitted++; };
