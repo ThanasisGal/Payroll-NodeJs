@@ -1137,6 +1137,7 @@ jobs:
           })().catch(error => { console.error(error); process.exitCode = 1; });
           NODE
           PAYROLL_ADMIN_TEST_MONGOD="$employee_draft_mongo_dir/mongodb-linux-x86_64-ubuntu2204-8.0.16/bin/mongod" node --test test/integration/adminUserManagement.mongo.test.js
+          PAYROLL_APPROVED_PROPOSAL_TEST_MONGOD="$employee_draft_mongo_dir/mongodb-linux-x86_64-ubuntu2204-8.0.16/bin/mongod" node --test test/integration/mongo7SessionCompatibility.mongo.test.js
           node --test server/services/ergazomenoi/wtoDailyRevisionTransmission.mongo.test.js public/js/ergazomenoi/programmata/wtoDailySubmissionRevisionUi.browser.test.js
           node --test server/utils/ergazomenoi/employeeSaveState.test.js server/controllers/ergazomenoi/employeeDraftSchedules.test.js
           node --test server/controllers/ergazomenoi/employmentReviewEmployeesController.test.js
