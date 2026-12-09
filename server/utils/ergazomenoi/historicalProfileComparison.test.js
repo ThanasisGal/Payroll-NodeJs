@@ -33,10 +33,10 @@ function request(values) {
     return {input:{},maintenance:{employeeChanges:values,historyChanges:values,submittedHistoryChanges:values,
         submittedEmployeeFields:Object.keys(values),submittedFormValues:values}};
 }
-test('Η κεντρική αντιστοίχιση καλύπτει ακριβώς τα επίσημα 93 πεδία και τις δύο ειδικές ιδιοκτησίες',()=>{
-    assert.equal(R.fields.length,93);
-    assert.deepEqual(R.fields.map(e=>e.field),C.PROFILE_FIELDS);
-    assert.equal(R.writableFields.length,91);
+test('Η κεντρική αντιστοίχιση καλύπτει τα επίσημα πεδία, τις πέντε συμβατικές ημερομηνίες και τις δύο ειδικές ιδιοκτησίες',()=>{
+    assert.equal(R.fields.length,98);
+    assert.deepEqual(R.fields.map(e=>e.field),[...C.PROFILE_FIELDS,...R.CONTRACT_DATE_FIELDS]);
+    assert.equal(R.writableFields.length,96);
     assert.equal(R.byField.get('misthologiko_klimakio').role,'SERVER_DERIVED');
     assert.equal(R.byField.get('hmeromhnia_isxyos_dialleimatos_apo').role,'HISTORY_EVENT_DATE');
 });

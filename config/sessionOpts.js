@@ -1,4 +1,4 @@
-const MongoStore = require('connect-mongo');
+const { MongoStore } = require('connect-mongo');
 const performanceDiagnostics = require('../server/utils/employmentReviewPerformance');
 const {
     automaticDbSchemaOperationsEnabled,

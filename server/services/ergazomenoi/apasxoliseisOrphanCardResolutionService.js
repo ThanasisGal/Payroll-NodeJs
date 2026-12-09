@@ -542,6 +542,10 @@ function resolveOrphanCardResolution({ row = {}, contextRows = [], manualInterva
 }
 
 function isApprovedOrphanResolution(row = {}) {
+    return isCurrentOrphanResolutionApproval(row);
+}
+
+function hasOrphanResolutionApproval(row = {}) {
     const metadata = row.orphan_card_resolution;
     return Boolean(metadata && metadata.status === 'HR_APPROVED' &&
         metadata.policy_version === POLICY_VERSION);
@@ -550,8 +554,10 @@ function isApprovedOrphanResolution(row = {}) {
 // Presentation provenance only: a historical status must not suppress a fresh
 // preview when its approved intervals no longer account for the actual punch.
 function isCurrentOrphanResolutionApproval(row = {}) {
-    if (!isApprovedOrphanResolution(row)) return false;
+    if (!hasOrphanResolutionApproval(row)) return false;
     const decision = row.orphan_card_resolution;
+    if (decision.raw_card_snapshot && !Object.entries(decision.raw_card_snapshot).every(([field, value]) =>
+        String(row[field] ?? '') === String(value ?? ''))) return false;
     const approvedWork = decision.approved_work_intervals;
     if (Array.isArray(approvedWork)) {
         if (!approvedWork.length || !decision.raw_card_snapshot ||
@@ -575,9 +581,11 @@ function isCurrentOrphanResolutionApproval(row = {}) {
     }
     return orphans.length > 0 && orphans.every(orphan => {
         const interval = resolved.find(item => Number(item.pairNumber) === Number(orphan.pairNumber));
-        if (!interval || interval.orphanType !== orphan.state ||
-            (orphan.state === CARD_PAIR_STATE.START_ONLY ? interval.start !== orphan.start
-                : interval.end !== orphan.end)) return false;
+        if (!interval || interval.orphanType !== orphan.state) return false;
+        const manualSplit = decision.raw_card_snapshot &&
+            decision.approved_interval?.durationSource === 'HR_MANUAL_SPLIT_INTERVAL';
+        if (!manualSplit && (orphan.state === CARD_PAIR_STATE.START_ONLY ? interval.start !== orphan.start
+            : interval.end !== orphan.end)) return false;
         const pair = String(interval.workPairNumber || interval.pairNumber).padStart(2, '0');
         return Boolean(interval.start && interval.end && interval.start !== interval.end &&
             row[`apo_ora_${pair}_apologistika`] === interval.start &&

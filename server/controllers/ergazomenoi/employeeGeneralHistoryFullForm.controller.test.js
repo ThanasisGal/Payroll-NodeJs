@@ -29,7 +29,9 @@ function originalRowsPreserved(h,original) {
         assert.deepEqual(after.history.find(item=>String(item._id) === String(row._id)),row);
     h.preserved(original);
 }
-for (const entry of R.fields.filter(e=>e.writable)) test('Γενικό Ιστορικό: νέα περίοδος και ίδια περίοδος — '+entry.field,async()=>{
+// Contract/event dates have separate temporal semantics and are covered by
+// payroll114.historySave.test.js; they are not independent profile mutations.
+for (const entry of R.fields.filter(e=>e.writable&&!R.CONTRACT_DATE_FIELDS.includes(e.field))) test('Γενικό Ιστορικό: νέα περίοδος και ίδια περίοδος — '+entry.field,async()=>{
     const h=await T.createHarness(),original=h.db.state();
     const changes=T.changeFor(entry,original.employees[0]);
     const body=T.payload(h,changes),preview=await h.submit(body);

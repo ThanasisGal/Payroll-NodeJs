@@ -1,0 +1,84 @@
+{
+  "version": "1.11.4",
+  "procedure": "Changed browser assets only; same Terser, CSP-safe obfuscator and clean-css parameters as deploy-ubuntu.sh. No deployment commands executed.",
+  "artifacts": [
+    {
+      "path": "build/ergazomenoi/genika/istorikoTable.min.js",
+      "sha256": "6d08e912e3bd193e2e385acdbb960e04c278472b151bc3e04221a0ef22dd5b64",
+      "source": "public/js/ergazomenoi/genika/istorikoTable.js",
+      "source_sha256": "20f0ccbab11202cba53378145fb56c3f8f295009a210eef6950a79682992471f"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/genika/istorikoTable.js",
+      "sha256": "d2a1b3c599f6f47f0fd6b3295d4b42af2fe174354dc5a11483f1aa6ee74cf345",
+      "source": "public/js/ergazomenoi/genika/istorikoTable.js",
+      "source_sha256": "20f0ccbab11202cba53378145fb56c3f8f295009a210eef6950a79682992471f"
+    },
+    {
+      "path": "build/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.min.js",
+      "sha256": "cb5c9904a7ff3745ac363062518d28343c4515a61165d9f951466402c9362e40",
+      "source": "public/js/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.js",
+      "source_sha256": "81c1fd99bb02cc335f026c45e83ca519ca428e521d6df9bcb756a3853d394494"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.js",
+      "sha256": "b0f150c0c23bcdee00e7ea1643e6df52a7a1ad561daaae1986d4bba24ceb3649",
+      "source": "public/js/ergazomenoi/genika/employeeApprovedHistoryAtomicSaveUi.js",
+      "source_sha256": "81c1fd99bb02cc335f026c45e83ca519ca428e521d6df9bcb756a3853d394494"
+    },
+    {
+      "path": "build/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.min.js",
+      "sha256": "a63d0877061051b7c857384257071ad7456b4df923d16f3ca29f0e78fdec48c1",
+      "source": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
+      "source_sha256": "4582e9234beab7b502e4295f9466ff9774bcc1840647bbb58b4ae35111b8beec"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
+      "sha256": "49ad494bb6fdb224be522c9ea539eb8b5f0b01df064c810a4b6713e796b4b215",
+      "source": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
+      "source_sha256": "4582e9234beab7b502e4295f9466ff9774bcc1840647bbb58b4ae35111b8beec"
+    },
+    {
+      "path": "build/ergazomenoi/programmata/employmentReviewNumbers.min.js",
+      "sha256": "7cbd99b10f9ed5af57ac5ed6bced0d92d1177694f9a2979b47fb382e723dceb8",
+      "source": "public/js/ergazomenoi/programmata/employmentReviewNumbers.js",
+      "source_sha256": "eb4c1f554504cb2dfe579949c313440f4eb524e395c7073be5b5f2217043d5c5"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/programmata/employmentReviewNumbers.js",
+      "sha256": "6bd965a3087129b53ef63cf120bc0bd1579ab1a055f9d4bad6dc5af1c05d8921",
+      "source": "public/js/ergazomenoi/programmata/employmentReviewNumbers.js",
+      "source_sha256": "eb4c1f554504cb2dfe579949c313440f4eb524e395c7073be5b5f2217043d5c5"
+    },
+    {
+      "path": "build/ergazomenoi/programmata/wtoLeave.min.js",
+      "sha256": "f9cdaa09cd1316b32bf6fdf9a30f474c0155247b11b653fff0eb62b2a3f2d237",
+      "source": "public/js/ergazomenoi/programmata/wtoLeave.js",
+      "source_sha256": "ba206628ed2439649df739770545d1693b2cab9e0c31e2aec425fc4c57c8b388"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/programmata/wtoLeave.js",
+      "sha256": "817a7451c6abc856ed835099a3f19177b7f9dde0ea3d56570cc428da0140fc5e",
+      "source": "public/js/ergazomenoi/programmata/wtoLeave.js",
+      "source_sha256": "ba206628ed2439649df739770545d1693b2cab9e0c31e2aec425fc4c57c8b388"
+    },
+    {
+      "path": "build/ergazomenoi/programmata/wtoOvertime.min.js",
+      "sha256": "016479789b8d251f3d195e0586ed425d69832ee0e90748fdbb4d47520c3cb302",
+      "source": "public/js/ergazomenoi/programmata/wtoOvertime.js",
+      "source_sha256": "c10e743db462887202250cfcf526c89b2933be7e3e35fd4699fe809c0953e757"
+    },
+    {
+      "path": "public/min.js/ergazomenoi/programmata/wtoOvertime.js",
+      "sha256": "a9e15d6898a49ec6fe29e5ea8a672262fed5df80c903d4ef0b2ba3b29ce7105d",
+      "source": "public/js/ergazomenoi/programmata/wtoOvertime.js",
+      "source_sha256": "c10e743db462887202250cfcf526c89b2933be7e3e35fd4699fe809c0953e757"
+    },
+    {
+      "path": "public/css/main.min.css",
+      "sha256": "6e6d95aeb465792bbfe403ac859cab0ad9ca6f89372c562ee90c26453c310847",
+      "source": "public/css/main.css",
+      "source_sha256": "a8391e9bae5ef76cff992a77eddaf2b05ad81c8d1fc27253ef5c868c1d528428"
+    }
+  ]
+}

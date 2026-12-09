@@ -95,7 +95,8 @@ test('Gate 2 real period finalization and NORMAL Settlement', { skip: !uri, time
             team: db.scope.team, company_kod: db.scope.company_kod }).sort({ _id: 1 }).toArray() });
         const companyCode = 'GATE2-' + db.employeeId, periodCode = 'GATE2-' + db.employeeId;
         await C.CompaniesModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(db.scope.company_kod) },
-            { $set: { kod: companyCode, apasxolhsh_kata_tis_argies: false, leitoyrgia_stis_mh_ypoxreotikes_argies: false } });
+            { $set: { kod: companyCode, apasxolhsh_kata_tis_argies: false, leitoyrgia_stis_mh_ypoxreotikes_argies: false,
+                apoysies_meionoyn_apodoxes: false, xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta: 0 } });
         await C.YpokatasthmataModel.collection.insertOne({ team: db.scope.team, companykod_object: db.scope.company_kod, kodikos: '0001' });
         await A.PeriodsModel.collection.insertOne({ xrhsh: '2026', kodikos: periodCode,
             apo: new Date(Date.UTC(2026,month,1)), eos: new Date(Date.UTC(2026,month+1,0)) });
@@ -131,6 +132,21 @@ test('Gate 2 real period finalization and NORMAL Settlement', { skip: !uri, time
         return{db,periodScope,rows,session,req,snapshotInput,built,invoke,settle,
             snapshots:()=>Frozen.find({...periodScope}).lean(),audits:()=>Audit.find({...periodScope,event_type:'FINALIZE'}).lean()};
     }
+    await t.test('legacy physical company omissions use schema defaults for a new snapshot without backfilling company data',async()=>{
+        const c=await setup();
+        const identity={_id:new mongoose.Types.ObjectId(c.db.scope.company_kod)};
+        await C.CompaniesModel.collection.updateOne(identity,{$unset:{apoysies_meionoyn_apodoxes:1,xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta:1}});
+        const before=await C.CompaniesModel.collection.findOne(identity);
+        const input=await load(c.req,c.periodScope),policy=input.policyContext.suspicious_short_card_policy;
+        assert.equal(policy.apoysies_meionoyn_apodoxes,false);assert.equal(policy.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta,0);
+        const result=await c.invoke();assert.equal(result.statusCode,201,JSON.stringify(result.body));
+        const frozen=(await c.snapshots())[0].frozen_snapshot.policy_context.suspicious_short_card_policy;
+        assert.equal(frozen.apoysies_meionoyn_apodoxes,false);assert.equal(frozen.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta,0);
+        const after=await C.CompaniesModel.collection.findOne(identity);
+        assert.equal(Object.hasOwn(after,'apoysies_meionoyn_apodoxes'),false);
+        assert.equal(Object.hasOwn(after,'xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta'),false);
+        for(const field of Object.keys(before))if(field!=='employee_history_period_mutation_sequence')assert.deepEqual(after[field],before[field]);
+    });
     await t.test('eight actual schema indexes and full real controller finalization',async()=>{
         const c=await setup(),before=await c.db.state(),result=await c.invoke();assert.equal(result.statusCode,201,JSON.stringify(result.body));
         assert.equal((await c.snapshots()).length,1);assert.equal((await c.audits()).length,1);assert.equal((await Period.findOne(c.periodScope).lean()).status,'FINALIZED');

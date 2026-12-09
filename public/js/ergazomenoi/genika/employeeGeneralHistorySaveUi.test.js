@@ -23,7 +23,8 @@ function harness(changes={},contextChanges={}) {
         }},fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>context};}};
     return {client:UI.createClient(),args,calls,dialogs,selected:()=>selected};
 }
-for (const entry of R.fields.filter(e=>e.writable)) test('Διεπαφή ιστορικής μεταβολής από την κοινή αντιστοίχιση: '+entry.field,async()=>{
+// Date routing is covered separately by employeeApprovedHistoryAtomicSaveUi.test.js.
+for (const entry of R.fields.filter(e=>e.writable&&!R.CONTRACT_DATE_FIELDS.includes(e.field))) test('Διεπαφή ιστορικής μεταβολής από την κοινή αντιστοίχιση: '+entry.field,async()=>{
     const changes=T.changeFor(entry,current),h=harness(changes);
     const result=await h.client.tryHandle(h.args);
     assert.equal(result.handled,false);

@@ -69,7 +69,8 @@ const effectiveA = weekA.map((item) => item.hmeromhnia === '2026-06-10'
           apo_ora_01_apologistika: '14:51', eos_ora_01_apologistika: '22:51',
           ores_ergasias_apologistika: 8,
           orphan_card_resolution: { status: 'HR_APPROVED',
-              policy_version: 'orphan-card-continuous:v1' } } : item);
+              policy_version: 'orphan-card-continuous:v1',orphan_type:'START_ONLY',
+              approved_interval:{start:'14:51',end:'22:51'} } } : item);
 const sixthA = analyzeWeeklySixthSeventhDay({ weekRows: effectiveA,
     effectiveProfile: PROFILE });
 assert.equal(sixthA.status, 'READY');

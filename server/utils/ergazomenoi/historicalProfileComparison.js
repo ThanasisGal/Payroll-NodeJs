@@ -9,10 +9,13 @@ const { TRANSITION_FIELDS, semanticEmploymentProfilePatch } = require('./employm
 const { equal } = require('../../services/ergazomenoi/employeeHistoryAutomaticReconstructionApplyContract');
 const labels = require('../../../public/js/ergazomenoi/genika/employeeHistoryFieldLabels');
 
-const fields = Object.freeze(Contract.PROFILE_FIELDS.map(field => {
+const CONTRACT_DATE_FIELDS = Object.freeze(['hmeromhnia_allaghs_symbashs',
+    'hmeromhnia_allaghs_orarioy_apo', 'hmeromhnia_allaghs_orarioy_eos',
+    'hmeromhnia_isxyos_oron_ergasias_apo', 'hmeromhnia_lhxhs_symbashs']);
+const fields = Object.freeze([...Contract.PROFILE_FIELDS, ...CONTRACT_DATE_FIELDS].map(field => {
     const employeePath = ErgazomenoiModel.schema.path(field);
     const role = !employeePath ? 'HISTORY_EVENT_DATE' : field === 'misthologiko_klimakio' ? 'SERVER_DERIVED' : 'PROFILE';
-    return Object.freeze({ field, type: Contract.PROFILE_FIELD_TYPES[field], role,
+    return Object.freeze({ field, type: CONTRACT_DATE_FIELDS.includes(field) ? 'Date' : Contract.PROFILE_FIELD_TYPES[field], role,
         writable: role === 'PROFILE', label: labels[field] || field, trim: employeePath?.options.trim === true,
         formAliases: Object.freeze([field, `${field}_stathera`, `${field}_edit`]),
         neutralDefault: employeePath?.defaultValue === false ? false : employeePath?.defaultValue === 0 ? 0 : null });
@@ -84,5 +87,5 @@ function clientBaseline(current = {}) {
     }) };
 }
 
-module.exports = { fields, byField, writableFields, workTerms,
+module.exports = { fields, byField, writableFields, workTerms, CONTRACT_DATE_FIELDS,
     createHistoricalComparison, normalizeProfileValues, clientBaseline };

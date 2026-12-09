@@ -53,6 +53,8 @@ function canonicalOrphanResolutionMetadata(value = {}) {
         .sort((left, right) => left.pairNumber - right.pairNumber) : [];
     return {
         status: value.status || '',
+        ...(value.raw_card_snapshot ? {raw_card_snapshot:value.raw_card_snapshot} : {}),
+        ...(value.approved_break_configuration ? {approved_break_configuration:value.approved_break_configuration} : {}),
         ...(Array.isArray(value.approved_work_intervals) ? {
             raw_card_snapshot: value.raw_card_snapshot,
             approved_work_intervals: value.approved_work_intervals.map(item => ({
@@ -160,6 +162,12 @@ async function persistOrphanResolutionWrite({
             'Η εγγραφή είναι κλειδωμένη και η ζητούμενη επίλυση δεν είναι ισοδύναμη.'
         ), { code: 'EMPLOYMENT_REVIEW_RECORD_LOCKED', statusCode: 409 });
     }
+    if (approvedOrphan && !require('./apasxoliseisOrphanCardResolutionService')
+        .isApprovedOrphanResolution({ ...oldRecord, ...invariantUpdates }))
+        throw Object.assign(new Error('Η έγκριση του ορφανού χτυπήματος σταμάτησε επειδή τα εγκεκριμένα διαστήματα δεν συμφωνούν με τα διατηρημένα στοιχεία. ' +
+            '1. Ανοίξτε νέα προεπισκόπηση της ημέρας. 2. Εγκρίνετε ξανά τα σωστά διαστήματα πριν από το κλείδωμα. ' +
+            'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: ORPHAN_APPROVAL_STALE.'),
+        { code:'ORPHAN_APPROVAL_STALE', statusCode:409 });
     const finalUpdates = {
         ...invariantUpdates,
         orphan_card_resolution: invariantUpdates.orphan_card_resolution

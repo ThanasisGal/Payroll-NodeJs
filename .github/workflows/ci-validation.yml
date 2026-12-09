@@ -866,6 +866,9 @@ jobs:
             "server/utils/ergazomenoi/employmentHistoryCoverage.test.js"
             "server/services/ergazomenoi/apasxoliseisStoredReviewReadService.test.js"
             "server/services/ergazomenoi/apasxoliseisLegacyHistoryCompatibilityService.test.js"
+            "server/services/ergazomenoi/payroll114.historySave.test.js"
+            "server/services/ergazomenoi/payroll114.submissions.test.js"
+            "server/services/ergazomenoi/payroll114.results.test.js"
             "server/controllers/ergazomenoi/erganhController.legacyHistoryCompatibility.http.test.js"
             "server/controllers/ergazomenoi/erganhController.legacyHistoryFinalClosure.http.test.js"
             "server/services/ergazomenoi/apasxoliseisHistoryUnavailableExports.test.js"
@@ -1052,6 +1055,7 @@ jobs:
           node --test public/js/ergazomenoi/genika/employeeHistoryRealHttp.browser.test.js public/js/ergazomenoi/genika/employeeHistoryCoordinatedSettlement.browser.test.js public/js/ergazomenoi/genika/employeeHistoryAutomaticSettlementPreview.browser.test.js public/js/ergazomenoi/genika/employeeHistoryAutomaticSettlementApply.browser.test.js public/js/ergazomenoi/genika/employeeHistorySettlementForm.browser.test.js public/js/ergazomenoi/genika/employeeHistorySettlementApplication.browser.test.js
           node --test server/services/ergazomenoi/employeeAmbiguousMaintenance.test.js test/integration/employeeHistoryPostPilot.browser.test.js
           node --test public/js/ergazomenoi/programmata/wtoLeavePreview.browser.test.js
+          node --test test/integration/payroll114.corrective.browser.test.js
           node --test public/js/ergazomenoi/programmata/downloadScheduleButton.browser.test.js public/js/ergazomenoi/programmata/downloadCardsButton.browser.test.js
           node --test public/js/ergazomenoi/genika/employeeContractDisplay.visual.browser.test.js public/js/ergazomenoi/genika/globalButtons.visual.browser.test.js public/js/ergazomenoi/genika/employeeMaintenance.visual.browser.test.js public/js/ergazomenoi/genika/employeeHistoryGuidedResolution.browser.test.js public/js/ergazomenoi/genika/putFieldValues.historyGuidance.browser.test.js public/js/ergazomenoi/genika/employeeHistoryReconstructionPreview.browser.test.js public/js/ergazomenoi/genika/calcProyphresia.browser.test.js public/js/ergazomenoi/genika/istorikoSummary.browser.test.js
 
@@ -1133,6 +1137,7 @@ jobs:
           })().catch(error => { console.error(error); process.exitCode = 1; });
           NODE
           PAYROLL_ADMIN_TEST_MONGOD="$employee_draft_mongo_dir/mongodb-linux-x86_64-ubuntu2204-8.0.16/bin/mongod" node --test test/integration/adminUserManagement.mongo.test.js
+          PAYROLL_APPROVED_PROPOSAL_TEST_MONGOD="$employee_draft_mongo_dir/mongodb-linux-x86_64-ubuntu2204-8.0.16/bin/mongod" node --test test/integration/mongo7SessionCompatibility.mongo.test.js
           node --test server/services/ergazomenoi/wtoDailyRevisionTransmission.mongo.test.js public/js/ergazomenoi/programmata/wtoDailySubmissionRevisionUi.browser.test.js
           node --test server/utils/ergazomenoi/employeeSaveState.test.js server/controllers/ergazomenoi/employeeDraftSchedules.test.js
           node --test server/controllers/ergazomenoi/employmentReviewEmployeesController.test.js
@@ -1386,6 +1391,11 @@ jobs:
           # The real controller imports XML generators. Build only their existing
           # native dependency; keep the application's postinstall disabled.
           npm rebuild libxmljs2 --ignore-scripts=false
+          node --test server/services/ergazomenoi/payroll114.functional.test.js server/services/ergazomenoi/payroll114.corrective.test.js
+          node --test server/services/ergazomenoi/payroll114.historicalPolicy.test.js server/services/ergazomenoi/payroll114.targetedReassessment.test.js test/integration/payroll114.historicalPolicy.browser.test.js
+          PAYROLL_APPROVED_PROPOSAL_TEST_MONGOD="$employee_draft_mongo_dir/mongodb-linux-x86_64-ubuntu2204-8.0.16/bin/mongod" node --test test/integration/payroll114.historicalPolicy.mongo.test.js
+          git fetch --no-tags --depth=1 origin 222f3184fe27101a2013ffe96b4afd09ffd07812
+          node --test server/controllers/ergazomenoi/erganhController.breakPolicy.test.js server/services/ergazomenoi/apasxoliseisApprovedHourlyLeaveService.test.js server/services/ergazomenoi/apasxoliseisApprovedTimeShiftService.test.js server/services/ergazomenoi/apasxoliseisCanonicalDailyClassificationWriterService.test.js server/services/ergazomenoi/apasxoliseisJune2026Employee0004Acceptance.test.js
           node --test server/controllers/ergazomenoi/erganhScheduleDownloadDiagnostics.test.js
           node --test server/controllers/ergazomenoi/erganhImportHistoryBoundary.test.js server/controllers/ergazomenoi/erganhCardsDownloadDiagnostics.test.js server/controllers/ergazomenoi/erganhImportCompanyScope.test.js server/services/ergazomenoi/employeeWorkWriteFenceService.test.js
           node --test server/controllers/ergazomenoi/erganhController.legacyDailyEmploymentType.test.js

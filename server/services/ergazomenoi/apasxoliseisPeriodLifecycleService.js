@@ -2,6 +2,7 @@
 
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const correctivePreviewSecret = process.env.SESSION_SECRET || process.env.SECRET || crypto.randomBytes(32);
 const PeriodControlModel = require('../../models/apasxoliseisPeriodControl');
 const FrozenModel = require('../../models/apasxoliseisPeriodFrozenSnapshot');
 const CorrectiveModel = require('../../models/apasxoliseisPeriodCorrectiveCase');
@@ -201,6 +202,9 @@ function buildCorrectiveResult({ baselineSnapshot, correctedRows, correctedConte
 
 async function saveCorrectiveResult({ session: userSession, scope: input, caseId, reason,
     corrections, requestId, requiresNewSubmission = false, now = new Date(),
+    previewOnly = false, confirmed = false, previewFingerprint = null,
+    historicalPolicySupplement = null, loadCurrentCompanyPolicy = null,
+    loadOriginalSubmission = null,
     runAuthoritativeWeek,
     correctiveModel = CorrectiveModel, frozenModel = FrozenModel,
     auditModel = LifecycleAuditModel, transactionRunner = transaction }) {
@@ -216,10 +220,34 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             frozen_snapshot_fingerprint: correctiveCase.baseline_fingerprint }).session(dbSession).lean();
         if (!baseline?.frozen_snapshot) throw periodError('CORRECTIVE_BASELINE_MISMATCH', 409,
             'Το παγωμένο ιστορικό αποτέλεσμα δεν συμφωνεί με τη διορθωτική υπόθεση.');
-        const reconstructed = reconstructCorrectedHistoricalResult({ baselineSnapshot: baseline.frozen_snapshot,
+        const historicalPolicy = require('./correctiveHistoricalPolicyService');
+        let calculationSnapshot = baseline.frozen_snapshot;
+        let policyEvidence = null;
+        if (historicalPolicy.missing(calculationSnapshot) && !historicalPolicySupplement && previewOnly) {
+            const current = loadCurrentCompanyPolicy ? await loadCurrentCompanyPolicy({ scope, session: dbSession }) : null;
+            return { preview: true, policy_required: true, historical_value_recorded: false,
+                current_company_value: Number.isFinite(current?.[historicalPolicy.FIELD]) ? current[historicalPolicy.FIELD] : null,
+                required_coverage: historicalPolicy.coverage(calculationSnapshot) };
+        }
+        if (historicalPolicySupplement) {
+            const supplemented = historicalPolicy.supplement(calculationSnapshot, historicalPolicySupplement);
+            calculationSnapshot = supplemented.snapshot;
+            policyEvidence = supplemented.evidence;
+        }
+        const reconstructed = reconstructCorrectedHistoricalResult({ baselineSnapshot: calculationSnapshot,
             commands: normalizedCommands, runAuthoritativeWeek });
+        if (policyEvidence) reconstructed.correctedContext.historical_policy_supplement = {
+            ...policyEvidence, attested_by: by.user_id, attested_name: by.user_name,
+            attested_role: by.role, attested_at: now.toISOString(), baseline_fingerprint: correctiveCase.baseline_fingerprint
+        };
+        if (normalizedCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS')) {
+            const submission = loadOriginalSubmission ? await loadOriginalSubmission({scope,session:dbSession}) : null;
+            reconstructed.correctedContext.original_submission_comparison = require('./correctiveWtoDailyComparisonService')
+                .compareCorrectiveWtoDaily({submission,baselineSnapshot:baseline.frozen_snapshot,correctedRows:reconstructed.correctedRows});
+        }
         const calculationCommandFingerprint = crypto.createHash('sha256').update(JSON.stringify({
-            corrections: normalizedCommands, requires_new_submission: requiresNewSubmission === true
+            corrections: normalizedCommands, requires_new_submission: requiresNewSubmission === true, reason: cleanReason,
+            ...(policyEvidence ? { historical_policy_supplement: policyEvidence } : {})
         })).digest('hex');
         if (correctiveCase.last_calculation_request_id === cleanRequestId) {
             if (correctiveCase.last_calculation_command_fingerprint !== calculationCommandFingerprint) {
@@ -231,6 +259,25 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             correctedRows: reconstructed.correctedRows, correctedContext: reconstructed.correctedContext,
             correctedDeviations: reconstructed.correctedDeviations,
             requiresNewSubmission, deadline: calculatePeriodDeadline(scope.period_end), now });
+        if (policyEvidence || previewOnly || confirmed ||
+            normalizedCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS')) {
+            const binding = JSON.stringify({ scope, actor: by.user_id, caseId,
+                version: correctiveCase.result_version, baseline: correctiveCase.baseline_fingerprint,
+                command: calculationCommandFingerprint, result: built.corrected_result_fingerprint });
+            const fingerprint = crypto.createHmac('sha256', correctivePreviewSecret).update(binding).digest('hex');
+            if (previewOnly) return { preview: true, preview_fingerprint: fingerprint,
+                before: baseline.frozen_snapshot.daily_results, after: reconstructed.correctedRows,
+                delta: built.corrective_delta, baseline_fingerprint: correctiveCase.baseline_fingerprint,
+                historical_policy_supplement: policyEvidence,
+                original_submission_comparison:reconstructed.correctedContext.original_submission_comparison,
+                corrected_result_fingerprint: built.corrected_result_fingerprint };
+            if (confirmed !== true || typeof previewFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(previewFingerprint) ||
+                !crypto.timingSafeEqual(Buffer.from(previewFingerprint), Buffer.from(fingerprint)))
+                throw periodError('CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED', 409,
+                    'Η αποθήκευση της διόρθωσης σταμάτησε επειδή δεν επιβεβαιώθηκε η ίδια προεπισκόπηση. ' +
+                    '1. Εκτελέστε νέα προεπισκόπηση ΠΡΙΝ/ΜΕΤΑ. 2. Εγκρίνετε τις διαφορές που εμφανίζονται. ' +
+                    'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED.');
+        }
         const updated = await correctiveModel.findOneAndUpdate({ ...scope, case_id: caseId, status: 'ACTIVE',
             result_version: Number(correctiveCase.result_version || 0) },
             { $set: { ...built, calculated_at: now, updated_at: now,
@@ -240,11 +287,12 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
         if (!updated) throw periodError('CORRECTIVE_CALCULATION_CONFLICT', 409, 'Η διορθωτική υπόθεση άλλαξε ταυτόχρονα.');
         await auditModel.create([{ ...scope, event_type: 'CORRECTIVE_CALCULATION', actor_user_id: by.user_id,
             actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason, reference_id: caseId,
-            details: { corrected_result_fingerprint: built.corrected_result_fingerprint }, occurred_at: now },
+            details: { corrected_result_fingerprint: built.corrected_result_fingerprint,
+                ...(policyEvidence ? { historical_policy_supplement: reconstructed.correctedContext.historical_policy_supplement } : {}) }, occurred_at: now },
         { ...scope, event_type: 'SUBMISSION_NEEDED_DETERMINATION', actor_user_id: by.user_id,
             actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason, reference_id: caseId,
             details: { requires_new_submission: built.requires_new_submission,
-                can_submit_correction: built.can_submit_correction }, occurred_at: now }], { session: dbSession });
+                can_submit_correction: built.can_submit_correction }, occurred_at: now }], { session: dbSession, ordered: true });
         return { record: updated, idempotent: false };
     });
 }

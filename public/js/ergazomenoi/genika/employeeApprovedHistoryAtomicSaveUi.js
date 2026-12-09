@@ -226,7 +226,10 @@
                 // An ordinary unapproved profile remains owned by its existing
                 // full-form writer. Absence of approvals is server evidence,
                 // never a client claim or authority to bypass History checks.
-                if (ctx.body.approvedHistoryRequired === false) return {handled:false};
+                const contractDates = ['hmeromhnia_allaghs_symbashs', 'hmeromhnia_allaghs_orarioy_apo',
+                    'hmeromhnia_allaghs_orarioy_eos', 'hmeromhnia_isxyos_oron_ergasias_apo', 'hmeromhnia_lhxhs_symbashs'];
+                const contractualChange = contractDates.some(field => Object.hasOwn(profileChanges, field));
+                if (ctx.body.approvedHistoryRequired === false && !contractualChange) return {handled:false};
                 const kindResult = await swal.fire({
                     icon:'question', title:'Είδος ιστορικής ενέργειας',
                     text:'Η πραγματική μεταβολή και η διόρθωση λανθασμένης καταχώρισης είναι διαφορετικές ενέργειες.',
@@ -245,8 +248,10 @@
                     return { handled:true, saved:false };
                 }
                 let effectiveFrom;
-                if (kind === 'NEW_CHANGE' && renderedProfile && exactDay(formData.hmeromhnia_metabolhs)) {
-                    effectiveFrom = formData.hmeromhnia_metabolhs;
+                const enteredEffectiveFrom = profileChanges.hmeromhnia_isxyos_oron_ergasias_apo ||
+                    profileChanges.hmeromhnia_allaghs_symbashs || formData.hmeromhnia_metabolhs;
+                if (kind === 'NEW_CHANGE' && renderedProfile && exactDay(enteredEffectiveFrom)) {
+                    effectiveFrom = enteredEffectiveFrom;
                 } else if (kind === 'NEW_CHANGE') {
                     const dateResult = await swal.fire({
                         icon:'question', title:'Ημερομηνία ισχύος της πραγματικής μεταβολής',

@@ -113,15 +113,15 @@ test('a real departure before expiry is the earlier bound, without altering cont
     assert.equal(day(requirement.until),'2026-05-31');assert.equal(day(requirement.contractEnd),'2026-12-31');
 });
 
-test('review, borrowing and weekly repo calculations reject post-expiry work even with open terms',()=>{
+test('strict coverage rejects post-expiry work while operational review preserves the pending documentation',()=>{
     const data=expiry(F.input(),'2026-06-30'),employee=data.currentEmployee,history=data.completeHistoryRows;
     const assertBlocked=fn=>assert.throws(fn,error=>error.code==='EMPLOYEE_HISTORY_COVERAGE_REQUIRED'&&
         error.details.coverageGaps[0].reason==='CONTRACT_CONTINUATION_NOT_EVIDENCED');
     assertBlocked(()=>guard('2026-07-01',history,employee));
-    assertBlocked(()=>review({reviewDate:'2026-07-01',normalEmployee:employee,normalHistory:history}));
-    assertBlocked(()=>review({reviewDate:'2026-07-01',normalEmployee:{...employee,afora_daneismo_ergazomenoy:true,
-        typos_ergodoth_daneismoy:false,hmnia_enarxhs_daneismoy:'2026-01-01'},borrowedContext:{borrowingEmployee:employee,borrowingHistory:history}}));
-    assertBlocked(()=>weekly({week:{weekStart:new Date('2026-06-29'),weekEnd:new Date('2026-07-05')},istorikoRows:history,ergazomenos:employee}));
+    assert.equal(review({reviewDate:'2026-07-01',normalEmployee:employee,normalHistory:history}).history_terms_unavailable,true);
+    assert.equal(review({reviewDate:'2026-07-01',normalEmployee:{...employee,afora_daneismo_ergazomenoy:true,
+        typos_ergodoth_daneismoy:false,hmnia_enarxhs_daneismoy:'2026-01-01'},borrowedContext:{borrowingEmployee:employee,borrowingHistory:history}}).history_terms_unavailable,true);
+    assert.doesNotThrow(()=>weekly({week:{weekStart:new Date('2026-06-29'),weekEnd:new Date('2026-07-05')},istorikoRows:history,ergazomenos:employee}));
     const resolved=review({reviewDate:'2026-06-29',normalEmployee:employee,normalHistory:history});
     assert.equal(resolved.hmeres_ergasias_ebdomadas,5);assert.equal(resolved.ores_ergasias_ebdomadas,40);
 });

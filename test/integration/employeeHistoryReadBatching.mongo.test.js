@@ -220,7 +220,7 @@ test('batched History reads preserve real MongoDB results and every preview prot
                     } });
                 await assert.rejects(transaction(session => service.prepareEmployeeSave(f.req, proposed, session)),
                     error => error.code === (mode === 'request' ? 'EMPLOYEE_APPROVED_ATOMIC_COMPLETE_COHERENT_WORK_TERMS_REQUIRED'
-                        : 'EMPLOYEE_APPROVED_ATOMIC_NO_VERIFIED_PRIOR_APPROVAL'));
+                        : 'EMPLOYEE_APPROVED_ATOMIC_APPROVAL_EVIDENCE_CHANGED'));
             }
             assert.deepEqual(await rawState(f), before);
         });
@@ -247,16 +247,20 @@ test('batched History reads preserve real MongoDB results and every preview prot
             }
         });
 
-        await t.test('locked/unknown protection is not bypassed by grouped reads', async () => {
+        await t.test('valid new History is independent of locking; unknown protection remains rejected', async () => {
             const _id = oid(30000);
             await db.periodControlModel.collection.insertOne({ _id, team: f.scope.team, company_kod: f.scope.company_kod,
                 ypokatasthma: '0000', period_start: new Date('2026-11-01'), period_end: new Date('2026-12-31'), status: 'LOCKED' });
             try {
-                for (const legacy of [true, false]) await assert.rejects(prepare(legacy),
-                    error => error.code === 'EMPLOYEE_APPROVED_ATOMIC_FROZEN_OR_UNKNOWN_PERIOD');
+                const before = await rawState(f);
+                for (const legacy of [true,false]) {
+                    const prepared = await prepare(legacy);
+                    assert.equal(prepared.plan.kind,'NEW_CHANGE');
+                }
+                assert.deepEqual(await rawState(f),before);
                 await db.periodControlModel.collection.updateOne({ _id }, { $set: { period_start: 'invalid' } });
                 for (const legacy of [true, false]) await assert.rejects(prepare(legacy),
-                    error => error.code === 'EMPLOYEE_APPROVED_ATOMIC_FROZEN_OR_UNKNOWN_PERIOD');
+                    error => error.code === 'EMPLOYEE_APPROVED_ATOMIC_PERIOD_EVIDENCE_OR_CONCURRENT_CALCULATION');
             } finally { await db.periodControlModel.collection.deleteOne({ _id }); }
         });
 

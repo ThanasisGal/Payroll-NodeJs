@@ -107,7 +107,10 @@ for (const [name, changes, rowChanges] of [
     assert.deepEqual(calculate(row, fact).sanitizedUpdate, calculate(row, null).sanitizedUpdate);
 });
 for (const [name, fields] of [
-    ['locked', { is_locked: true }], ['approved orphan', { orphan_card_resolution: { status: 'HR_APPROVED' } }],
+    ['locked', { is_locked: true }], ['approved orphan', { cards_eos_ora_01:'',
+        apo_ora_01_apologistika:'08:00',eos_ora_01_apologistika:'12:00',
+        orphan_card_resolution: { status: 'HR_APPROVED',policy_version:'orphan-card-continuous:v1',
+            orphan_type:'START_ONLY',approved_interval:{start:'08:00',end:'12:00'} } }],
     ['leave', { adeia: true }], ['sickness', { astheneia: true }], ['hourly authority', { explicit_hourly_leave_hours: 2 }]
 ]) test(`${name} authority protected`, () => {
     const row = { ...baseRow, ...fields }; const fact = derive(row);
@@ -138,11 +141,11 @@ test('overnight post-end gap cannot resume compensation', () => {
     const row = { ...overnight, cards_eos_ora_02: '06:00', cards_apo_ora_03: '06:15', cards_eos_ora_03: '07:00' };
     assert.equal(derive(row, { [C.START]: '01:00', [C.END]: '02:00' }).matchedMinutes, 0);
 });
-test('final tolerance only after matching', () => {
+test('matched shift still preserves unexplained minutes without an external break', () => {
     const row = { ...baseRow, cards_eos_ora_01: '12:00', cards_apo_ora_02: '12:30', cards_eos_ora_02: '16:20', cards_ores_ergasias: 47 / 6 };
     const fact = derive(row, { [C.END]: '12:30' });
     assert.equal(fact.unmatchedMinutes, 10);
-    assert.equal(calculate(row, fact, { proorhApoxorhshMinutes: 15 }).sanitizedUpdate.ores_apoysias_apologistika, 0);
+    assert.equal(calculate(row, fact, { proorhApoxorhshMinutes: 15 }).sanitizedUpdate.ores_apoysias_apologistika, 10 / 60);
 });
 test('inactive recalculation resets old facts; active no shortage also resets', () => {
     const row = { ...baseRow, [S.FIELD]: S.approvedTimeShiftUpdate(derive())[S.FIELD] };

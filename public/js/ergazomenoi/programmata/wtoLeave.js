@@ -114,6 +114,20 @@
             ? 'Η προεπισκόπηση είναι έγκυρη και συμφωνεί ακριβώς με τα δεδομένα προς υποβολή.'
             : incomplete ? 'Η προεπισκόπηση είναι ελλιπής και η υποβολή σταμάτησε. Οι έγκυρες άδειες εμφανίζονται στον πίνακα. 1. Ελέγξτε τους εργαζομένους και τις ημερομηνίες που αναφέρονται παρακάτω. 2. Επιβεβαιώστε τα στοιχεία και εκτελέστε νέα προεπισκόπηση. Δεν αποθηκεύτηκε καμία αλλαγή και δεν έγινε υποβολή.'
                 : 'Δεν υπάρχουν υποβλητέες άδειες στο επιλεγμένο φίλτρο.';
+        const coverage = data.submission_coverage;
+        if (coverage && !['NEW','EMPTY'].includes(coverage.status)) {
+            validPreview = null; submitButton.disabled = true;
+            const submitted = coverage.status === 'SUBMITTED';
+            status.className = submitted ? 'alert alert-success mt-3 mb-0' : 'alert alert-warning mt-3 mb-0';
+            const labels = {PARTIAL:'Μερική κάλυψη από προηγούμενες υποβολές',
+                OVERLAP_CHANGED:'Επικάλυψη με διαφορετικά ήδη υποβληθέντα αποτελέσματα',
+                UNKNOWN:'Μη επιβεβαιωμένη προηγούμενη προσπάθεια'};
+            status.textContent = submitted ? 'ΥΠΟΒΛΗΘΗΚΕ · Πρωτόκολλο: ' + coverage.protocols.join(', ')
+                : (labels[coverage.status] || 'Απαιτείται έλεγχος προηγούμενης υποβολής') +
+                    '. 1. Ελέγξτε τα προηγούμενα πρωτόκολλα. 2. Ζητήστε συμφωνία πριν από νέα υποβολή. ' +
+                    'Δεν δημιουργήθηκε νέα υποβολή και δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: WTO_SUBMISSION_' + coverage.status + '.';
+            if (data.history_documentation_pending) status.textContent += ' · Εκκρεμεί τεκμηρίωση Ιστορικού.';
+        }
     }
     async function requestJson(url, body) {
         const response = await fetch(url, { method: 'POST', headers: csrfHeaders(),

@@ -832,6 +832,7 @@ const OrariaApologistikaModel = model('OrariaApologistika', OrariaApologistikaSc
 
 const IstorikoProslhpseonAllagonSchema = new Schema(
     {
+        employment_contract_end_change: { type: Schema.Types.Mixed },
         team: { type: String, trim: true },
         company_kod: { type: String, trim: true },
         kodikos: { type: String, trim: true },

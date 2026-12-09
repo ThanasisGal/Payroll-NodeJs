@@ -665,8 +665,8 @@ function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, karta
         );
         const classification = classifyDay(expectedWorkInfo.classificationHours, fullDailyHours);
         const payable = reviewNumbers.payableResult(orario || {});
-        const payableHours = kartaErgasias && payable?.paidAbsenceHours > 0
-            ? payable.payableHours : expectedWorkInfo.payHours;
+        const payableHours = kartaErgasias && payable?.payableMinutes != null
+            ? payable.payableMinutes / 60 : expectedWorkInfo.payHours;
         const dailyFactHours = buildDailyFactHours(orario);
         const actualWorkFacts = resolveDailyActualWorkFacts(orario || {});
         dayWarnings.push(...actualWorkFacts.warnings);

@@ -60,6 +60,7 @@ function buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee, argiesD
         });
     }
     const calculationRow = operations.normalizeZeroLengthCardPairs(row);
+    const approvedOrphan = require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(calculationRow);
     const context = { rec: calculationRow, ergazomenos: effectiveEmployee, argiesDateSet,
         proorhProseleyshMinutes, proorhApoxorhshMinutes,
         evelikthProselefshMinutes: parseInt(effectiveEmployee?.evelikth_proselefsh || 0, 10) || 0 };
@@ -69,21 +70,23 @@ function buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee, argiesD
             rawCardEvidenceUnresolved: false, safeOrphan: null, manualOwnership: 'LOCKED_HR_ROW',
             context, workingRow: calculationRow });
     }
-    const update = buildAutoAttendanceReset();
+    const update = approvedOrphan ? Object.fromEntries(['apologistiko_biblio',
+        ...['01','02','03'].flatMap(pair => [`apo_ora_${pair}_apologistika`,`eos_ora_${pair}_apologistika`])]
+        .map(field => [field,field === 'apologistiko_biblio' ? true : calculationRow[field] || ''])) : buildAutoAttendanceReset();
     const verification = operations.resolveCardPairVerification(calculationRow);
-    const safeOrphan = verification.hasUnresolvedCardEvidence
+    const safeOrphan = !approvedOrphan && verification.hasUnresolvedCardEvidence
         ? resolveSafeStartOnlyOrphan(calculationRow, {
               flexibleArrivalMinutes: context.evelikthProselefshMinutes
           })
         : null;
-    const unresolved = verification.hasUnresolvedCardEvidence && !safeOrphan;
+    const unresolved = verification.hasUnresolvedCardEvidence && !safeOrphan && !approvedOrphan;
     if (safeOrphan) {
         const [hour, minute] = safeOrphan.start.split(':').map(Number);
         const start = hour * 60 + minute;
-        const netHours = Number((resolvePayrollBreakIntervals({
+        const minuteFacts = require('../../utils/ergazomenoi/baseWorkMinuteFacts').resolveBaseWorkMinuteFacts({
             row: calculationRow, effectiveEmployee,
-            workIntervals: [{ start, end: start + safeOrphan.durationMinutes }]
-        }).netMinutes / 60).toFixed(2));
+            workIntervals: [{ start, end: start + safeOrphan.durationMinutes }],
+            toleranceMinutes: proorhApoxorhshMinutes });
         Object.assign(update, {
             apologistiko_biblio: safeOrphan.requiresBook,
             kathgoria_ergasias_apologistika: 'ΕΡΓ',
@@ -91,12 +94,13 @@ function buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee, argiesD
             eos_ora_01_apologistika: safeOrphan.end,
             apo_ora_02_apologistika: '', eos_ora_02_apologistika: '',
             apo_ora_03_apologistika: '', eos_ora_03_apologistika: '',
-            ores_ergasias_apologistika: netHours,
-            ores_pragmatikhs_ergasias_apologistika: netHours
+            ores_ergasias_apologistika: minuteFacts.recognizedWorkMinutes / 60,
+            ores_pragmatikhs_ergasias_apologistika: minuteFacts.actualWorkMinutes / 60,
+            ores_apoysias_apologistika: minuteFacts.absenceMinutes / 60
         });
     }
     else if (unresolved) Object.assign(update, operations.buildPartialVerifiedCardUpdate(calculationRow, effectiveEmployee).update);
-    else {
+    else if (!approvedOrphan) {
         const splitUpdate = operations.checkBrokenProgramVsBrokenCards(context);
         Object.assign(update, splitUpdate);
         if (Object.keys(splitUpdate).length === 0) for (let pair = 1; pair <= 3; pair += 1) {
@@ -152,19 +156,23 @@ function buildEmploymentDailyCalculationUpdate({ row, effectiveEmployee, argiesD
     // Οι επόμενοι έλεγχοι δεν πρέπει να αντικαταστήσουν τα ήδη επιλυμένα καθαρά λεπτά.
     if (preliminary.safeOrphan) Object.assign(update, {
         ores_ergasias_apologistika: preliminary.update.ores_ergasias_apologistika,
-        ores_pragmatikhs_ergasias_apologistika: preliminary.update.ores_pragmatikhs_ergasias_apologistika
+        ores_pragmatikhs_ergasias_apologistika: preliminary.update.ores_pragmatikhs_ergasias_apologistika,
+        ores_apoysias_apologistika: preliminary.update.ores_apoysias_apologistika
     });
     Object.assign(update, leaveUpdate, timeShiftUpdate);
     if (effectiveEmployee.legacy_fallback_status === LEGACY_FALLBACK_ASSUMED) {
         const verification = operations.resolveCardPairVerification(workingContext.rec);
         const workIntervals = verification.completePairs.map(pair => ({ start: pair.startMinutes,
             end: pair.startMinutes + pair.durationMinutes }));
-        const hours = verification.hasUnresolvedCardEvidence ? null :
-            resolvePayrollBreakIntervals({ row: workingContext.rec, effectiveEmployee, workIntervals }).netMinutes / 60;
+        const approvedOrphan = require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(workingContext.rec);
+        const hours = approvedOrphan ? require('./apasxoliseisWeeklyIllegalOvertimeCalculationService')
+            .getPayrollCalculationIntervals(workingContext.rec,effectiveEmployee).reduce((sum,x)=>sum+x.end-x.start,0)/60
+            : verification.hasUnresolvedCardEvidence ? null :
+                resolvePayrollBreakIntervals({ row: workingContext.rec, effectiveEmployee, workIntervals }).netMinutes / 60;
         if (!preliminary.safeOrphan && !approvedHourlyLeave?.creditedMinutes && !approvedTimeShift?.shortageMinutes) {
             update.ores_pragmatikhs_ergasias_apologistika = hours;
             if (!(row.adeia_apologistika || row.astheneia_apologistika || row.apousia_apologistika))
-                update.ores_ergasias_apologistika = hours;
+                update.ores_ergasias_apologistika = update.ores_ergasias_apologistika ?? hours;
         }
     }
     if (effectiveEmployee.legacy_fallback_status === LEGACY_FALLBACK_ASSUMED ||

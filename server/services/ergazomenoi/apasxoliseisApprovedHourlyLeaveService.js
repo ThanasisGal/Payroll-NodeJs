@@ -58,7 +58,7 @@ function deriveApprovedHourlyLeave({ row, effectiveEmployee = {}, resolvedArrang
     const empty = { arrangementEffective: active, eligibleIntervals: [], creditedIntervals: [],
         creditedMinutes: 0, creditedHours: 0, leaveCategory: null, requiresHrReview: false,
         reason: null, protected: false };
-    if (row.is_locked === true || hrAuthoritative || row.orphan_card_resolution?.status === 'HR_APPROVED' ||
+    if (row.is_locked === true || hrAuthoritative || require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(row) ||
         row.adeia === true || row.hr_declared_leave === true || row.kathgoria_adeias ||
         row.astheneia === true || row.astheneia_apologistika === true ||
         (row[FLAG] !== true && (row.adeia_apologistika === true || Number(row.explicit_hourly_leave_hours) > 0))) {

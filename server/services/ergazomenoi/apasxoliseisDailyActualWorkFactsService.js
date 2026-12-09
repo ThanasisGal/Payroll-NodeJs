@@ -71,7 +71,7 @@ function resolveDailyActualWorkFacts(row = {}, {
             : calculatedWorkHoursAuthoritative === true;
     const declared = nonNegativeNumber(row.ores_ergasias);
     const cards = nonNegativeNumber(row.cards_ores_ergasias);
-    const calculatedWork = nonNegativeNumber(row.ores_ergasias_apologistika);
+    const calculatedWork = nonNegativeNumber(row.ores_pragmatikhs_ergasias_apologistika ?? row.ores_ergasias_apologistika);
     const approvedSegments = row.egkekrimena_diastimata_oroadeias_apologistika;
     const explicitHourlyLeave = nonNegativeNumber(
         row.egkekrimenh_oroadeia_apologistika === true && approvedSegments !== undefined

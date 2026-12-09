@@ -60,7 +60,8 @@ function buildDailyCompensationBreakdown({
     const facts = resolveDailyActualWorkFacts(row, { calculatedWorkHoursAuthoritative });
     const paidRate = hourlyRateOrNull(paidHourlyRate);
     const legalRate = hourlyRateOrNull(legalHourlyRate);
-    const actualWorkHours = numberOrZero(facts.actualWorkHours);
+    const actualWorkHours = numberOrNull(actualWorkMinutes) === null
+        ? numberOrZero(facts.actualWorkHours) : actualWorkMinutes / 60;
     const nightHours = numberOrZero(row.ores_nyxtas_apologistika);
     const holidayWorkHours = sumFields(row, [
         'ores_argion_prosayxhsh_apologistika',
@@ -167,7 +168,7 @@ function buildDailyCompensationBreakdown({
         : money(premiumAmounts.reduce((total, value) => total + value, 0));
     const grossWorkAmount = baseWorkAmount === null || premiumTotalAmount === null
         ? null
-        : money((payable?.paidAbsenceHours > 0 ? payable.payableHours * paidRate : baseWorkAmount) + premiumTotalAmount);
+        : money((payable?.payableMinutes != null ? payable.payableMinutes / 60 * paidRate : baseWorkAmount) + premiumTotalAmount);
     const hasBlockingReason = reasons.length > 0;
     const verificationStatus = [STATUS.PARTIALLY_VERIFIED, STATUS.UNVERIFIED].includes(
         facts.cardVerificationStatus
@@ -177,6 +178,7 @@ function buildDailyCompensationBreakdown({
 
     return Object.freeze({
         policyVersion: POLICY_VERSION,
+        calculation_semantics_version: require('../../utils/ergazomenoi/payrollCalculationSemantics').CALCULATION_SEMANTICS_VERSION,
         payable,
         ...((actualWorkHours > 0 && paidRate === null ||
             (nightHours > 0 || holidayWorkHours > 0) && legalRate === null) ? {

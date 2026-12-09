@@ -5,7 +5,7 @@ const fs = require('node:fs/promises'), os = require('node:os'), path = require(
 const net = require('node:net'), { spawn } = require('node:child_process');
 const { once } = require('node:events'), assert = require('node:assert/strict');
 const mongoose = require('mongoose');
-async function startApprovedProposalMongo(binary) {
+async function startApprovedProposalMongo(binary, { serverArgs = [], clientOptions = {} } = {}) {
     assert.ok(path.isAbsolute(binary)); await fs.access(binary);
     const artifacts = process.env.PAYROLL_APPROVED_PROPOSAL_TEST_ARTIFACT_DIR || os.tmpdir();
     await fs.mkdir(artifacts, { recursive: true });
@@ -13,7 +13,9 @@ async function startApprovedProposalMongo(binary) {
     const server = net.createServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const port = server.address().port; await new Promise(resolve => server.close(resolve));
     const child = spawn(binary, ['--dbpath', folder, '--port', String(port), '--bind_ip', '127.0.0.1',
-        '--replSet', 'payrollApprovedProposalTest', '--setParameter', 'enableTestCommands=1', '--logpath', path.join(folder, 'mongod.log')], { stdio: 'ignore' });
+        '--replSet', 'payrollApprovedProposalTest', '--setParameter', 'enableTestCommands=1', '--logpath', path.join(folder, 'mongod.log'), ...serverArgs], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let startupError = '';
+    child.stderr.on('data', chunk => { startupError = (startupError + chunk.toString()).slice(-4000); });
     child.on('error', () => {});
     let connection, client, closing;
     const close = () => closing ||= (async () => {
@@ -27,7 +29,7 @@ async function startApprovedProposalMongo(binary) {
         }
     })();
     try {
-        client = new mongoose.mongo.MongoClient(`mongodb://127.0.0.1:${port}/?directConnection=true`, { serverSelectionTimeoutMS: 10000 });
+        client = new mongoose.mongo.MongoClient(`mongodb://127.0.0.1:${port}/?directConnection=true`, { serverSelectionTimeoutMS: 10000, ...clientOptions });
         await client.connect();
         assert.equal((await client.db('admin').command({ serverStatus: 1 })).pid, child.pid);
         const options = await client.db('admin').command({ getCmdLineOpts: 1 });
@@ -35,7 +37,7 @@ async function startApprovedProposalMongo(binary) {
         await client.db('admin').command({ replSetInitiate: { _id: 'payrollApprovedProposalTest', members: [{ _id: 0, host: `127.0.0.1:${port}` }] } });
         await client.close();
         connection = mongoose.createConnection(`mongodb://127.0.0.1:${port}/payroll_approved_proposal_test?replicaSet=payrollApprovedProposalTest`, {
-            autoIndex: false, autoCreate: false, monitorCommands: true, serverSelectionTimeoutMS: 15000
+            autoIndex: false, autoCreate: false, monitorCommands: true, serverSelectionTimeoutMS: 15000, ...clientOptions
         });
         await connection.asPromise();
         assert.equal(connection.host, '127.0.0.1'); assert.equal(connection.port, port);
@@ -56,7 +58,7 @@ async function startApprovedProposalMongo(binary) {
         }
         await models.auditModel.createIndexes(); await models.periodControlModel.createIndexes();
         return { connection, ...models, folder, child, close };
-    } catch (error) { await close(); throw error; }
+    } catch (error) { await close(); if (startupError) error.message += '\nIsolated mongod startup: ' + startupError; throw error; }
 }
 async function seedApprovedProposal(db, { insert = false, employeeCode = '0099' } = {}) {
     const { fixture } = require('./employeeProfileTransactionStore');

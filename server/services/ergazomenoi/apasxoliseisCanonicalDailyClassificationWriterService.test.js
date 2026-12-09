@@ -43,8 +43,10 @@ assert.deepEqual(applyPredeclaredRepoBookRule({ repo: true,
 for (const orphanType of ['START_ONLY', 'END_ONLY']) {
     assert.deepEqual(applyPredeclaredRepoBookRule({ repo: true,
         repo_apologistika: true, kathgoria_ergasias_apologistika: 'ΑΝ',
+        cards_apo_ora_01:orphanType==='START_ONLY'?'08:00':'',cards_eos_ora_01:orphanType==='END_ONLY'?'16:00':'',
+        apo_ora_01_apologistika:'08:00',eos_ora_01_apologistika:'16:00',
         orphan_card_resolution: { status: 'HR_APPROVED',
-            policy_version: ORPHAN_POLICY_VERSION, orphan_type: orphanType }
+            policy_version: ORPHAN_POLICY_VERSION, orphan_type: orphanType,approved_interval:{start:'08:00',end:'16:00'} }
     }, existing), { apologistiko_biblio: true, marker: 'unchanged' },
     `approved ${orphanType} orphan resolution keeps apologistiko_biblio=true`);
 }

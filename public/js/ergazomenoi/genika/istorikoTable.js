@@ -61,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'employment_profile_source',
         'employment_profile_schema_version',
         'employment_profile_fact_certification',
+        'employment_contract_end_change',
         'ekdosh_typoy_egkekrimenhs_rythmishs',
         'symbash',
         'kathgoria_symbashs',

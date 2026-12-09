@@ -1,0 +1,7 @@
+{
+  "scope": "Pure shared payable projection only; same synthetic row, same process, median of five 100000-row batches. Not a production request/DB benchmark.",
+  "before_ms": 183.41229700000002,
+  "after_ms": 311.3358039999998,
+  "database_reads": 0,
+  "production_latency": "NOT VERIFIED"
+}

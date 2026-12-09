@@ -105,9 +105,9 @@ for (const [name, changes, row] of [
 });
 test('raw employee fields without recorded eligible history are neutral', () => {
     const raw = { ...employee, ...history()[0] };
-    const resolvedArrangement = resolveEmploymentProfileFactsForDate(baseRow.hmeromhnia, [],
-        { currentEmployee: raw, scheduledWorkingDay: true });
-    assert.equal(S.deriveApprovedHourlyLeave({ row: baseRow, resolvedArrangement }).creditedMinutes, 0);
+    assert.throws(()=>resolveEmploymentProfileFactsForDate(baseRow.hmeromhnia, [],
+        { currentEmployee: raw, scheduledWorkingDay: true }),{code:'EMPLOYEE_HISTORY_COVERAGE_REQUIRED'});
+    assert.equal(S.deriveApprovedHourlyLeave({ row: baseRow }).creditedMinutes, 0);
 });
 test('scheduled Sunday and holiday premiums are actual-work-only', () => {
     const row = { ...baseRow, hmeromhnia: '2026-09-06', argia: true };
@@ -143,7 +143,9 @@ for (const [name, changes] of [
     for (const key of Object.keys(baseline)) assert.deepEqual(update[key], baseline[key], key);
 });
 for (const changes of [{ is_locked: true }, { hr_declared_leave: true }, { astheneia: true },
-    { orphan_card_resolution: { status: 'HR_APPROVED' } }]) test(`authoritative state preserved: ${JSON.stringify(changes)}`, () => {
+    { cards_eos_ora_01:'',apo_ora_01_apologistika:'08:00',eos_ora_01_apologistika:'12:00',
+        orphan_card_resolution: { status: 'HR_APPROVED',policy_version:'orphan-card-continuous:v1',
+            orphan_type:'START_ONLY',approved_interval:{start:'08:00',end:'12:00'} } }]) test(`authoritative state preserved: ${JSON.stringify(changes)}`, () => {
     const row = { ...baseRow, ...changes };
     assert.deepEqual(calculate(row, derive(row)).sanitizedUpdate, {});
 });
@@ -155,12 +157,12 @@ test('weekly contractual credit does not increase actual work or worked-day dura
     assert.equal(facts.countsAsActualWorkDay, true);
     assert.equal(facts.actualWorkHours, 6);
 });
-test('early departure tolerance applies to final unexplained ten minutes', () => {
+test('break tolerance never erases ten unexplained minutes without an external break', () => {
     const row = { ...baseRow, cards_eos_ora_01: '15:30', cards_apo_ora_02: '', cards_eos_ora_02: '', cards_ores_ergasias: 7.5 };
     const fact = derive(row, { [C.START]: '15:30', [C.END]: '15:50' });
     assert.equal(fact.creditedMinutes, 20);
     assert.equal(fact.unexplainedMinutes, 10);
-    assert.equal(calculate(row, fact, { proorhApoxorhshMinutes: 15 }).sanitizedUpdate.ores_apoysias_apologistika, 0);
+    assert.equal(calculate(row, fact, { proorhApoxorhshMinutes: 15 }).sanitizedUpdate.ores_apoysias_apologistika, 10 / 60);
 });
 test('zero segments reset prior calculated leave without independent cleanup writes', () => {
     const row = { ...baseRow, ...calculate().sanitizedUpdate };

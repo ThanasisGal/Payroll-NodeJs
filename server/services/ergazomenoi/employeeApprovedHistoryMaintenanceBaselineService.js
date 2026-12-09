@@ -40,7 +40,7 @@ function assessApprovedMaintenanceBaseline(input, proposed = null) {
         .map(issue => issue.historyId)).size + acceptedGaps.length;
     const reviewCount = new Set(inspection.issues.filter(issue => !issue.historyId)
         .map(issue => issue.reason)).size;
-    const priorFindingsResolved = (approved.length > 0 || require('./employeeHistoryArchiveStateService').archives(input).length > 0) &&
+    const priorFindingsResolved = (approved.length > 0 || require('./employeeHistoryArchiveStateService').archives(input).length > 0 || inspection.status === 'CLEAN') &&
         require('./employeeHistoryArchiveStateService').managementReady(inspection);
     const latestStart = projection.historyRows.filter(row => day(row.hmeromhnia_proslhpshs) ===
         day(input.currentEmployee.hmeromhnia_proslhpshs)).map(row => day(row.hmeromhnia_isxyos_oron_ergasias_apo))

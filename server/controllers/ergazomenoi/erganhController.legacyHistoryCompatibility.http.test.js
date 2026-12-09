@@ -191,6 +191,10 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
    insertMany:async rows=>deviations.push(...structuredClone(rows))};
   deps.fenceEmployeeHistoryReferences=async()=>{};
   deps.replaceWeeklyRepoDeviations=bind(section('async function replaceWeeklyRepoDeviations(','async function completeBulkSafePairTransfer(')+';return replaceWeeklyRepoDeviations;',deps);
+  deps.loadSuspiciousShortCompanySettings=bind(
+   section('const SUSPICIOUS_SHORT_COMPANY_SELECT_FIELDS =','async function loadHrDailyActualWorkResolutionContext(')+
+   section('async function loadSuspiciousShortCompanySettings(','function weeklyHrApiError(')+';return loadSuspiciousShortCompanySettings;',
+   {...deps,require:Module.createRequire(require.resolve('./erganhController'))});
   const runPost=bind(section('async function runWeeklyRepoPostCheck(','async function replaceWeeklyRepoDeviations(')+';return runWeeklyRepoPostCheck;',deps);
   deps.runWeeklyRepoPostCheck=async args=>{f.weeklyPostCheckCalls=(f.weeklyPostCheckCalls||0)+1;return runPost(args);};
   deps.phaseDetectorService=require('../../services/kinhseis/phaseDetectorService');

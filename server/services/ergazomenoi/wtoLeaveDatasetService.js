@@ -143,6 +143,8 @@ async function loadWtoLeaveDataset({ scope, input, models = {}, requireCurrentRe
         sum + (row.full_day ? 1 : row.intervals.length), 0);
     const submissionWindow = wtoLeaveSubmissionWindow([search.from, ...dates].sort()[0], now);
     const response = {
+        history_documentation_pending: sourceRows.some(row =>
+            require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').historyPending(row)),
         ...submissionWindow,
         success: true,
         search_from: search.from,

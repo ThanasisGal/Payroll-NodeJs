@@ -174,6 +174,20 @@
                 : 'Η προεπισκόπηση είναι έτοιμη για υποβολή στο ΕΡΓΑΝΗ.'
             : data.blocker_count ? 'Η προεπισκόπηση δεν μπορεί να υποβληθεί ακόμη.\nΕλέγξτε τις γραμμές με ένδειξη στη στήλη «Κατάσταση».'
                 : 'Δεν υπάρχουν υποβλητέες νόμιμες υπερωρίες στο επιλεγμένο φίλτρο.';
+        const coverage = data.submission_coverage;
+        if (coverage && !['NEW','EMPTY'].includes(coverage.status)) {
+            validPreview = null; submitButton.disabled = true;
+            const submitted = coverage.status === 'SUBMITTED';
+            status.className = submitted ? 'alert alert-success mt-3 mb-0' : 'alert alert-warning mt-3 mb-0';
+            const labels = {PARTIAL:'Μερική κάλυψη από προηγούμενες υποβολές',
+                OVERLAP_CHANGED:'Επικάλυψη με διαφορετικά ήδη υποβληθέντα αποτελέσματα',
+                UNKNOWN:'Μη επιβεβαιωμένη προηγούμενη προσπάθεια'};
+            status.textContent = submitted ? 'ΥΠΟΒΛΗΘΗΚΕ · Πρωτόκολλο: ' + coverage.protocols.join(', ')
+                : (labels[coverage.status] || 'Απαιτείται έλεγχος προηγούμενης υποβολής') +
+                    '. 1. Ελέγξτε τα προηγούμενα πρωτόκολλα. 2. Ζητήστε συμφωνία πριν από νέα υποβολή. ' +
+                    'Δεν δημιουργήθηκε νέα υποβολή και δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: WTO_SUBMISSION_' + coverage.status + '.';
+            if (data.history_documentation_pending) status.textContent += ' · Εκκρεμεί τεκμηρίωση Ιστορικού.';
+        }
     }
     rowsBody.addEventListener('mouseover', (event) => {
         const target = tooltipTarget(event.target);

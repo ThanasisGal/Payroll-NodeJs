@@ -273,3 +273,16 @@ test('PR406 0002 stale contract detected from server context before preview',asy
  assert.equal((await h.client.tryHandle(h.args)).saved,false);
  assert.equal(h.calls.length,1);
 });
+test('1.11.4: final XML temporary storage routes a real dated contract-end removal through the existing full-form writer',async()=>{
+ const initial={...t5,hmeromhnia_allaghs_symbashs:'2026-04-01',hmeromhnia_allaghs_orarioy_apo:'2026-04-01',
+  hmeromhnia_allaghs_orarioy_eos:'2026-04-07',hmeromhnia_isxyos_oron_ergasias_apo:'2026-04-01',hmeromhnia_lhxhs_symbashs:'2026-09-30'};
+ const profile=require('../../../../server/utils/ergazomenoi/historicalProfileComparison').clientBaseline(initial);
+ const h=harness({initial,next:{...initial,hmeromhnia_allaghs_symbashs:'2026-10-01',hmeromhnia_allaghs_orarioy_apo:'2026-10-01',
+  hmeromhnia_allaghs_orarioy_eos:'2026-10-07',hmeromhnia_isxyos_oron_ergasias_apo:'2026-10-01',hmeromhnia_lhxhs_symbashs:''},
+  actions:{isPermanent:false,erganiUploadMethod:'xml'},responses:[response({...context(t5),approvedHistoryRequired:false,currentProfile:profile})]});
+ h.args.baselineNode.dataset.profileBaseline=JSON.stringify(profile);let change;h.args.onChange=value=>{change=value;};
+ const result=await h.client.tryHandle(h.args);
+ assert.equal(result.handled,false);assert.equal(change.kind,'NEW_CHANGE');assert.equal(change.effectiveFrom,'2026-10-01');
+ assert.equal(change.correctedTerms.hmeromhnia_lhxhs_symbashs,null);assert.equal(h.calls.length,1);
+ assert.deepEqual(h.args.selectedActions,{isPermanent:false,erganiUploadMethod:'xml'});
+});

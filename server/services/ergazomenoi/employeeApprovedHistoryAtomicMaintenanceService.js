@@ -58,6 +58,14 @@ function assertAtomicPeriodProtection(protection) {
             row.status !== 'OPEN' || row.active_calculation_id))
         throw blocked('FROZEN_OR_UNKNOWN_PERIOD');
 }
+function assertHistorySavePeriodProtection(protection, kind) {
+    if (kind !== 'NEW_CHANGE') return assertAtomicPeriodProtection(protection);
+    // History is an independently dated fact. Closed periods continue reading
+    // their immutable snapshots; saving a new fact never recalculates them.
+    if (!protection || protection.uncertain || !Array.isArray(protection.controls) ||
+        !Array.isArray(protection.snapshots) || protection.controls.some(row => row.active_calculation_id))
+        throw blocked('PERIOD_EVIDENCE_OR_CONCURRENT_CALCULATION');
+}
 function atomicPlanFingerprint(input, protection, options) {
     const fingerprintInput = options.allowMissing ? { ...input, currentEmployee: Object.fromEntries(
         Object.entries(input.currentEmployee).filter(([field]) => field !== 'employee_profile_mutation_sequence')) } : input;
@@ -154,7 +162,7 @@ function decide(input, request, periodProtection, options = {}) {
     if (!Object.hasOwn(input.protectedReferenceSummary, targetId) ||
         !Array.isArray(input.protectedReferenceSummary[targetId])) throw blocked('REFERENCES_NOT_VERIFIED');
     // Both real-period controls and frozen references must be positively known.
-    const assertPeriodProtection = () => assertAtomicPeriodProtection(periodProtection);
+    const assertPeriodProtection = () => assertHistorySavePeriodProtection(periodProtection, request.kind);
     const edition = options.correctionEdition === true && request.kind === 'CORRECT_SAVED_ERROR';
     if (!options.allowMissing && !edition) assertPeriodProtection();
     if (!edition && request.kind !== 'NEW_CHANGE' && input.protectedReferenceSummary[targetId].length)
@@ -202,6 +210,12 @@ function decide(input, request, periodProtection, options = {}) {
             [C.CHANGE]: new Date(request.effectiveFrom + 'T00:00:00.000Z') };
         nextRow = { ...proposal.historyInsertDraft,
             createdAt: updated, updatedAt: updated };
+        if (day(target[C.CONTRACT_END]) && Object.hasOwn(request.correctedTerms, C.CONTRACT_END) &&
+            request.correctedTerms[C.CONTRACT_END] === null) {
+            nextRow.employment_contract_end_change = { version:'contract-end-change:v1',
+                kind:'FIXED_TO_INDEFINITE', effective_from:request.effectiveFrom,
+                previous_end:day(target[C.CONTRACT_END]) };
+        }
     } else {
         if (!edition && (proposal.mode !== 'AUDITED_EXISTING_ROW_CORRECTION' ||
             !verified.atomicSuccessors?.includes(targetId)))
@@ -352,6 +366,7 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
         } finally { stopState(); }
     }
     async function prepare(input, request, session, options = {}) {
+        const approvalEvidence = hash(input.approvedHistoryDecisions);
         let inspected, inspectionProof;
         if (options.allowMissing && !options.correctionEdition) {
             inspected = decide(input, request, null, { ...options, inspectOnly:true });
@@ -378,19 +393,21 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             ? null : day(original[C.END]) };
         const protection = await SaveTiming.measure('preparation.period_protection', () =>
             d.periodProtection({ input, period, session, dependencies: d, preserveOriginal: true }));
+        if (approvalEvidence !== hash(input.approvedHistoryDecisions))
+            throw blocked('APPROVAL_EVIDENCE_CHANGED');
         // Keep the completed pure inspection only while its FULL typed evidence
         // and request are unchanged. This is call-local, never a request cache.
         // Period protection is still freshly read and checked; commit retains
         // every fence, reauthorization, reread and final verification below.
         if (inspected && inspectionProof === hash({ input, request, options })) {
-            if (!options.inspectOnly) assertAtomicPeriodProtection(protection);
+            if (!options.inspectOnly) assertHistorySavePeriodProtection(protection, request.kind);
             return { ...inspected, sourceFingerprint: atomicPlanFingerprint(input, protection, options),
                 protectionProof: protection };
         }
         const plan = decide(input, request, protection, options);
         if (plan.edition) {
             const P = require('./employeeHistoryApprovedProposalContract');
-            const fields = Object.keys(plan.targetPatch).filter(field => C.PROFILE_FIELDS.includes(field) &&
+            const fields = Object.keys(plan.targetPatch).filter(field => P.permittedFields.includes(field) &&
                 !equal(plan.targetBusinessBefore[field], plan.targetPatch[field]));
             const auth = require('./employeeHistoryManualAuthorizationService');
             const companyModel = d.companyModel || require('../../models/companies').CompaniesModel;
@@ -492,8 +509,8 @@ function createApprovedHistoryAtomicMaintenanceService(overrides = {}) {
             await SaveTiming.measure('mongo.company_fence', () => d.claimCompanyPeriod({connection:d.connection,scope:input.scope,session}));
             // Claim the *raw BSON* protection documents. The initial OPEN
             // observation alone is not a concurrency guarantee.
-            await SaveTiming.measure('mongo.period_fences', () => d.claimPeriodProtection({ protection:plan.protectionProof,
-                connection:d.connection, session }));
+            if (plan.kind !== 'NEW_CHANGE') await SaveTiming.measure('mongo.period_fences', () => d.claimPeriodProtection({
+                protection:plan.protectionProof, connection:d.connection, session }));
             if (!(await SaveTiming.measure('mongo.audit_ready', () => d.auditReady())))
                 throw blocked('AUDIT_UNAVAILABLE',503);
             const before = input.completeHistoryRows.find(row => id(row) === plan.targetId);

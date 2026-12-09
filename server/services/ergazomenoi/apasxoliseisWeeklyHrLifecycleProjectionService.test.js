@@ -951,8 +951,10 @@ assert.ok(departureOrphanBefore.stages.stage1.blockers.includes(
     'UNRESOLVED_INCOMPLETE_CARD_EVIDENCE'));
 const departureOrphanApprovedRows = departureTuesdayOrphanSlice.map((row, index) => index !== 1 ? row : ({
     ...row, kathgoria_ergasias_apologistika: 'ΕΡΓ', ores_ergasias_apologistika: 8,
+    apo_ora_01_apologistika: '14:52', eos_ora_01_apologistika: '22:52',
     orphan_card_resolution: { status: 'HR_APPROVED',
-        policy_version: 'orphan-card-continuous:v1' }
+        policy_version: 'orphan-card-continuous:v1', orphan_type: 'START_ONLY',
+        approved_interval: {start:'14:52',end:'22:52'} }
 }));
 const departureOrphanAfter = buildWeeklyHrLifecycleProjection({
     weekRows: departureOrphanApprovedRows, effectiveProfile: profile,

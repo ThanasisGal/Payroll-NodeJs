@@ -140,6 +140,7 @@ function buildLegacyFallbackCompensation({ profile, row, hours = null, payable =
             'payableHours', 'deductibleAbsenceHours'].every(field =>
             typeof payable[field] === 'number' && Number.isFinite(payable[field]) && payable[field] >= 0);
     return { status: LEGACY_FALLBACK_ASSUMED, legacy_fallback_status: LEGACY_FALLBACK_ASSUMED,
+        calculation_semantics_version: require('../../utils/ergazomenoi/payrollCalculationSemantics').CALCULATION_SEMANTICS_VERSION,
         calculation_executed: true, all_results_documented: false, history_terms_unavailable: true,
         assumed_work_terms: profile.assumed_work_terms || {},
         actual_work_hours: row.ores_pragmatikhs_ergasias_apologistika ?? row.ores_ergasias_apologistika ?? null,

@@ -21971,3 +21971,22 @@ body:has(.employment-review-page-shell) {
 }
 
 #employmentReviewWorkspace #employmentReviewStage3Collapse .weekly-hr-stage3-decisions-table .stage3-col-action { width: 9.5rem; }
+.employment-corrective-preview { min-width: 0; max-height: 60vh; overflow-y: auto; overflow-wrap: anywhere; font-size: clamp(.85rem, 1.4vw, 1rem); text-align: left; }
+.employment-corrective-preview-table { max-width: 100%; overflow-x: auto; }
+.employment-corrective-preview-table table { min-width: 46rem; }
+.swal2-popup.employment-corrective-popup { max-height: calc(100dvh - 2rem) !important; min-width: 0; }
+.swal2-popup.employment-corrective-popup .swal2-html-container { min-height: 0; overflow-y: auto; }
+.swal2-popup.employment-corrective-popup .swal2-actions { flex: 0 0 auto; flex-wrap: wrap; max-width: calc(100% - 2rem); min-width: 0; }
+.swal2-popup.employment-corrective-popup .swal2-actions button { max-width: 100%; white-space: normal !important; overflow-wrap: anywhere; min-height: 2.5rem; }
+.swal2-popup.employment-corrective-popup .swal2-html-container > :is(input, select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; margin-inline: 0; font-size: clamp(.85rem, 1.4vw, 1rem); }
+.swal2-popup.employment-corrective-popup .swal2-html-container > label { overflow-wrap: anywhere; }
+.swal2-popup.employment-corrective-popup .swal2-html-container [hidden] { display: none !important; }
+@layer application-buttons {
+    .employment-review-swal-container .swal2-popup.employment-corrective-popup .swal2-actions > button {
+        white-space: normal !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        height: auto !important;
+        overflow-wrap: anywhere;
+    }
+}

@@ -37,7 +37,7 @@ test('0031 / 05-04: ολόκληρη η ημερήσια και εβδομαδι
     const before = structuredClone(row);
     const target = daily(row);
     assert.equal(hooks.getPayrollDailyWorkMinutes(row, employee), 299);
-    assert.equal(target.ores_ergasias_apologistika, 4.98);
+    assert.equal(target.ores_ergasias_apologistika, 299 / 60);
     assert.equal(target.ores_argion_ergasia_apologistika, 4.98);
     const weekRows = Array.from({ length: 6 }, (_, i) => daily({
         hmeromhnia: new Date(Date.UTC(2026, 2, 30 + i)).toISOString().slice(0, 10),
@@ -49,7 +49,7 @@ test('0031 / 05-04: ολόκληρη η ημερήσια και εβδομαδι
         calculatedWorkHoursAuthoritative: true, allowDeclaredRepoIdentityOverride: true });
     assert.equal(analysis.seventhDay.hmeromhnia, '2026-04-05');
     assert.equal(analysis.seventhDay.severity, 'SERIOUS_VIOLATION');
-    assert.equal(analysis.seventhDay.illegalOvertimeHours, 4.98);
+    assert.equal(analysis.seventhDay.illegalOvertimeHours, 299 / 60);
     assert.ok(weekRows.reduce((sum, r) => sum + r.ores_ergasias_apologistika, 0) < 40);
     const overlay = buildWeeklyIllegalOvertimeUpdate(target, employee,
         analysis.seventhDay.illegalOvertimeHours, new Set(), { clearOverlappingLegal: true });
@@ -58,10 +58,10 @@ test('0031 / 05-04: ολόκληρη η ημερήσια και εβδομαδι
     const breakdown = buildDailyCompensationBreakdown({ row: { ...target, ...overlay },
         paidHourlyRate: 10, legalHourlyRate: 8, calculatedWorkHoursAuthoritative: true,
         weeklyIllegalOvertimeHours: analysis.seventhDay.illegalOvertimeHours });
-    assert.equal(breakdown.hours.actualWorkHours, 4.98);
+    assert.equal(breakdown.hours.actualWorkHours, 299 / 60);
     assert.equal(breakdown.hours.sundayHolidayWorkHours, 4.98);
-    assert.equal(breakdown.hours.illegalOvertimeHours, 4.98);
-    assert.equal(breakdown.amounts.baseActualWorkAmount, 49.8);
+    assert.equal(breakdown.hours.illegalOvertimeHours, 299 / 60);
+    assert.equal(breakdown.amounts.baseActualWorkAmount, 49.83);
     assert.equal(breakdown.accumulationRule, 'BASE_ONCE_PREMIUMS_CUMULATIVE');
     const { buildWeeklyRepoPostCheckWritePlan } = require('../../services/ergazomenoi/apasxoliseisWeeklyPostCheckWritePlanService');
     const profile = { ...employee, kodikos: '0031', pragmatikoOromisthio: 10, nomimoOromisthio: 8 };
@@ -72,10 +72,10 @@ test('0031 / 05-04: ολόκληρη η ημερήσια και εβδομαδι
         sameRunDailyCalculatedRowIds: new Set(weekRows.map(r => r._id)),
         resolveProfileForDate: () => profile, buildWeeklyIllegalOvertimeUpdate });
     const finalUpdate = plan.bulkOps.find(op => op.updateOne.filter._id === 'fixture-6').updateOne.update.$set;
-    assert.equal(finalUpdate.ores_pragmatikhs_ergasias_apologistika, 4.98);
+    assert.equal(finalUpdate.ores_pragmatikhs_ergasias_apologistika, 299 / 60);
     assert.equal(finalUpdate.ores_paranomhs_yperorias_argion_apologistika, 4.98);
-    assert.equal(finalUpdate.compensation_breakdown_apologistika.hours.actualWorkHours, 4.98);
-    assert.equal(finalUpdate.compensation_breakdown_apologistika.amounts.baseActualWorkAmount, 49.8);
+    assert.equal(finalUpdate.compensation_breakdown_apologistika.hours.actualWorkHours, 299 / 60);
+    assert.equal(finalUpdate.compensation_breakdown_apologistika.amounts.baseActualWorkAmount, 49.83);
     assert.ok(plan.bulkOps.every(op => !['fixture-0', 'fixture-1'].includes(op.updateOne.filter._id)));
     assert.deepEqual(daily(row), target);
     assert.deepEqual(row, before);
@@ -98,11 +98,12 @@ test('ελλιπές δεύτερο ζεύγος: τα αποδεδειγμέν�
 });
 test('εγκεκριμένες ώρες ορφανής κάρτας χρησιμοποιούν το ίδιο συνθετικό διάλειμμα', () => {
     const approved = { ...row, cards_eos_ora_01: '', apo_ora_01_apologistika: '12:30',
-        eos_ora_01_apologistika: '17:59', orphan_card_resolution: { status: 'HR_APPROVED' } };
+        eos_ora_01_apologistika: '17:59', orphan_card_resolution: { status: 'HR_APPROVED',
+            policy_version:'orphan-card-continuous:v1',orphan_type:'START_ONLY',approved_interval:{start:'12:30',end:'17:59'} } };
     assert.equal(hooks.getPayrollDailyWorkMinutes(approved, employee), 299);
 });
 test('εσωτερικό διάλειμμα και μικρή παρουσία διατηρούν την ορθή πραγματική εργασία', () => {
-    assert.equal(daily(row, { ...employee, dialleima_entos_ektos_orarioy: true }).ores_ergasias_apologistika, 5.48);
+    assert.equal(daily(row, { ...employee, dialleima_entos_ektos_orarioy: true }).ores_ergasias_apologistika, 329 / 60);
     const short = daily({ ...row, cards_eos_ora_01: '16:40', cards_ores_ergasias: 250 / 60 });
     assert.equal(short.ores_ergasias_apologistika, 4);
     assert.equal(short.ores_argion_ergasia_apologistika, 4);

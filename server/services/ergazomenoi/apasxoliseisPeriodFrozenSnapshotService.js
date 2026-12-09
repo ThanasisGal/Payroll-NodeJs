@@ -133,6 +133,9 @@ function buildEmploymentPeriodFrozenSnapshot(input = {}) {
     const snapshot = canonicalize({
         snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
         source_calculation_version: String(input.sourceCalculationVersion || DEFAULT_SOURCE_VERSION),
+        ...((input.dailyResults || []).some(row => row.compensation_breakdown_apologistika?.calculation_semantics_version)
+            ? {calculation_semantics_versions: [...new Set(input.dailyResults.map(row =>
+                row.compensation_breakdown_apologistika?.calculation_semantics_version || 'LEGACY_UNRECORDED'))].sort()} : {}),
         scope,
         employees,
         weekly_calculation_context: {
