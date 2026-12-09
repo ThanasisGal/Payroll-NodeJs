@@ -78,7 +78,7 @@ function normalizeCorrectionCommands(input) {
             'Το αίτημα περιέχει πεδίο αποτελέσματος που υπολογίζεται αποκλειστικά από τον server.');
     }
     const allowedBodyFields = new Set(['ypokatasthma', 'case_id', 'reason', 'request_id',
-        'requires_new_submission', 'corrections', 'preview_only', 'confirmed', 'preview_fingerprint']);
+        'requires_new_submission', 'corrections', 'preview_only', 'confirmed', 'preview_fingerprint', 'historical_policy_supplement']);
     if (Object.keys(body).some((key) => !allowedBodyFields.has(key))) {
         throw commandError('INVALID_CORRECTIVE_COMMAND_FIELD', 'Το αίτημα περιέχει μη επιτρεπτό πεδίο.');
     }

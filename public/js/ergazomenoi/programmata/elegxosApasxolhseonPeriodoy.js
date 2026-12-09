@@ -8484,6 +8484,16 @@ async function runHistoricalReconstruction() {
     const state = currentEmploymentPeriodControl;
     const scope = getActiveEmploymentReviewScope();
     const reassess = state?.allowed_actions?.historical_reassess === true;
+    let impactEvidence = '';
+    if (reassess && state?.historical_reconstruction?.dependency_status === 'CURRENT') {
+        const impact = await employmentReviewSwal({ title: 'Συγκεκριμένη επίπτωση νέων υπολογισμών',
+            text: 'Τα παλαιά δεδομένα παραμένουν τρέχοντα. Αναφέρετε τη συγκεκριμένη αριθμητική διαφορά, τις επηρεαζόμενες ημέρες και την πηγή τεκμηρίωσης. Απαιτείται απογραφή της συγκεκριμένης περιόδου πριν από την εντολή. Δεν επιλέγονται άλλες περίοδοι και τα κλειδωμένα αποτελέσματα διατηρούνται.',
+            input: 'textarea', inputAttributes: { maxlength: '2000' }, showCancelButton: true,
+            confirmButtonText: 'Συνέχεια στην έγκριση', cancelButtonText: 'Ακύρωση',
+            inputValidator: value => String(value || '').trim() ? undefined : '1. Καταχωρίστε τη συγκεκριμένη επίπτωση. 2. Αναφέρετε την τεκμηρίωση. Δεν αποθηκεύτηκε καμία αλλαγή.' });
+        if (!impact.isConfirmed) return;
+        impactEvidence = String(impact.value).trim();
+    }
     const defaultReason = reassess
         ? historicalReconstructionDefaultReasons.reassessment
         : historicalReconstructionDefaultReasons.reconstruction;
@@ -8505,7 +8515,7 @@ async function runHistoricalReconstruction() {
     const authorized = await fetch('/api/prodhlomena-oraria/review/period-control/historical-reconstruction/authorize', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CSRF-Token': csrfToken },
         body: JSON.stringify({ ypokatasthma: branch, reason: String(confirmation.value).trim(),
-            request_id: requestId, confirmation: true })
+            request_id: requestId, confirmation: true, ...(impactEvidence ? { calculation_impact_evidence: impactEvidence } : {}) })
     });
     const authorization = await authorized.json();
     if (!authorized.ok || !authorization.success) throw new Error(authorization.message || 'Η εξουσιοδότηση απέτυχε.');
@@ -8529,6 +8539,35 @@ function currentCorrectiveBranch() {
     return getActiveEmploymentReviewScope().ypokatasthma;
 }
 
+async function requestCorrectiveHistoricalPolicy(payload) {
+    const range = payload.required_coverage || {};
+    const result = await employmentReviewSwal({ title: 'Συμπλήρωση ιστορικής ανοχής',
+        customClass: { popup: 'employment-corrective-popup' },
+        html: '<p>Η ιστορική ανοχή δεν έχει καταγραφεί στο αρχικό παγωμένο αποτέλεσμα.</p>' +
+            '<p>Τρέχουσα εταιρική τιμή (μόνο πληροφορία): <strong>' + escapeHtml(payload.current_company_value ?? 'Μη διαθέσιμη') + '</strong> λεπτά. Δεν χρησιμοποιείται αυτόματα.</p>' +
+            '<label for="historicalPolicyValue">Ιστορική τιμή σε λεπτά</label><input id="historicalPolicyValue" class="swal2-input" type="number" min="0" step="1">' +
+            '<label for="historicalPolicyFrom">Ισχύς από</label><input id="historicalPolicyFrom" class="swal2-input" type="date" value="' + escapeHtml(range.from || '') + '">' +
+            '<label for="historicalPolicyTo">Ισχύς έως</label><input id="historicalPolicyTo" class="swal2-input" type="date" value="' + escapeHtml(range.to || '') + '">' +
+            '<label for="historicalPolicySource">Πηγή ιστορικής τεκμηρίωσης</label><textarea id="historicalPolicySource" class="swal2-textarea" maxlength="2000"></textarea>' +
+            '<label for="historicalPolicyReason">Αιτιολογία συμπλήρωσης</label><textarea id="historicalPolicyReason" class="swal2-textarea" maxlength="2000"></textarea>' +
+            '<label><input id="historicalPolicyConfirmed" type="checkbox"> Επιβεβαιώνω ρητά την ιστορική τιμή και την τεκμηρίωσή της.</label>' +
+            '<p>Δεν αποθηκεύεται αλλαγή σε αυτό το βήμα. Ακολουθεί χωριστή έγκριση ΠΡΙΝ/ΜΕΤΑ.</p>',
+        showCancelButton: true, focusCancel: true, confirmButtonText: 'Προεπισκόπηση με την ιστορική τιμή', cancelButtonText: 'Ακύρωση',
+        preConfirm: () => {
+            const read = id => document.getElementById(id).value.trim();
+            const raw = read('historicalPolicyValue'), value = Number(raw);
+            const from = read('historicalPolicyFrom'), to = read('historicalPolicyTo');
+            const source = read('historicalPolicySource'), reason = read('historicalPolicyReason');
+            if (!raw || !Number.isSafeInteger(value) || value < 0 || !from || !to || from > range.from || to < range.to ||
+                !source || !reason || !document.getElementById('historicalPolicyConfirmed').checked) {
+                Swal.showValidationMessage('Η ιστορική συμπλήρωση δεν είναι πλήρης. 1. Συμπληρώστε τιμή, διάστημα, πηγή και αιτιολογία. 2. Επιβεβαιώστε την ιστορική τιμή. Δεν αποθηκεύτηκε καμία αλλαγή.');
+                return false;
+            }
+            return { value, from, to, source, reason, confirmed: true };
+        } });
+    return result.isConfirmed ? result.value : null;
+}
+
 function buildCorrectiveDerivedPreviewHtml(preview) {
     const time = minutes => {const value=Math.round(Number(minutes)||0);return Math.floor(value/60)+':'+String(value%60).padStart(2,'0');};
     const facts = row => {const p=row.compensation_breakdown_apologistika?.payable || {};
@@ -8550,6 +8589,9 @@ function buildCorrectiveDerivedPreviewHtml(preview) {
             : 'Η σύγκριση με την αρχική δήλωση WTODailyA δεν επιβεβαιώθηκε. 1. Ελέγξτε την καταχωρισμένη δήλωση και το πρωτόκολλο. 2. Ζητήστε συμφωνία πριν από οποιαδήποτε ενέργεια στο ΕΡΓΑΝΗ. Η προεπισκόπηση δεν αποθήκευσε αλλαγές. Κωδικός αναφοράς: CORRECTIVE_SUBMISSION_NOT_VERIFIED.';
     return '<div class="employment-corrective-preview"><p>Το αρχικό παγωμένο αποτέλεσμα και οι κάρτες διατηρούνται αμετάβλητα. ' +
         'Αποθηκεύεται χωριστό διορθωμένο αποτέλεσμα. Δεν εκτελείται μισθοδοσία ή υποβολή στο ΕΡΓΑΝΗ.</p>' +
+        (preview.historical_policy_supplement ? '<p><strong>Ρητή ιστορική συμπλήρωση: ' + escapeHtml(preview.historical_policy_supplement.value) +
+            ' λεπτά, ' + escapeHtml(preview.historical_policy_supplement.from) + ' έως ' + escapeHtml(preview.historical_policy_supplement.to) +
+            '.</strong> Πηγή: ' + escapeHtml(preview.historical_policy_supplement.source) + '. Αιτιολογία: ' + escapeHtml(preview.historical_policy_supplement.reason) + '</p>' : '') +
         '<p><strong>Σύνολο πληρωτέων περιόδου: '+time(total(preview.before))+' → '+time(total(preview.after))+'</strong></p>' +
         '<div class="employment-corrective-preview-table"><table class="table table-sm"><thead><tr><th>Ημέρα</th><th>Πραγματική εργασία ΠΡΙΝ/ΜΕΤΑ</th><th>Πληρωτέες ΠΡΙΝ/ΜΕΤΑ</th><th>Πίστωση ανοχής</th><th>Πληρωτέα απουσία</th><th>Εκπιπτόμενη απουσία</th></tr></thead><tbody>'+lines+'</tbody></table></div>' +
         '<details><summary>Διαφορές βασικής εργασίας και ανεξάρτητων προσαυξήσεων</summary><ul>'+changes+'</ul></details>' +
@@ -8626,16 +8668,23 @@ async function calculateCorrectivePayroll() {
         body: JSON.stringify(body)
     });
     let response, payload;
-    if (command.type === 'RECALCULATE_DERIVED_RESULTS') {
+    {
         response = await send({...requestBody,preview_only:true}); payload = await response.json();
         if (!response.ok || !payload.success) throw new Error(payload.message || 'Η προεπισκόπηση της διόρθωσης σταμάτησε.');
+        if (payload.policy_required) {
+            const supplement = await requestCorrectiveHistoricalPolicy(payload);
+            if (!supplement) return;
+            requestBody.historical_policy_supplement = supplement;
+            response = await send({...requestBody, preview_only:true}); payload = await response.json();
+            if (!response.ok || !payload.success || payload.policy_required) throw new Error(payload.message || 'Η ιστορική συμπλήρωση δεν επιβεβαιώθηκε. 1. Ελέγξτε την τεκμηρίωση. 2. Εκτελέστε νέα προεπισκόπηση. Δεν αποθηκεύτηκε καμία αλλαγή.');
+        }
         const approval = await employmentReviewSwal({title:'ΠΡΙΝ / ΜΕΤΑ — διορθωμένα αποτελέσματα',
             customClass:{popup:'employment-corrective-popup'},
             html:buildCorrectiveDerivedPreviewHtml(payload), showCancelButton:true,focusCancel:true,
             confirmButtonText:'Έγκριση και αποθήκευση διορθωμένου αποτελέσματος',cancelButtonText:'Ακύρωση'});
         if(!approval.isConfirmed)return;
         response=await send({...requestBody,confirmed:true,preview_fingerprint:payload.preview_fingerprint});
-    } else response=await send(requestBody);
+    }
     payload=await response.json();
     if (!response.ok || !payload.success) throw new Error(payload.message || 'Ο διορθωτικός υπολογισμός απέτυχε.');
     await loadEmploymentPeriodControl(currentCorrectiveBranch());

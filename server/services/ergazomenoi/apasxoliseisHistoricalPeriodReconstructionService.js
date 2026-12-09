@@ -363,7 +363,7 @@ async function calculateHistoricalFingerprintsCore({ scope, prodhlomenaModel = P
     });
 }
 async function authorizeHistoricalReconstruction({ session: userSession, scope, reason, requestId,
-    confirmation, transactionEvidence = null, now = new Date(), periodControlModel = PeriodControlModel,
+    confirmation, calculationImpactEvidence = '', transactionEvidence = null, now = new Date(), periodControlModel = PeriodControlModel,
     auditModel = LifecycleAuditModel, transactionRunner = transaction,
     fingerprintResolver = calculateHistoricalFingerprints }) {
     if (transactionEvidence) {
@@ -380,7 +380,11 @@ async function authorizeHistoricalReconstruction({ session: userSession, scope, 
     if (!isPastDeadline(scope.period_end, now)) throw reconstructionError(
         'HISTORICAL_RECONSTRUCTION_NOT_OVERDUE', 409,
         'Η περίοδος είναι εντός προθεσμίας και χρησιμοποιεί τον κανονικό υπολογισμό.');
-    const identity = commandIdentity({ scope, reason: cleanReason, requestId: cleanRequestId, action: 'AUTHORIZE' });
+    const impact = typeof calculationImpactEvidence === 'string' ? calculationImpactEvidence.trim() : '';
+    if (impact.length > 2000) throw reconstructionError('CALCULATION_IMPACT_INVALID', 400,
+        'Η τεκμηρίωση επανεκτίμησης είναι υπερβολικά μεγάλη. 1. Περιορίστε την σε 2000 χαρακτήρες. 2. Αναφέρετε τις συγκεκριμένες ημέρες και την πηγή της διαφοράς. Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CALCULATION_IMPACT_INVALID.');
+    const identity = commandIdentity({ scope, reason: impact ? JSON.stringify([cleanReason, impact]) : cleanReason,
+        requestId: cleanRequestId, action: 'AUTHORIZE' });
     try {
         return await transactionRunner(async (dbSession) => {
         const current = await periodControlModel.findOne({ ...scope }).session(dbSession).lean();
@@ -397,13 +401,14 @@ async function authorizeHistoricalReconstruction({ session: userSession, scope, 
         let staleDetails = null;
         if (current?.historical_reconstruction_status === 'COMPLETED') {
             const fingerprints = await fingerprintResolver({ scope, session: dbSession });
-            if (isHistoricalDependencyCurrent(current, fingerprints) &&
+            const unchanged = isHistoricalDependencyCurrent(current, fingerprints) &&
                 current.historical_source_fingerprint === fingerprints.source_fingerprint &&
-                current.historical_result_fingerprint === fingerprints.result_fingerprint) {
+                current.historical_result_fingerprint === fingerprints.result_fingerprint;
+            if (unchanged && !impact) {
                 throw reconstructionError('HISTORICAL_RECONSTRUCTION_DEPENDENCY_CURRENT', 409,
-                    'Η εξάρτηση της ανακατασκευασμένης περιόδου παραμένει τρέχουσα.');
+                    'Η επανεκτίμηση σταμάτησε επειδή τα δεδομένα παραμένουν ίδια και δεν καταχωρίστηκε συγκεκριμένη επίπτωση νέων υπολογισμών. 1. Τεκμηριώστε τη διαφορά και τις επηρεαζόμενες ημέρες. 2. Υποβάλετε νέα ρητή εντολή για τη συγκεκριμένη περίοδο. Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: HISTORICAL_RECONSTRUCTION_DEPENDENCY_CURRENT.');
             }
-            staleDetails = { previous_dependency_fingerprint: current.historical_dependency_fingerprint,
+            if (!unchanged) staleDetails = { previous_dependency_fingerprint: current.historical_dependency_fingerprint,
                 current_dependency_fingerprint: fingerprints.dependency_fingerprint,
                 previous_reconstruction_version: current.historical_reconstruction_version };
         }
@@ -447,7 +452,8 @@ async function authorizeHistoricalReconstruction({ session: userSession, scope, 
         auditDocuments.push({ ...scope, event_type: eventType, actor_user_id: by.user_id,
             actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason,
             reference_id: cleanRequestId, details: { reconstruction_version: nextVersion,
-                command_identity: identity }, occurred_at: now });
+                command_identity: identity, ...(impact ? { calculation_impact_evidence: impact,
+                    target_calculation_semantics: require('../../utils/ergazomenoi/payrollCalculationSemantics').CALCULATION_SEMANTICS_VERSION } : {}) }, occurred_at: now });
         await auditModel.create(auditDocuments, { session: dbSession, ordered: true });
             return { record: updated, idempotent: false };
         });

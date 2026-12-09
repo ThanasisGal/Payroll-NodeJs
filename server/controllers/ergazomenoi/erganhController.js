@@ -1679,7 +1679,7 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
         () => ApasxolhseisPeriodFactsModel.find({ ...base, apo: mongoose.trusted({ $lte: scope.period_end }), eos: mongoose.trusted({ $gte: scope.period_start }) }).sort({ kodikos: 1, apo: 1 }).session(dbSession).lean(),
         () => ApasxoliseisCompanyPolicyRuleModel.find({ team: scope.team, company_kod: scope.company_kod }).sort({ policy_code: 1, effective_from: 1 }).session(dbSession).lean(),
         () => CompaniesModel.findOne({ _id: scope.company_kod, team: scope.team }).select(
-            'apoysies_meionoyn_apodoxes elegxos_ypopta_mikron_diastimaton_kartas ' +
+            'apoysies_meionoyn_apodoxes xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta elegxos_ypopta_mikron_diastimaton_kartas ' +
             'poly_mikro_diastima_kartas_eos_lepta mikro_diastima_kartas_eos_lepta ' +
             'mikro_diastima_kartas_max_pososto_programmatos ' +
             'mikro_diastima_kartas_elaxistos_xronos_pou_leipei_apo_programma_se_lepta').session(dbSession).lean()
@@ -1800,7 +1800,7 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
             before_snapshot: execution.before_snapshot, after_snapshot: execution.after_snapshot,
             execution_status: execution.execution_status })) },
         payrollResults, payrollPhaseFacts, policyContext: { rules: policyRules,
-            suspicious_short_card_policy: companySettings || {} },
+            suspicious_short_card_policy: require('../../services/ergazomenoi/correctiveHistoricalPolicyService').capture(companySettings) },
         sourceCalculationVersion: 'employment-calculation:v2' };
 }
 
@@ -9866,7 +9866,8 @@ class erganhController {
             const scope = await activeEmploymentReviewPeriodScope(req, req.body?.ypokatasthma);
             const result = await authorizeHistoricalReconstruction({ session: req.session, scope,
                 reason: req.body?.reason, requestId: req.body?.request_id,
-                confirmation: req.body?.confirmation === true });
+                confirmation: req.body?.confirmation === true,
+                calculationImpactEvidence: req.body?.calculation_impact_evidence });
             return res.status(result.idempotent ? 200 : 201).json({ success: true,
                 idempotent: result.idempotent,
                 historical_reconstruction_version: result.record.historical_reconstruction_pending_version,
@@ -10237,6 +10238,10 @@ class erganhController {
                 requestId: req.body?.request_id, corrections,
                 previewOnly: req.body?.preview_only === true, confirmed: req.body?.confirmed === true,
                 previewFingerprint: req.body?.preview_fingerprint,
+                historicalPolicySupplement: req.body?.historical_policy_supplement,
+                loadCurrentCompanyPolicy: ({ scope, session }) => CompaniesModel.findOne({
+                    _id: scope.company_kod, team: scope.team
+                }).select('xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta').session(session).lean(),
                 loadOriginalSubmission: async ({scope,session}) => {
                     const records = await ErgazomenoiErganhModel.find({team:scope.team,companykod_object:scope.company_kod,
                         ypokatasthma_kodikos:scope.ypokatasthma,submission_code:'WTODailyA',submission_status:'SUCCESS',

@@ -1,0 +1,98 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const policy = require('./correctiveHistoricalPolicyService');
+const { saveCorrectiveResult } = require('./apasxoliseisPeriodLifecycleService');
+const { canonicalize, buildEmploymentPeriodFrozenSnapshot } = require('./apasxoliseisPeriodFrozenSnapshotService');
+const hooks = require('../../controllers/ergazomenoi/erganhController').__orphanDailyCalculationTestHooks;
+const { completeSyntheticEmploymentTerms } = require('../../../test/fixtures/employeeCompleteProfileFixture');
+const sha = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const scope = { team:'THA', company_kod:'610000000000000000000001', ypokatasthma:'0000', period_start:'2026-11-01', period_end:'2026-11-30' };
+const actor = { userRole:'HR', userId:'630000000000000000000001', userName:'Ελεγκτής' };
+const supplement = { value:30, from:'2026-11-02', to:'2026-11-08', source:'Υπογεγραμμένη ιστορική απόφαση', reason:'Αποκατάσταση μη καταγεγραμμένης παραμέτρου', confirmed:true };
+function fixture() {
+    const employee = { ...completeSyntheticEmploymentTerms({ dialleima_se_lepta:30, pragmatikoOromisthio:10, nomimoOromisthio:8 }),
+        kodikos:'0001', ...scope, dialleima_entos_ektos_orarioy:false,
+        hmeromhnia_proslhpshs:'2025-09-16', hmeromhnia_isxyos_oron_ergasias_apo:'2025-09-16', energos:true };
+    const rows = Array.from({length:7},(_,i)=>({ ...scope, _id:'65000000000000000000000'+i, kodikos:'0001',
+        hmeromhnia:new Date(Date.UTC(2026,10,2+i)), kathgoria_ergasias:'ΜΕ', kathgoria_ergasias_apologistika:'ΜΕ',
+        ores_ergasias:0, ores_ergasias_apologistika:0, ores_pragmatikhs_ergasias_apologistika:0,
+        ores_apoysias_apologistika:0, cards_ores_ergasias:0, is_locked:true, effective_profile_resolved:employee }));
+    Object.assign(rows[3], { kathgoria_ergasias:'ΕΡΓ', kathgoria_ergasias_apologistika:'ΕΡΓ',
+        apo_ora_01:'10:00', eos_ora_01:'18:00', cards_apo_ora_01:'10:00', cards_eos_ora_01:'18:00', cards_ores_ergasias:8, ores_ergasias:8 });
+    const baseline = canonicalize({ scope, snapshot_schema_version:'employment-period-frozen:v3', source_calculation_version:'employment-calculation:v2',
+        employees:[employee], daily_results:rows, weekly_calculation_context:{rows, profile_history:[employee], calendar_facts:[]},
+        policy_context:{rules:[], suspicious_short_card_policy:{apoysies_meionoyn_apodoxes:false}}, deviations:[], payroll_results:[] });
+    let state = { record:{ case_id:'case', status:'ACTIVE', result_version:0, baseline_snapshot_reference:'650000000000000000000099', baseline_fingerprint:sha(baseline) }, audits:[] };
+    let active, failAudit = false;
+    const query = value => ({session(){return this;},async lean(){return structuredClone(value());}});
+    const input = { session:actor, scope, caseId:'case', reason:'Έλεγχος ιστορικής συμπλήρωσης', requestId:'historical-policy-001',
+        corrections:[{type:'RECALCULATE_DERIVED_RESULTS',employee_kodikos:'0001',date:'2026-11-05'}],
+        runAuthoritativeWeek:hooks.runFrozenAuthoritativeEmploymentWeek,
+        loadCurrentCompanyPolicy:async()=>({[policy.FIELD]:777}),
+        correctiveModel:{findOne(filter){assert.equal(filter.company_kod,scope.company_kod);return query(()=>active.record);},
+            async findOneAndUpdate(_filter,change){Object.assign(active.record,change.$set);active.record.result_version++;return structuredClone(active.record);}},
+        frozenModel:{findOne:()=>query(()=>({frozen_snapshot:baseline}))},
+        auditModel:{async create(docs){active.audits.push(...structuredClone(docs));if(failAudit)throw Error('AUDIT_FAILURE');}},
+        transactionRunner:async work=>{active=structuredClone(state);const out=await work({});state=active;return out;} };
+    return { baseline, input, state:()=>state, failAudit:()=>{failAudit=true;} };
+}
+test('missing policy gives metadata only; no automatic current value, no apply and existing authorization remains mandatory', async()=>{
+    const f=fixture(), before=sha(f.baseline);
+    const preview=await saveCorrectiveResult({...f.input,previewOnly:true});
+    assert.equal(preview.policy_required,true);assert.equal(preview.current_company_value,777);
+    assert.equal(preview.after,undefined);assert.equal(preview.preview_fingerprint,undefined);
+    await assert.rejects(saveCorrectiveResult(f.input),{code:'CORRECTIVE_FROZEN_POLICY_REQUIRED'});
+    await assert.rejects(saveCorrectiveResult({...f.input,session:{...actor,userRole:'USER'},previewOnly:true}),{code:'CRITICAL_EMPLOYMENT_DECISION_NOT_AUTHORIZED'});
+    assert.equal(sha(f.baseline),before);assert.equal(f.state().audits.length,0);
+});
+test('explicit policy is signed, audited and atomic; altered evidence and stale case version cannot reuse preview',async()=>{
+    const f=fixture(), before=sha(f.baseline), input={...f.input,historicalPolicySupplement:supplement};
+    const preview=await saveCorrectiveResult({...input,previewOnly:true});
+    assert.equal(preview.historical_policy_supplement.value,30);
+    const row=preview.after.find(r=>r.hmeromhnia.startsWith('2026-11-05'));
+    assert.equal(row.is_locked,true);assert.equal(row.compensation_breakdown_apologistika.payable.actualMinutes,450);
+    assert.equal(row.compensation_breakdown_apologistika.payable.breakToleranceCreditMinutes,30,JSON.stringify(row));
+    for (const change of [{value:0},{source:'Άλλη πηγή'},{reason:'Άλλη αιτιολογία'},{from:'2026-11-01'}])
+        await assert.rejects(saveCorrectiveResult({...input,historicalPolicySupplement:{...supplement,...change},confirmed:true,previewFingerprint:preview.preview_fingerprint}),{code:'CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED'});
+    f.state().record.result_version++;
+    await assert.rejects(saveCorrectiveResult({...input,confirmed:true,previewFingerprint:preview.preview_fingerprint}),{code:'CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED'});
+    f.state().record.result_version--;
+    await saveCorrectiveResult({...input,confirmed:true,previewFingerprint:preview.preview_fingerprint});
+    const evidence=f.state().audits[0].details.historical_policy_supplement;
+    assert.equal(evidence.attested_by,actor.userId);assert.equal(evidence.value,30);assert.ok(evidence.attested_at);
+    assert.equal(evidence.reason,supplement.reason);assert.equal(f.state().record.result_version,1);assert.equal(sha(f.baseline),before);
+});
+test('audit failure rolls back correction and supplementary policy together',async()=>{
+    const f=fixture(), input={...f.input,historicalPolicySupplement:supplement}, before=sha(f.baseline);
+    const p=await saveCorrectiveResult({...input,previewOnly:true});f.failAudit();
+    await assert.rejects(saveCorrectiveResult({...input,confirmed:true,previewFingerprint:p.preview_fingerprint}),/AUDIT_FAILURE/);
+    assert.equal(f.state().record.result_version,0);assert.equal(f.state().audits.length,0);assert.equal(sha(f.baseline),before);
+});
+test('invalid, unconfirmed, partial or overwriting supplements fail; new snapshots retain complete policy without defaults',()=>{
+    const f=fixture();
+    for(const change of [{value:''},{value:null},{value:-1},{value:1.5},{confirmed:false},{source:''},{reason:''},{from:'2026-11-03'},{to:'2026-11-07'},{from:'2026-02-30'}])
+        assert.throws(()=>policy.supplement(f.baseline,{...supplement,...change}),{code:'CORRECTIVE_HISTORICAL_POLICY_INVALID'});
+    const full=policy.supplement(f.baseline,supplement).snapshot;
+    assert.throws(()=>policy.supplement(full,supplement));
+    const captured=policy.capture(full.policy_context.suspicious_short_card_policy);
+    const frozen=buildEmploymentPeriodFrozenSnapshot({scope,policyContext:{suspicious_short_card_policy:captured}}).snapshot;
+    assert.equal(frozen.policy_context.suspicious_short_card_policy[policy.FIELD],30);
+    assert.equal(frozen.policy_context.suspicious_short_card_policy.apoysies_meionoyn_apodoxes,false);
+    assert.throws(()=>policy.capture({apoysies_meionoyn_apodoxes:false}));
+});
+test('SUPER RULE: explicit policy supplement does not block provisional history or relabel its evidence as documented',async()=>{
+    const f=fixture();
+    for(const row of [...f.baseline.daily_results,...f.baseline.weekly_calculation_context.rows]) {
+        row.effective_profile_resolved.history_terms_unavailable=true;
+        row.effective_profile_resolved.legacy_fallback_status='LEGACY_FALLBACK_ASSUMED';
+    }
+    const before=sha(f.baseline);
+    const p=await saveCorrectiveResult({...f.input,historicalPolicySupplement:supplement,previewOnly:true});
+    assert.equal(p.preview,true);
+    const row=p.after.find(r=>r.hmeromhnia.startsWith('2026-11-05'));
+    assert.equal(row.effective_profile_resolved.history_terms_unavailable,true);
+    assert.equal(row.compensation_breakdown_apologistika.history_terms_unavailable,true);
+    assert.equal(row.is_locked,true);assert.equal(sha(f.baseline),before);
+});

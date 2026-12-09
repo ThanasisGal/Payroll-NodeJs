@@ -28,15 +28,15 @@
     },
     {
       "path": "build/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.min.js",
-      "sha256": "f2ecb627fd573c38f001d8bb914124e7afb232fc53db01c965ba5a05f7e0dc78",
+      "sha256": "a63d0877061051b7c857384257071ad7456b4df923d16f3ca29f0e78fdec48c1",
       "source": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
-      "source_sha256": "5b8b5b4a7819faa6a7b3c7ad535c9551db53dfc11434c2bb21b67ec42cdf5772"
+      "source_sha256": "4582e9234beab7b502e4295f9466ff9774bcc1840647bbb58b4ae35111b8beec"
     },
     {
       "path": "public/min.js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
-      "sha256": "455fdf534fe99d18dfeef5f9f90aeb69d4011052b38057c9be590fa2c9f1d262",
+      "sha256": "49ad494bb6fdb224be522c9ea539eb8b5f0b01df064c810a4b6713e796b4b215",
       "source": "public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js",
-      "source_sha256": "5b8b5b4a7819faa6a7b3c7ad535c9551db53dfc11434c2bb21b67ec42cdf5772"
+      "source_sha256": "4582e9234beab7b502e4295f9466ff9774bcc1840647bbb58b4ae35111b8beec"
     },
     {
       "path": "build/ergazomenoi/programmata/employmentReviewNumbers.min.js",

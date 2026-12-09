@@ -188,7 +188,7 @@ function projectPeriodControl({ scope, record = null, now = new Date(), dependen
         can_finalize: storedStatus === 'LOCKED',
         can_historical_reconstruct: effectiveMode === MODES.HISTORICAL_RECONSTRUCTION_REQUIRED,
         can_historical_reassess: effectiveMode === MODES.HISTORICAL_RECONSTRUCTION_STALE ||
-            (reconstructed && baselineChanged && !record?.active_calculation_id && !record?.frozen_snapshot_id),
+            (reconstructed && !record?.active_calculation_id && !record?.frozen_snapshot_id),
         can_corrective: storedStatus === 'FINALIZED'
     });
 }
