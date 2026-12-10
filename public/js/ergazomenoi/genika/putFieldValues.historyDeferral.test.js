@@ -6,7 +6,8 @@ const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/putFieldValues.js', 'utf8');
 const helpers = source.slice(0, source.indexOf("document.addEventListener('DOMContentLoaded'"));
 class Element {
-    constructor(tag) { this.tag = tag; this.children = []; this.style = {}; }
+    constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.attributes = new Map(); }
+    setAttribute(name, value) { this.attributes.set(name, value); }
     set textContent(value) { this.text = value; }
     get textContent() { return [this.text || '', ...this.children.map(child => child.textContent)].join('\n'); }
     set innerHTML(value) { throw Error('Untrusted markup must never be interpolated'); }
@@ -55,7 +56,7 @@ for (const decision of ['DEFER_HISTORY', 'DEFER_LEGACY'])
             swal: { fire: async options => {
                 prompts++;
                 assert.equal(options.confirmButtonText, prompts === 1 ? 'Συνέχεια' : 'Έγκριση και αποθήκευση');
-                if (prompts === 2) assert.match(options.text, /Το Ιστορικό θα παραμείνει αμετάβλητο/);
+                if (prompts === 2) assert.match(options.html.textContent, /Το Ιστορικό θα παραμείνει αμετάβλητο/);
                 return { isConfirmed: prompts === 1 };
             } }, retryRequest: async () => { retries++; } });
         assert.equal(result.cancelled, true);
@@ -115,7 +116,7 @@ test('ready preview waits for separate explicit approval before exactly one comb
             assert.equal(options.focusCancel, true);
             assert.equal(options.allowOutsideClick, false);
             assert.equal(options.allowEscapeKey, false);
-            assert.match(options.text, /Δεν αποθηκεύτηκε καμία αλλαγή/);
+            assert.match(options.html.textContent, /Δεν αποθηκεύτηκε καμία αλλαγή/);
             showPreview();
             return new Promise(resolve => { approve = resolve; });
         } }, retryRequest: async approved => {

@@ -5,7 +5,7 @@ const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { assertCriticalEmploymentDecisionRole } = require('./apasxoliseisCriticalActionAuthorizationService');
 const { normalizeScope } = require('./apasxoliseisPeriodControlService');
 const { filterEligibleApologistikosSource, buildCanonicalApologistikosRows, buildReportFromCanonical } = require('./apologistikosPinakasControlReportService');
-const { buildWtoDailySubmissionProjection, buildWTODayilyAPayload, serializeWtoDailyProjection, dateKey } = require('./wtoDailySubmissionProjectionService');
+const { buildWtoDailySubmissionProjection, buildWTODayilyAPayload, serializeWtoDailyProjection, flattenWtoDailyPayloadFacts, dateKey } = require('./wtoDailySubmissionProjectionService');
 const { assertAccountingIntervals, assertWtoDailyPayloadIntervals, accountingIntervalsFromRow, inspectAccountingIntervals, normalizedAccountingRowUpdate } = require('./accountingIntervalValidationService');
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(canonicalize(value)));
@@ -50,7 +50,7 @@ function normalizeCommand(command = {}) {
             Object.keys(correction).some(key => !['row_id', 'date', 'intervals', 'keep_pair', 'confirmed_actual_hours'].includes(key)) ||
             typeof correction.row_id !== 'string' || !correction.row_id.trim() || seen.has(correction.row_id) ||
             !/^\d{4}-\d{2}-\d{2}$/.test(correction.date || '') ||
-            !Array.isArray(correction.intervals) || correction.intervals.length < 1 || correction.intervals.length > 3 ||
+            !Array.isArray(correction.intervals) || correction.intervals.length > 3 ||
             correction.keep_pair !== undefined && ![1, 2, 3].includes(correction.keep_pair)) {
             fail('WTODAILY_REVISION_COMMAND_INVALID', 'Κάθε ημερήσια διόρθωση χρειάζεται μοναδική εγγραφή, ημερομηνία και πλήρεις ώρες.');
         }
@@ -60,6 +60,9 @@ function normalizeCommand(command = {}) {
             !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(interval.start || '') ||
             !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(interval.end || '')) {
             fail('WTODAILY_REVISION_COMMAND_INVALID', 'Οι ώρες της προτεινόμενης διόρθωσης δεν είναι πλήρεις ή έγκυρες.');
+        }
+        if (!correction.intervals.length && (correction.confirmed_actual_hours !== true || correction.keep_pair !== undefined)) {
+            fail('WTODAILY_REVISION_REMOVAL_CONFIRMATION_REQUIRED', 'Η πλήρης αφαίρεση διαστημάτων χρειάζεται ρητή επιβεβαίωση.');
         }
         assertAccountingIntervals({ intervals: correction.intervals, date: correction.date, operation: 'save' });
     }
@@ -81,7 +84,25 @@ function baselineFingerprint(snapshot) {
     }) });
 }
 
-function buildRevisionPreview({ scope, control, document, command, session, sourceSubmission = null }) {
+function assertSelectedPair(correction, original) {
+    if (correction.keep_pair === undefined) return;
+    const selected = original.find(item => item.pairNumber === correction.keep_pair);
+    if (!selected || correction.intervals.length !== 1 ||
+        selected.start !== correction.intervals[0].start || selected.end !== correction.intervals[0].end) {
+        fail('WTODAILY_REVISION_SELECTION_MISMATCH', 'Οι προτεινόμενες ώρες διαφέρουν από το ζεύγος που επιλέξατε να διατηρήσετε.');
+    }
+    const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    const span = item => { const start = minute(item.start); const end = minute(item.end); return [start, end + (end < start ? 1440 : 0)]; };
+    const [start, end] = span(selected);
+    if (original.some(item => {
+        const [otherStart, otherEnd] = span(item);
+        return !(start <= otherStart && end >= otherEnd || otherStart <= start && otherEnd >= end);
+    })) {
+        fail('WTODAILY_REVISION_PARTIAL_OVERLAP_REVIEW_REQUIRED', 'Η μερική επικάλυψη χρειάζεται αναλυτικό έλεγχο των πραγματικών ωρών, πριν διαγραφεί κάποιο ζεύγος.');
+    }
+}
+
+function buildRevisionPreview({ scope, control, document, command, session, sourceSubmission = null, acceptedSubmission = null, corrective = null }) {
     const normalized = normalizeCommand(command); const source = document?.frozen_snapshot;
     if (control?.status !== 'FINALIZED' || !source || String(control.frozen_snapshot_id) !== String(document._id) ||
         !Number.isInteger(control.version) || !Number.isInteger(control.write_fence_version) || control.active_calculation_id ||
@@ -104,6 +125,10 @@ function buildRevisionPreview({ scope, control, document, command, session, sour
         row.company_kod != null && String(row.company_kod) !== scope.company_kod ||
         dateKey(row.hmeromhnia) < dateKey(scope.period_start) || dateKey(row.hmeromhnia) > dateKey(scope.period_end)) {
         fail('WTODAILY_REVISION_BASELINE_INVALID', 'Το παγωμένο αποτέλεσμα περιέχει εγγραφή εκτός της επιλεγμένης περιόδου ή παραρτήματος.');
+    }
+    if (acceptedSubmission || corrective || normalized.corrections.some(item => item.intervals.length === 0)) {
+        return buildAccountingReviewPreview({ scope, control, document, session, normalized, originalsById,
+            acceptedSubmission, corrective });
     }
     const originalRows = buildCanonicalApologistikosRows({ ...filterEligibleApologistikosSource({ rows: source.daily_results,
         employees: source.employees, requireFrozenEligibility: true }), normalizeAdjacent: false });
@@ -139,19 +164,7 @@ function buildRevisionPreview({ scope, control, document, command, session, sour
         if (diagnosis.issues.some(issue => issue.code === 'ACCOUNTING_INTERVALS_OVERLAP') && correction.confirmed_actual_hours !== true) {
             fail('WTODAILY_REVISION_ACTUAL_HOURS_CONFIRMATION_REQUIRED', 'Υπάρχουν αντικρουόμενες ώρες. Απαιτείται συγκεκριμένη επιβεβαίωση των τελικών πραγματικών ωρών.');
         }
-        if (correction.keep_pair !== undefined) {
-            const selected = original.find(item => item.pairNumber === correction.keep_pair);
-            if (!selected || correction.intervals.length !== 1 ||
-                selected.start !== correction.intervals[0].start || selected.end !== correction.intervals[0].end) {
-                fail('WTODAILY_REVISION_SELECTION_MISMATCH', 'Οι προτεινόμενες ώρες διαφέρουν από το ζεύγος που επιλέξατε να διατηρήσετε.');
-            }
-            const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-            const span = item => { const start = minute(item.start); const end = minute(item.end); return [start, end + (end < start ? 1440 : 0)]; };
-            const chosen = span(selected);
-            if (original.some(item => { const other = span(item); return !(chosen[0] <= other[0] && chosen[1] >= other[1] || other[0] <= chosen[0] && other[1] >= chosen[1]); })) {
-                fail('WTODAILY_REVISION_PARTIAL_OVERLAP_REVIEW_REQUIRED', 'Η μερική επικάλυψη χρειάζεται αναλυτικό έλεγχο των πραγματικών ωρών, πριν διαγραφεί κάποιο ζεύγος.');
-            }
-        }
+        assertSelectedPair(correction, original);
         ['01', '02', '03'].forEach((pair, index) => {
             row[`apo_ora_${pair}_apologistika`] = correction.intervals[index]?.start || '';
             row[`eos_ora_${pair}_apologistika`] = correction.intervals[index]?.end || '';
@@ -199,28 +212,166 @@ function buildRevisionPreview({ scope, control, document, command, session, sour
         control_report: buildReportFromCanonical({ canonicalRows }),
         reason: normalized.reason, payload, contacts: diagnosis.contacts };
     const { before_payload, editable_rows, ...approvalProjection } = revision;
-    return { ...revision, preview_fingerprint: hash({ scope, actor: String(session.userId), ...approvalProjection }),
+    const comparison = accountingComparison({ originals: source.daily_results, proposed: draft.daily_results,
+        employees: source.employees, unresolved, editableIds: eligibleIds });
+    return { ...revision, ...comparison,
+        preview_fingerprint: hash({ scope, actor: String(session.userId), ...approvalProjection }),
         submission_enabled: false, payroll_recalculated: false,
         required_before_submission: ['VERIFY_PREVIOUS_ERGANI_ATTEMPT',
             'VERIFY_DEFERRED_BOUNDARY_READINESS', 'REVIEW_ENTIRE_PAYLOAD', 'SEPARATE_EXPLICIT_SUBMISSION_COMMAND'] };
+}
+
+const rowDateKey = row => `${row.kodikos}|${dateKey(row.hmeromhnia)}`;
+const intervalsFrom = row => accountingIntervalsFromRow(row).filter(item => item.start || item.end)
+    .map(({ start, end }) => ({ start, end }));
+const sortedIntervals = intervals => intervals.map(({ start, end }) => `${start}|${end}`).sort().join(';');
+
+function submissionSummary(record) {
+    return record ? { status: record.submission_status, protocol: record.protocol || '',
+        ...(record.reconciliation_required === true ? { status: 'UNKNOWN' } : {}) } : { status: 'NOT_RECORDED' };
+}
+
+async function readAcceptedSubmission(scope, model, session = null, includePayload = false) {
+    return model.findOne({ team: scope.team, companykod_object: scope.company_kod,
+        ypokatasthma_kodikos: scope.ypokatasthma, employment_period_start: scope.period_start,
+        employment_period_end: scope.period_end, submission_code: 'WTODailyA', submission_status: 'SUCCESS',
+        is_final: true, document_status: 'ACTIVE' }).session(session)
+        .select('submission_status protocol reconciliation_required' + (includePayload ? ' request_payload' : '')).lean();
+}
+
+function submittedIntervals(submission, scope) {
+    if (!submission?.request_payload || submission.reconciliation_required === true) return null;
+    try {
+        const payload = submission.request_payload;
+        const root = payload.WTOS?.WTO?.[0];
+        const from = dateKey(scope.period_start);
+        const to = dateKey(scope.period_end);
+        const payloadDate = value => String(value || '').split('/').reverse().join('-');
+        if (payload.WTOS?.WTO?.length !== 1 || String(root?.f_aa_pararthmatos || '').padStart(4, '0') !== scope.ypokatasthma ||
+            payloadDate(root.f_from_date) !== from || payloadDate(root.f_to_date) !== to) return null;
+        const result = new Map();
+        for (const { afm, date, from: start, to: end } of flattenWtoDailyPayloadFacts(payload)) {
+            if (!/^\d{9}$/.test(afm) || dateKey(date) < from || dateKey(date) > to) return null;
+            if (!start && !end) continue;
+            const key = `${afm}|${date}`;
+            if (!result.has(key)) result.set(key, []);
+            result.get(key).push({ start, end });
+        }
+        return result;
+    } catch { return null; }
+}
+
+function accountingComparison({ originals, proposed, employees = [], unresolved = [], editableIds, submission, scope }) {
+    const submitted = submittedIntervals(submission, scope);
+    const proposedByDay = new Map(proposed.map(row => [rowDateKey(row), row]));
+    const people = new Map(employees.map(person => [String(person.kodikos), person]));
+    const unresolvedIds = new Set(unresolved.map(row => row.row_id));
+    const remaining = submitted && new Map(submitted);
+    const slots = (row, prefix = '') => ['01', '02', '03'].map(suffix =>
+        ({ start: row[`${prefix}apo_ora_${suffix}`] || '', end: row[`${prefix}eos_ora_${suffix}`] || '' }))
+        .filter(item => item.start || item.end);
+    const rows = originals.map(row => {
+        const id = String(row._id);
+        const date = dateKey(row.hmeromhnia);
+        const employee = people.get(String(row.kodikos));
+        const key = `${employee?.afm || row.afm || ''}|${date}`;
+        remaining?.delete(key);
+        const before = submitted ? submitted.get(key) || [] : intervalsFrom(row);
+        const after = intervalsFrom(proposedByDay.get(rowDateKey(row)) || {});
+        return { row_id: id, date, employee_code: String(row.kodikos),
+            employee_name: [employee?.eponymo, employee?.onoma].filter(Boolean).join(' '),
+            declared: slots(row), cards: slots(row, 'cards_'), before, after,
+            changed: sortedIntervals(before) !== sortedIntervals(after),
+            unresolved: unresolvedIds.has(id), editable: editableIds.has(id) };
+    });
+    for (const [key, before] of remaining || []) rows.push({ row_id: '', date: key.split('|')[1],
+        employee_name: 'Εγγραφή αρχικής δήλωσης χωρίς αντιστοίχιση', declared: [], cards: [], before, after: [],
+        changed: true, unresolved: true, editable: false });
+    return { comparison_source: submitted ? 'SUBMITTED' : 'FROZEN', comparison_rows: rows };
+}
+
+function accountingReviewFingerprint({ scope, actor, baseline_content_fingerprint, reason, corrections, accounting_review }) {
+    return hash({ scope, actor: String(actor), baseline_content_fingerprint, reason, corrections, accounting_review });
+}
+
+function buildAccountingReviewPreview({ scope, control, document, session, normalized, originalsById,
+    acceptedSubmission, corrective }) {
+    const frozen = document.frozen_snapshot;
+    const saved = corrective?.corrected_result;
+    if (corrective && (!Array.isArray(saved?.daily_results) || hash(saved) !== corrective.corrected_result_fingerprint)) {
+        fail('WTODAILY_REVISION_CORRECTIVE_UNVERIFIED', 'Δεν επιβεβαιώθηκε το εγκεκριμένο διορθωμένο αποτέλεσμα Απασχολήσεων.');
+    }
+    const proposed = new Map((saved?.daily_results || frozen.daily_results).map(row => [rowDateKey(row), copy(row)]));
+    if (proposed.size !== frozen.daily_results.length || frozen.daily_results.some(row => !proposed.has(rowDateKey(row)))) {
+        fail('WTODAILY_REVISION_CORRECTIVE_SCOPE_MISMATCH', 'Ορισμένες διορθωμένες ημέρες δεν αντιστοιχούν στις αρχικές ημερήσιες εγγραφές.');
+    }
+    const eligible = filterEligibleApologistikosSource({ rows: frozen.daily_results,
+        employees: frozen.employees, requireFrozenEligibility: true });
+    const editableIds = new Set(eligible.rows.map(row => String(row._id)));
+    for (const correction of normalized.corrections) {
+        const original = originalsById.get(correction.row_id);
+        if (!original || !editableIds.has(correction.row_id) || dateKey(original.hmeromhnia) !== correction.date) {
+            fail('WTODAILY_REVISION_ROW_NOT_FOUND', 'Η ημέρα δεν ανήκει στις διαθέσιμες εγγραφές της περιόδου.');
+        }
+        if (correction.confirmed_actual_hours !== true) {
+            fail('WTODAILY_REVISION_ACTUAL_HOURS_CONFIRMATION_REQUIRED', 'Η επιλογή διαστημάτων χρειάζεται ρητή επιβεβαίωση.');
+        }
+        assertSelectedPair(correction, accountingIntervalsFromRow(original).filter(item => item.start || item.end));
+        const row = proposed.get(rowDateKey(original));
+        TIME_FIELDS.forEach((field, index) => {
+            row[field] = correction.intervals[Math.floor(index / 2)]?.[index % 2 === 0 ? 'start' : 'end'] || '';
+        });
+    }
+    const unresolved = eligible.rows.flatMap(original => {
+        const row = proposed.get(rowDateKey(original));
+        const diagnosis = inspectAccountingIntervals({ intervals: accountingIntervalsFromRow(row), date: row.hmeromhnia });
+        return diagnosis.valid ? [] : [{ row_id: String(original._id), date: dateKey(row.hmeromhnia), issues: diagnosis.issues }];
+    });
+    const comparison = accountingComparison({ originals: eligible.rows, proposed: [...proposed.values()],
+        employees: frozen.employees, unresolved, editableIds, submission: acceptedSubmission, scope });
+    const corrections = comparison.comparison_rows.filter(row => row.changed);
+    const evidence = { ...comparison, base_control_version: control.version, selections: normalized.corrections,
+        submission: submissionSummary(acceptedSubmission),
+        ...(acceptedSubmission ? { accepted_id: String(acceptedSubmission._id),
+            ...(acceptedSubmission.request_payload ? { submitted_payload_fingerprint: hash(acceptedSubmission.request_payload) } : {}) } : {}),
+        ...(corrective ? { corrective_case_id: corrective.case_id, corrective_result_version: corrective.result_version,
+            corrective_result_fingerprint: corrective.corrected_result_fingerprint } : {}) };
+    const baselineContentFingerprint = hash(frozen);
+    return { ...comparison, baseline_snapshot_id: String(document._id), baseline_fingerprint: document.frozen_snapshot_fingerprint,
+        baseline_content_fingerprint: baselineContentFingerprint, correction: corrections[0] || null, corrections, unresolved,
+        ready_to_create: corrections.length > 0 && !comparison.comparison_rows.some(row => row.unresolved),
+        reason: normalized.reason, payload: null, contacts: [], review_only: true, accounting_review: evidence,
+        control_report: { rows: comparison.comparison_rows }, submission_enabled: false, payroll_recalculated: false,
+        required_before_submission: ['VERIFY_OFFICIAL_CORRECTIVE_PROCEDURE'],
+        preview_fingerprint: accountingReviewFingerprint({ scope, actor: session.userId,
+            baseline_content_fingerprint: baselineContentFingerprint, reason: normalized.reason, corrections, accounting_review: evidence }) };
 }
 
 function models(options) {
     return { period: options.periodModel || require('../../models/apasxoliseisPeriodControl'),
         frozen: options.frozenModel || require('../../models/apasxoliseisPeriodFrozenSnapshot'),
         revision: options.revisionModel || require('../../models/wtoDailySubmissionRevision'),
-        source: options.submissionModel || require('../../models/ergazomenoi').ErgazomenoiErganhModel };
+        source: options.submissionModel || require('../../models/ergazomenoi').ErgazomenoiErganhModel,
+        corrective: options.correctiveModel || require('../../models/apasxoliseisPeriodCorrectiveCase') };
 }
 async function readBaseline({ scope, storage, dbSession, sourceSubmissionId }) {
     const control = await storage.period.findOne(scope).session(dbSession || null).lean();
     if (control?.status !== 'FINALIZED' || !control.frozen_snapshot_id) fail('WTODAILY_REVISION_FINALIZED_REQUIRED', 'Η διορθωτική έκδοση απαιτεί ήδη οριστικοποιημένη περίοδο.');
     const document = await storage.frozen.findOne({ ...scope, _id: control.frozen_snapshot_id,
         frozen_snapshot_fingerprint: control.frozen_snapshot_fingerprint }).session(dbSession || null).lean();
-    const sourceSubmission = sourceSubmissionId ? await storage.source.findOne({ _id: sourceSubmissionId,
+    const [acceptedSubmission, corrective] = await Promise.all([
+        readAcceptedSubmission(scope, storage.source, dbSession, true),
+        storage.corrective.findOne({ ...scope, baseline_snapshot_reference: control.frozen_snapshot_id,
+            baseline_fingerprint: control.frozen_snapshot_fingerprint,
+            status: mongoose.trusted({ $in: ['ACTIVE', 'CLOSED'] }), result_version: mongoose.trusted({ $gt: 0 }) })
+            .sort({ calculated_at: -1, _id: -1 }).session(dbSession || null)
+            .select('case_id result_version corrected_result corrected_result_fingerprint').lean()
+    ]);
+    const sourceSubmission = sourceSubmissionId && !acceptedSubmission ? await storage.source.findOne({ _id: sourceSubmissionId,
         team: scope.team, companykod_object: scope.company_kod, ypokatasthma_kodikos: scope.ypokatasthma,
         submission_code: 'WTODailyA', employment_period_start: scope.period_start, employment_period_end: scope.period_end
     }).session(dbSession || null).lean() : null;
-    return { control, document, sourceSubmission };
+    return { control, document, sourceSubmission, acceptedSubmission, corrective };
 }
 async function previewSubmissionRevision(options) {
     const scope = authorize(options.session, options.scope); normalizeCommand(options.command);
@@ -251,7 +402,7 @@ async function createSubmissionRevision(options) {
         if (preview.preview_fingerprint !== command.expected_preview_fingerprint) {
             fail('WTODAILY_REVISION_PREVIEW_STALE', 'Το αρχικό αποτέλεσμα ή η προτεινόμενη διόρθωση άλλαξε μετά την προεπισκόπηση.');
         }
-        if (!preview.ready_to_create) fail('WTODAILY_REVISION_UNRESOLVED', 'Δεν έχουν επιβεβαιωθεί όλες οι αντικρουόμενες ώρες ή δεν προκύπτει διόρθωση.');
+        if (!preview.ready_to_create) fail('WTODAILY_REVISION_UNRESOLVED', 'Υπάρχουν ανεπίλυτες διαφορές ή δεν προκύπτει διόρθωση.');
         const id = hash({ scope, baseline_snapshot_id: preview.baseline_snapshot_id });
         const existing = await storage.revision.findOne({ _id: id, ...scope }).session(dbSession).lean();
         if (existing) {
@@ -270,7 +421,8 @@ async function createSubmissionRevision(options) {
         const documents = await storage.revision.create([{ _id: id, ...scope,
             baseline_snapshot_id: preview.baseline_snapshot_id, baseline_fingerprint: preview.baseline_fingerprint,
             baseline_content_fingerprint: preview.baseline_content_fingerprint, preview_fingerprint: preview.preview_fingerprint,
-            ...(command.source_submission_id ? { source_submission_id: command.source_submission_id } : {}),
+            ...(preview.source_submission_id ? { source_submission_id: preview.source_submission_id } : {}),
+            ...(preview.accounting_review ? { accounting_review: preview.accounting_review } : {}),
             request_id: command.request_id, correction: preview.correction, corrections: preview.corrections,
             control_report: preview.control_report, reason: preview.reason,
             payload: preview.payload, contacts: preview.contacts, submission_enabled: false,
@@ -283,4 +435,5 @@ async function createSubmissionRevision(options) {
         throw error;
     }
 }
-module.exports = { baselineFingerprint, buildRevisionPreview, previewSubmissionRevision, createSubmissionRevision };
+module.exports = { baselineFingerprint, buildRevisionPreview, previewSubmissionRevision, createSubmissionRevision,
+    readAcceptedSubmission, submissionSummary, accountingReviewFingerprint };

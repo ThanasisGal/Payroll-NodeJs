@@ -1,3 +1,4 @@
+const { formatBreakMinutesForErgani } = require('../erganh/erganiFormatters');
 // =========================================================================
 // ✅ E3 XML GENERATOR για ΕΡΓΑΝΗ II - FIXED VERSION
 // =========================================================================
@@ -274,7 +275,7 @@ async function generateE3XML(ergazomenos, companyData, ypokatasthmataData, optio
             })(),
             f_euelikto_wrario_minutes: String(ergazomenos.evelikth_proselefsh || 0),
             f_working_card: ergazomenos.karta_ergasias ? '1' : '0',
-            f_dialeimma_minutes: String(ergazomenos.dialleima_se_lepta || 30),
+            f_dialeimma_minutes: formatBreakMinutesForErgani(ergazomenos.dialleima_se_lepta),
             f_dialeimma_entos_wrariou: ergazomenos.dialleima_entos_ektos_orarioy ? '1' : '0',
 
             // ΔΥΠΑ PROGRAMS
@@ -789,7 +790,7 @@ async function generateE3NJSON(ergazomenos, companyData, ypokatasthmataData) {
             f_week_days: normalizeWeekDays(ergazomenos.apasxolhsh_basei_symbashs),
             f_euelikto_wrario_minutes: toStr(ergazomenos.evelikth_proselefsh || 0),
             f_working_card: bool01(ergazomenos.karta_ergasias),
-            f_dialeimma_minutes: toStr(ergazomenos.dialleima_se_lepta || 30),
+            f_dialeimma_minutes: formatBreakMinutesForErgani(ergazomenos.dialleima_se_lepta),
             f_dialeimma_entos_wrariou: bool01(ergazomenos.dialleima_entos_ektos_orarioy),
 
             // ΔΥΠΑ PROGRAMS

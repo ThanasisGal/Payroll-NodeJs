@@ -1,0 +1,83 @@
+{
+  "scope": "Protected shared calculations; corrective-only adapter excluded by design",
+  "checks": [
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.js#calculateAdditionalAndOverworkForDay",
+      "before": "903eade4d81215549a53859e33f653eab2e1530310ff4ea8ccb66f4ac64229f8",
+      "after": "903eade4d81215549a53859e33f653eab2e1530310ff4ea8ccb66f4ac64229f8",
+      "unchanged": true
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.js#buildApprovedOrphanDailyDerivedUpdate",
+      "before": "58c03d0b6a6d8ba07f2a81178bb17d1c755d14896b55ec403c692be5080258a0",
+      "after": "58c03d0b6a6d8ba07f2a81178bb17d1c755d14896b55ec403c692be5080258a0",
+      "unchanged": true
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.js#checkNightHours",
+      "before": "f6c8b03ffbf48ce6641cbf82419fcfee7d3745b3521d3a049b3a507a2f503d50",
+      "after": "f6c8b03ffbf48ce6641cbf82419fcfee7d3745b3521d3a049b3a507a2f503d50",
+      "unchanged": true
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.js#checkSundayHolidayHours",
+      "before": "b310212cdcb287240127b2dba71f2f9f558a0689833f82867485c4d32b006f0f",
+      "after": "b310212cdcb287240127b2dba71f2f9f558a0689833f82867485c4d32b006f0f",
+      "unchanged": true
+    },
+    {
+      "path": "server/controllers/ergazomenoi/erganhController.js#getPayrollDailyWorkMinutes",
+      "before": "6af120cc77752986be35905ee8baa8994d91cb0425131e71a7a5befd8aea738c",
+      "after": "6af120cc77752986be35905ee8baa8994d91cb0425131e71a7a5befd8aea738c",
+      "unchanged": true
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisEmploymentDailyCalculationAdapterService.js",
+      "before": "8356eb2a5c4009e8a21c1c3a9c0c51b341195b092618724ec3809c9cc7d29a47",
+      "after": "8356eb2a5c4009e8a21c1c3a9c0c51b341195b092618724ec3809c9cc7d29a47",
+      "unchanged": true
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisWeeklyPostCheckWritePlanService.js",
+      "before": "13368f92a4ae18ee203143c26af748fcd0fa22c64e6a58e24151c2fb47e255ad",
+      "after": "13368f92a4ae18ee203143c26af748fcd0fa22c64e6a58e24151c2fb47e255ad",
+      "unchanged": true
+    },
+    {
+      "path": "server/services/ergazomenoi/apasxoliseisDailyCompensationBreakdownService.js",
+      "before": "cdc62f77b56be4f524b539de5c6f0aa929f6ce7c145320d0a4d0a9f57b49bd74",
+      "after": "cdc62f77b56be4f524b539de5c6f0aa929f6ce7c145320d0a4d0a9f57b49bd74",
+      "unchanged": true
+    },
+    {
+      "path": "server/services/ergazomenoi/employmentPeriodCalculationService.js",
+      "before": "5fee0a9915710a933a5c6d081f4f2c498d52689197e67bbc2cc282fb95307004",
+      "after": "5fee0a9915710a933a5c6d081f4f2c498d52689197e67bbc2cc282fb95307004",
+      "unchanged": true
+    },
+    {
+      "path": "server/utils/ergazomenoi/resolvePayrollBreakIntervals.js",
+      "before": "986280c9f6809a2f0caf3d67db2940f1876b7f68026c478ba7c922c425b00811",
+      "after": "986280c9f6809a2f0caf3d67db2940f1876b7f68026c478ba7c922c425b00811",
+      "unchanged": true
+    },
+    {
+      "path": "server/utils/ergazomenoi/baseWorkMinuteFacts.js",
+      "before": "6ac133852bb3dc198a48896b21e33e82888e596e6f7b28586c4d609c7e9fc66f",
+      "after": "6ac133852bb3dc198a48896b21e33e82888e596e6f7b28586c4d609c7e9fc66f",
+      "unchanged": true
+    },
+    {
+      "path": "server/services/kinhseis/weeklyPayrollCarryOverService.js",
+      "before": "e15cc284d498e41a932ce9a2c7739a5f4079a9fe7afaa150c403fe370242c175",
+      "after": "e15cc284d498e41a932ce9a2c7739a5f4079a9fe7afaa150c403fe370242c175",
+      "unchanged": true
+    },
+    {
+      "path": "server/services/kinhseis/workFactsPrecalcService.js",
+      "before": "9d7f9019a21f63a5e6c8d7d2ac1d1ddc7224dcd7e4b48f20b63f929ee3cbf2ed",
+      "after": "9d7f9019a21f63a5e6c8d7d2ac1d1ddc7224dcd7e4b48f20b63f929ee3cbf2ed",
+      "unchanged": true
+    }
+  ]
+}

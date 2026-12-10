@@ -51,10 +51,38 @@ function buildDurationAnchoredInterval({ row = {}, actualArrival } = {}) {
     return Object.freeze({ start, end: minutesToTime(startMinutes + durationMinutes), durationMinutes });
 }
 
-function buildValidSplitProgramCardProjection(row = {}, { flexibleArrivalMinutes = 0 } = {}) {
+// A single daily arrival shift applies to the whole split schedule. Only the
+// existing early-departure tolerance may shorten its final interval.
+function resolveSplitScheduleFlexibilityDecision(row = {}, {
+    flexibleArrivalMinutes = 0, earlyDepartureToleranceMinutes = 0
+} = {}) {
+    const pairs = DECLARED_PAIRS.map(pair => ({ pair,
+        declaredStart: timeToMinutes(row[`apo_ora_${pair}`]),
+        declaredEnd: timeToMinutes(row[`eos_ora_${pair}`]),
+        cardStart: timeToMinutes(row[`cards_apo_ora_${pair}`]),
+        cardEnd: timeToMinutes(row[`cards_eos_ora_${pair}`])
+    })).filter(item => Object.values(item).slice(1).some(value => value !== null));
+    if (pairs.length < 2 || pairs.some(item => Object.values(item).slice(1).some(value => value === null)))
+        return { resolved: false, requiresBook: true };
+    const shift = pairs[0].cardStart - pairs[0].declaredStart;
+    const limit = Math.max(0, Number.parseInt(flexibleArrivalMinutes, 10) || 0);
+    const tolerance = Math.max(0, Number.parseInt(earlyDepartureToleranceMinutes, 10) || 0);
+    const requiresBook = shift < 0 || shift > limit || pairs.some((item, index) => {
+        if (item.cardStart !== (item.declaredStart + shift) % 1440) return true;
+        const declaredDuration = (item.declaredEnd - item.declaredStart + 1440) % 1440;
+        const cardDuration = (item.cardEnd - item.cardStart + 1440) % 1440;
+        const shortfall = declaredDuration - cardDuration;
+        return declaredDuration === 0 || cardDuration === 0 || shortfall < 0 ||
+            shortfall > (index === pairs.length - 1 ? tolerance : 0);
+    });
+    return { resolved: true, requiresBook, dailyShiftMinutes: shift };
+}
+
+function buildValidSplitProgramCardProjection(row = {}, { flexibleArrivalMinutes = 0, earlyDepartureToleranceMinutes = 0, splitFlexibilityDecision = null } = {}) {
     const projected = {};
     let pairCount = 0;
-    let hasDeviation = false;
+    const hasDeviation = (splitFlexibilityDecision || resolveSplitScheduleFlexibilityDecision(row, {
+        flexibleArrivalMinutes, earlyDepartureToleranceMinutes })).requiresBook;
     for (const pair of DECLARED_PAIRS) {
         const declaredStart = normalizeTimeValue(row[`apo_ora_${pair}`]);
         const declaredEnd = normalizeTimeValue(row[`eos_ora_${pair}`]);
@@ -64,7 +92,6 @@ function buildValidSplitProgramCardProjection(row = {}, { flexibleArrivalMinutes
         pairCount += 1;
         const decision = resolveApologistikoArrivalDecision({ declaredStart,
             actualArrival: cardStart, flexibleArrivalMinutes });
-        hasDeviation ||= decision.requiresBook;
         const declaredDuration = intervalDurationMinutes(declaredStart, declaredEnd);
         projected[`apo_ora_${pair}_apologistika`] = cardStart;
         projected[`eos_ora_${pair}_apologistika`] = decision.requiresBook
@@ -110,4 +137,4 @@ function buildAutoAttendanceReset() {
 
 module.exports = { intervalDurationMinutes, totalDeclaredDailyMinutes, minutesToTime,
     resolveApologistikoArrivalDecision, buildDurationAnchoredInterval,
-    buildValidSplitProgramCardProjection, resolveSafeStartOnlyOrphan, buildAutoAttendanceReset };
+    buildValidSplitProgramCardProjection, resolveSplitScheduleFlexibilityDecision, resolveSafeStartOnlyOrphan, buildAutoAttendanceReset };

@@ -701,6 +701,19 @@ const jsonResponse = response => new Response(JSON.stringify(response.body), {
     status: response.statusCode, headers: { 'Content-Type': 'application/json' }
 });
 
+function createPreviewElement() {
+    let text = '';
+    const children = [];
+    return {
+        style: {},
+        attributes: new Map(),
+        setAttribute(name, value) { this.attributes.set(name, value); },
+        append(...nodes) { children.push(...nodes); },
+        set textContent(value) { text = value; },
+        get textContent() { return text + children.map(node => node.textContent).join(''); }
+    };
+}
+
 for (const missing of [false, true]) for (const approve of [false, true])
     test(`Προεπισκόπηση 29/11/2026 ${missing ? 'με έλλειψη και Συνέχεια' : 'χωρίς ελλείψεις'}: ${approve ? 'ρητή έγκριση με μία αποθήκευση' : 'ακύρωση με μηδενικές εγγραφές'}`, async () => {
     const h = await harness({ approveCurrent: true, approvedTerms: { eidikothta_symbashs: '01' } });
@@ -715,7 +728,7 @@ for (const missing of [false, true]) for (const approve of [false, true])
     let saves = 0, prompts = 0;
     const result = await saveUi.continueEmployeeSaveWithHistoryDecision({
         response: jsonResponse(preview), originalPayload: body,
-        documentRef: { createElement: () => ({ style: {}, append() {} }) },
+        documentRef: { createElement: createPreviewElement },
         swal: { fire: async options => {
             prompts++;
             assert.equal(saves, 0);
@@ -726,7 +739,8 @@ for (const missing of [false, true]) for (const approve of [false, true])
                 return { isConfirmed: true };
             }
             assert.equal(options.confirmButtonText, 'Έγκριση και αποθήκευση');
-            assert.match(options.text, /2026-11-29/);
+            assert.match(options.html.textContent, /Ημερομηνία ισχύος: 29\/11\/2026/);
+            assert.match(options.html.textContent, /Δεν αποθηκεύτηκε καμία αλλαγή/);
             return { isConfirmed: approve };
         } },
         retryRequest: async approved => {

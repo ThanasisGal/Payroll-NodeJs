@@ -122,7 +122,7 @@ const fieldRegistry = [
     { label: 'Εβδομαδιαία απασχόληση 5ήμερη/6ήμερη', dbPath: 'ergazomenos.apasxolhsh_basei_symbashs', xmlPath: 'f_week_days', jsonPath: 'f_week_days', normalize: normalizeInteger, displayMap: 'f_week_days' },
     { label: 'Ευέλικτο ωράριο λεπτά', dbPath: 'ergazomenos.evelikth_proselefsh', xmlPath: 'f_euelikto_wrario_minutes', jsonPath: 'f_euelikto_wrario_minutes', normalize: normalizeInteger },
     { label: 'Κάρτα εργασίας', dbPath: 'ergazomenos.karta_ergasias', xmlPath: 'f_working_card', jsonPath: 'f_working_card', normalize: normalizeBoolean, displayMap: 'boolean' },
-    { label: 'Διάλειμμα λεπτά', dbPath: 'ergazomenos.dialleima_se_lepta', xmlPath: 'f_dialeimma_minutes', jsonPath: 'f_dialeimma_minutes', normalize: normalizeInteger },
+    { label: 'Διάλειμμα λεπτά', dbPath: 'ergazomenos.dialleima_se_lepta', xmlPath: 'f_dialeimma_minutes', jsonPath: 'f_dialeimma_minutes', normalize: value => value == null || String(value).trim() === '' ? '' : normalizeInteger(value) },
     { label: 'Χρονική τοποθέτηση διαλείμματος εντός/εκτός ωραρίου', dbPath: 'ergazomenos.dialleima_entos_ektos_orarioy', xmlPath: 'f_dialeimma_entos_wrariou', jsonPath: 'f_dialeimma_entos_wrariou', normalize: normalizeBoolean, displayMap: 'boolean' },
     { label: 'Τοποθέτηση με πρόγραμμα απασχόλησης', dbPath: 'ergazomenos.topothethsh_me_programma', xmlPath: 'f_topothetisioaed', jsonPath: 'f_topothetisioaed', normalize: normalizeBoolean, displayMap: 'boolean' },
     { label: 'Πρόγραμμα απασχόλησης', dbPath: 'ergazomenos.programma_dypa', xmlPath: 'f_programaoaed', jsonPath: 'f_programaoaed' },

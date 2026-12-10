@@ -1,3 +1,4 @@
+const { formatBreakMinutesForErgani } = require('../erganh/erganiFormatters');
 // =========================================================================
 // ✅ MA XML GENERATOR v2 για ΕΡΓΑΝΗ II
 //    Μεταβολή Στοιχείων Εργασιακής Σχέσης (process codes 230, 231)
@@ -313,7 +314,7 @@ async function generateMAXML(ergazomenos, companyData, ypokatasthmataData, optio
             })(),
             f_euelikto_wrario_minutes: String(ergazomenos.evelikth_proselefsh || 0),
             f_working_card: ergazomenos.karta_ergasias ? '1' : '0',
-            f_dialeimma_minutes: String(ergazomenos.dialleima_se_lepta || 30),
+            f_dialeimma_minutes: formatBreakMinutesForErgani(ergazomenos.dialleima_se_lepta),
             f_dialeimma_entos_wrariou: ergazomenos.dialleima_entos_ektos_orarioy ? '1' : '0',
 
             // ── ΔΥΠΑ ──

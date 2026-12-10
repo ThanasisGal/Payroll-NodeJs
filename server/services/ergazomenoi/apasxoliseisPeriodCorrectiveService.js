@@ -119,7 +119,7 @@ function normalizeCorrectionCommands(input) {
         return canonicalize({ type, employee_kodikos: employee, date, intervals: normalizedIntervals });
     }).sort((a, b) => `${a.employee_kodikos}|${a.date}`.localeCompare(`${b.employee_kodikos}|${b.date}`));
 }
-function reconstructCorrectedHistoricalResult({ baselineSnapshot, commands, runAuthoritativeWeek }) {
+function reconstructCorrectedHistoricalResult({ baselineSnapshot, commands, runAuthoritativeWeek, runAuthoritativeDailySlice }) {
     const normalized = normalizeCorrectionCommands({ corrections: commands });
     const byKey = new Map(normalized.map((command) => [`${command.employee_kodikos}|${command.date}`, command]));
     const baselineRows = baselineSnapshot?.daily_results || [];
@@ -129,7 +129,7 @@ function reconstructCorrectedHistoricalResult({ baselineSnapshot, commands, runA
         }
     }
     const recalculated = recalculateFrozenCorrectiveWeeks({ baselineSnapshot, commands: normalized,
-        runAuthoritativeWeek });
+        runAuthoritativeWeek, runAuthoritativeDailySlice });
     return Object.freeze({ correctedRows: recalculated.correctedRows,
         correctedDeviations: recalculated.correctedDeviations,
         correctedContext: canonicalize({ ...recalculated.correctedContext,

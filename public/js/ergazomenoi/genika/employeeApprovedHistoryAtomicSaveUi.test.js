@@ -6,7 +6,8 @@ const fs = require('node:fs'), vm = require('node:vm');
 const saveSource = fs.readFileSync(__dirname+'/putFieldValues.js','utf8');
 const saveHelpers = saveSource.slice(0,saveSource.indexOf("document.addEventListener('DOMContentLoaded'"));
 class Element {
-    constructor() { this.children=[];this.style={}; }
+    constructor() { this.children=[];this.style={};this.attributes=new Map(); }
+    setAttribute(name, value) { this.attributes.set(name, value); }
     append(element) { this.children.push(element); }
     set textContent(value) { this.text=value; }
     get textContent() { return [this.text||'',...this.children.map(child=>child.textContent)].join('\n'); }
@@ -117,6 +118,9 @@ for (const continueSave of [true,false]) test(`5→6 με πραγματική �
     assert.match(dialog.html.textContent,/Πραγματικές αποδοχές/);
     assert.equal(dialog.cancelButtonText,'Επιστροφή για διόρθωση');
     if (continueSave) {
+        const approval = h.dialogs.find(item => item.confirmButtonText === 'Έγκριση και αποθήκευση');
+        assert.match(approval.html.textContent, /Το Ιστορικό θα παραμείνει αμετάβλητο/);
+        assert.match(approval.html.textContent, /Μεταβολή εργασιακής σχέσης — οριστική ενημέρωση/);
         assert.equal((await result.response.json()).externalActionsAllowed,true);
         assert.equal(h.calls.length,3);
         const saved=h.calls.at(-1).body;

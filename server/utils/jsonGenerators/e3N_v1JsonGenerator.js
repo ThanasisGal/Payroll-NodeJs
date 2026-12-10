@@ -1,3 +1,4 @@
+const { formatBreakMinutesForErgani } = require('../erganh/erganiFormatters');
 // =========================================================================
 // ✅ E3N JSON GENERATOR για ΕΡΓΑΝΗ II REST API
 // =========================================================================
@@ -208,7 +209,7 @@ async function generateE3NJsonPayload(ergazomenos, companyData, ypokatasthmataDa
             f_week_days: normalizeWeekDays(ergazomenos.apasxolhsh_basei_symbashs),
             f_euelikto_wrario_minutes: toStr(ergazomenos.evelikth_proselefsh || 0),
             f_working_card: bool01(ergazomenos.karta_ergasias),
-            f_dialeimma_minutes: toStr(ergazomenos.dialleima_se_lepta || 30),
+            f_dialeimma_minutes: formatBreakMinutesForErgani(ergazomenos.dialleima_se_lepta),
             f_dialeimma_entos_wrariou: bool01(ergazomenos.dialleima_entos_ektos_orarioy),
 
             // ΔΥΠΑ PROGRAMS

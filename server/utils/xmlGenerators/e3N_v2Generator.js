@@ -1,3 +1,4 @@
+const { formatBreakMinutesForErgani } = require('../erganh/erganiFormatters');
 // =========================================================================
 // ✅ E3 XML GENERATOR για ΕΡΓΑΝΗ II - V2 VERSION (based on E3N_v2.xsd)
 // =========================================================================
@@ -321,7 +322,7 @@ async function generateE3XML(ergazomenos, companyData, ypokatasthmataData) {
             })(),
             f_euelikto_wrario_minutes: String(ergazomenos.evelikth_proselefsh || 0),
             f_working_card: ergazomenos.karta_ergasias ? '1' : '0',
-            f_dialeimma_minutes: String(ergazomenos.dialleima_se_lepta || 30),
+            f_dialeimma_minutes: formatBreakMinutesForErgani(ergazomenos.dialleima_se_lepta),
             f_dialeimma_entos_wrariou: ergazomenos.dialleima_entos_ektos_orarioy ? '1' : '0',
 
             // -----------------------------------------------------------------

@@ -8,7 +8,9 @@ const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'../..');
 const source=fs.readFileSync(path.join(root,'public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js'),'utf8');
 const names=new Set(['employmentReviewSwalCommonClasses','mergeEmploymentReviewSwalClasses','employmentReviewSwal',
- 'escapeHtml','correctiveDeltaLabels','buildCorrectiveDerivedPreviewHtml','calculateCorrectivePayroll']);
+ 'escapeHtml','correctiveDeltaLabels','buildCorrectiveDerivedPreviewHtml', 'correctiveRowKey', 'correctiveDate', 'correctiveTime',
+    'correctiveMinutes', 'correctivePayableMinutes', 'correctiveIntervals', 'correctiveComparison',
+    'renderIntervalCell', 'intervalTextHtml', 'pairNo', 'hasMeaningfulValue','correctiveFormContext','calculateCorrectivePayroll','postCorrectivePayroll']);
 const extracted=acorn.parse(source,{ecmaVersion:'latest',sourceType:'script'}).body
  .filter(node=>names.has(node.id?.name)||node.type==='VariableDeclaration'&&node.declarations.some(d=>names.has(d.id.name)))
  .map(node=>source.slice(node.start,node.end)).join('\n');
@@ -44,12 +46,13 @@ test('1.11.4 corrective form and before/after preview remain usable in Chromium 
  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',route=>route.abort());
- await page.setContent('<!doctype html><html lang="el"><body><aside id="sidebarMenu">Μενού</aside><main>Έλεγχος Απασχολήσεων</main></body></html>');
+ await page.setContent('<!doctype html><html lang="el"><body><aside id="sidebarMenu">Μενού</aside><main>Έλεγχος Απασχολήσεων</main><select id="reviewEmployee"><option value="">—</option><option value="0001">0001 — Δοκιμή</option></select></body></html>');
  await page.addStyleTag({path:path.join(root,'public/css/bootstrap.min.css')});
  await page.addStyleTag({path:path.join(root,'public/css/main.css')});
  await page.addStyleTag({content:'#sidebarMenu{position:fixed;left:0;top:0;width:230px;height:100vh}main{margin-left:230px;width:calc(100% - 230px)}'});
  await page.addScriptTag({path:path.join(root,'node_modules/sweetalert2/dist/sweetalert2.all.min.js')});
- await page.addScriptTag({content:'let currentEmploymentPeriodControl={corrective_case:{case_id:"synthetic"}};'+extracted});
+ await page.addScriptTag({path:path.join(root,'public/js/ergazomenoi/programmata/employmentReviewNumbers.js')});
+ await page.addScriptTag({content:'let currentReviewRowsScope=null,currentReviewRows=[];let currentEmploymentPeriodControl={corrective_case:{case_id:"synthetic"}};'+extracted});
  async function geometry(label){
   await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));
   const m=await page.locator('.swal2-popup').evaluate(node=>{
@@ -83,35 +86,78 @@ test('1.11.4 corrective form and before/after preview remain usable in Chromium 
   await page.evaluate(()=>{
    const rows=Array.from({length:25},(_,i)=>({kodikos:'0001',hmeromhnia:'2026-11-'+String(i+1).padStart(2,'0'),
     compensation_breakdown_apologistika:{payable:{actualMinutes:450,payableMinutes:480,breakToleranceCreditMinutes:30,paidAbsenceHours:0,deductibleAbsenceHours:0}}}));
-   employmentReviewSwal({title:'ΠΡΙΝ / ΜΕΤΑ — διορθωμένα αποτελέσματα',customClass:{popup:'employment-corrective-popup'},
-    html:buildCorrectiveDerivedPreviewHtml({before:rows,after:rows,delta:{totals:{payable_minutes:480}},
+   employmentReviewSwal({title:'ΠΡΙΝ / ΜΕΤΑ — διορθωμένα αποτελέσματα',customClass:{popup:'employment-corrective-popup employment-corrective-comparison-popup'},
+    html:buildCorrectiveDerivedPreviewHtml({before:rows,after:rows,delta:{totals:{payable_minutes:0},
+     rows:rows.map(row=>({key:row.kodikos+'|'+row.hmeromhnia}))},
      original_submission_comparison:{status:'CHANGED',changed_dates:['2026-11-28'],protocol:'ΣΥΝΘΕΤΙΚΟ'}}),showCancelButton:true,
     confirmButtonText:'Έγκριση και αποθήκευση διορθωμένου αποτελέσματος',cancelButtonText:'Ακύρωση'});
   });
   await geometry(`${width}x${height}/${open}/preview`);
   const table=await page.locator('.employment-corrective-preview-table').evaluate(e=>({content:e.scrollWidth,client:e.clientWidth}));
   assert.ok(table.content>=table.client);
-  await page.locator('.employment-corrective-preview').evaluate(e=>{e.scrollTop=e.scrollHeight;});
+  const sticky = await page.locator('.employment-corrective-preview-table').evaluate(e=>{
+   const popup=e.closest('.swal2-popup'), date=e.querySelector('thead th');
+   const totals=popup.querySelector('.employment-corrective-totals');
+   const top=totals.getBoundingClientRect().top;
+   e.scrollTo(e.scrollWidth,e.scrollHeight);
+   return {width:popup.offsetWidth,expected:Math.min(innerWidth*.9,1664),
+    dateOffset:date.getBoundingClientRect().left-e.getBoundingClientRect().left,
+    headerOffset:date.getBoundingClientRect().top-e.getBoundingClientRect().top,
+    totalsStable:top===totals.getBoundingClientRect().top};
+  });
+  assert.ok(Math.abs(sticky.width-sticky.expected)<=2,JSON.stringify(sticky));
+  assert.ok(Math.abs(sticky.dateOffset)<=2 && sticky.headerOffset>=-1 && sticky.totalsStable,JSON.stringify(sticky));
+  await page.locator('.swal2-cancel').click();
+  await page.evaluate(()=>{
+   const row={kodikos:'0001',hmeromhnia:'2026-11-30',ores_ergasias_apologistika:0};
+   employmentReviewSwal({title:'Μερική προεπισκόπηση — εκκρεμής εβδομάδα',customClass:{popup:'employment-corrective-popup employment-corrective-comparison-popup'},
+    html:buildCorrectiveDerivedPreviewHtml({before:[row],after:[row],delta:{totals:{}},result_status:'PARTIAL',
+     message:'1. Ελέγξτε τις πλήρεις εβδομάδες. 2. Ζητήστε ιστορικά στοιχεία. Δεν αποθηκεύτηκε καμία αλλαγή.',
+     pending_weeks:[{employee_kodikos:'0001',week_start:'2026-11-30',week_end:'2026-12-06',
+      missing_dates:['2026-12-01','2026-12-02','2026-12-03','2026-12-04','2026-12-05','2026-12-06']}]}),
+    showConfirmButton:false,showCancelButton:true,cancelButtonText:'Κλείσιμο'});
+  });
+  await geometry(`${width}x${height}/${open}/partial-preview`);
+  assert.equal(await page.locator('.swal2-confirm').isVisible(),false);
+  assert.match(await page.locator('.employment-corrective-preview').textContent(),/Προσωρινό άθροισμα.*εκκρεμή εβδομάδα/);
+  await page.locator('.swal2-cancel').click();
+  await page.evaluate(()=>{
+   employmentReviewSwal({title:'Πλήρης ημερήσια εκκαθάριση μήνα',customClass:{popup:'employment-corrective-popup employment-corrective-comparison-popup'},
+    html:buildCorrectiveDerivedPreviewHtml({before:[],after:[],delta:{totals:{}},result_status:'MONTHLY_COMPLETE',
+     weekly_settlements:[{employee_kodikos:'0001',week_start:'2026-11-30',week_end:'2026-12-06',target_period_start:'2026-12-01',amount:null}],
+     economic_deferral:{obligations:[{target_period_start:'2026-11-01',amount:null,details:{employee_kodikos:'0001',week_start:'2026-10-26',week_end:'2026-11-01'}}]}}),
+    showConfirmButton:true,showCancelButton:true,confirmButtonText:'Έγκριση και αποθήκευση διορθωμένου αποτελέσματος',cancelButtonText:'Ακύρωση'});
+  });
+  await geometry(`${width}x${height}/${open}/monthly-complete-preview`);
+  assert.equal(await page.locator('.swal2-confirm').isVisible(),true);
+  assert.match(await page.locator('.employment-corrective-preview').textContent(),/ποσό εκκρεμεί και δεν θεωρείται μηδενικό/);
   await page.locator('.swal2-cancel').click();
  }
  await page.evaluate(()=>{
-  window.__requests=[];window.csrfToken='synthetic';window.currentCorrectiveBranch=()=> '0000';
-  window.fetch=async(url,options)=>{window.__requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({
-   success:true,before:[],after:[],delta:{totals:{}},preview_fingerprint:'a'.repeat(64)})};};
+  window.__requests=[];window.__urls=[];window.csrfToken='synthetic';window.currentCorrectiveBranch=()=> '0000';
+  window.fetch=async(url,options)=>{window.__urls.push(url);window.__requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({
+   success:true,before:[],after:[],delta:{totals:{}},result_status:'PARTIAL',can_approve:false,
+   pending_weeks:[{employee_kodikos:'0001',week_start:'2026-11-30',week_end:'2026-12-06',missing_dates:['2026-12-01']}],
+   message:'Η προεπισκόπηση είναι μερική. Δεν αποθηκεύτηκε καμία αλλαγή.'})};};
   window.__form=calculateCorrectivePayroll();
  });
  await page.waitForFunction(()=>document.getElementById('correctiveStart')?.hidden===true);
- await page.locator('#correctiveEmployee').fill('0001');
+ await page.locator('#correctiveEmployee').selectOption('0001');
  await page.locator('#correctiveDate').fill('2026-11-01');
  await page.locator('#correctiveDateEnd').fill('2026-11-30');
  await page.locator('#correctiveReason').fill('Συνθετική δοκιμή χωρίς αποθήκευση');
  await page.locator('.swal2-confirm').click();
- await page.waitForFunction(()=>document.querySelector('.swal2-title')?.textContent.includes('ΠΡΙΝ / ΜΕΤΑ'));
+ await page.waitForFunction(()=>document.querySelector('.swal2-title')?.textContent.includes('Μερική προεπισκόπηση'));
+ assert.equal(await page.locator('.swal2-confirm').isVisible(),false);
  const requests=await page.evaluate(()=>window.__requests);
  assert.equal(requests.length,1);assert.equal(requests[0].preview_only,true);
  assert.equal(requests[0].corrections.length,30);
  assert.ok(requests[0].corrections.every(c=>c.type==='RECALCULATE_DERIVED_RESULTS'&&!Object.hasOwn(c,'intervals')));
  await page.locator('.swal2-cancel').click();await page.evaluate(()=>window.__form);
+ assert.equal(await page.evaluate(()=>window.__requests.length),1);
+ assert.deepEqual(await page.evaluate(()=>window.__urls),['/api/prodhlomena-oraria/review/period-control/corrective/calculate']);
+ const refusal=await page.evaluate(()=>postCorrectivePayroll().then(()=>null,error=>error.message));
+ assert.match(refusal,/CORRECTIVE_ECONOMIC_DEFERRED_TO_PAYROLL/);
  assert.equal(await page.evaluate(()=>window.__requests.length),1);
  assert.deepEqual(errors,[]);
 });
