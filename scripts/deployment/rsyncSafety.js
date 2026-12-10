@@ -70,8 +70,6 @@ function assertSourceTree(projectDir, policy) {
 function assertDryRunPlan(output, policy) {
     for (const line of output.split(/[\r\n]/)) {
         if (!line.trim()) continue;
-        // --info=progress2 is also present in the actual transfer options.
-        if (/^\s*[\d,]+\s+\d+%\s+[\d.]+[kMGT]?B\/s\s+\d+:\d+:\d+(?:\s+\(.*\))?\s*$/.test(line)) continue;
         const record = /^PAYROLL_RSYNC\|([^|]{11})\|(.+)$/.exec(line);
         if (!record || !/^(?:[<>ch.][fdLDS][A-Za-z.+? ]{9}|\*deleting  )$/.test(record[1]))
             fail('DEPLOY_RSYNC_PLAN', 'unrecognized dry-run output');
@@ -101,9 +99,9 @@ function assertDryRunPlan(output, policy) {
 function runDryRun(projectDir, exclusions, transferArgs) {
     const policy = loadPolicy(exclusions);
     assertSourceTree(projectDir, policy);
-    // Insert diagnostic options without changing any transfer/filter/SSH option.
+    // Keep transfer/filter/SSH options; only suppress progress text in the dry-run output.
     const result = spawnSync('rsync', ['--dry-run', '--itemize-changes',
-        '--out-format=PAYROLL_RSYNC|%i|%n', ...transferArgs], {
+        '--out-format=PAYROLL_RSYNC|%i|%n', ...transferArgs, '--info=progress0'], {
         encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }
     });
     if (result.error || result.status !== 0 || result.signal)
