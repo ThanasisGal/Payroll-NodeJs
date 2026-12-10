@@ -67,10 +67,13 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
         await refresh();
     }
     async function refresh() {
+        const previousGeneration = await page.evaluate(() => window.__payrollSearchTiming?.generation ?? 0);
         const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/prodhlomena-oraria/review');
         await page.locator('#searchBtn').click();
         assert.equal((await response).status(), 200);
-        await page.waitForFunction(() => [...document.querySelectorAll('[data-guidance-stage]')].some(node => node.innerText.trim()));
+        // A completed search can have no guidance left to render.
+        await page.waitForFunction(generation => window.__payrollSearchTiming?.current &&
+            window.__payrollSearchTiming.generation > generation, previousGeneration);
     }
     const guide = stage => page.locator(`[data-guidance-stage="STAGE${stage}"]`);
     async function active(stage) {
@@ -139,6 +142,7 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
         return targets[0]?.date === '2026-09-15' &&
             !targets.some(target => ['2026-09-01', '2026-09-03'].includes(target.date));
     });
+    await active(1);
     await guide(1).locator('[data-guidance-move="first"]').click();
     await page.locator('[data-guidance-date="2026-09-15"].review-guidance-highlight').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-guidance-date]')?.dataset.guidanceDate), '2026-09-15');

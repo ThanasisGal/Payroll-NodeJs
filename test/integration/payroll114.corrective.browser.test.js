@@ -75,7 +75,11 @@ test('1.11.4 corrective form and before/after preview remain usable in Chromium 
   await page.evaluate(open=>{document.getElementById('sidebarMenu').hidden=!open;document.querySelector('main').style.marginLeft=open?'230px':'0';},open);
   await page.evaluate(()=>{window.__form=calculateCorrectivePayroll();});
   await page.locator('#correctiveType').waitFor({state:'visible'});
-  await page.waitForFunction(()=>document.getElementById('correctiveStart')?.hidden===true);
+  // SweetAlert opens the popup before didOpen initializes the select and its change handlers.
+  await page.waitForFunction(()=>{
+   const type=document.getElementById('correctiveType');
+   return type&&type.previousElementSibling.textContent===type.selectedOptions[0].textContent;
+  });
   assert.equal(await page.locator('#correctiveStart').isVisible(),false);
   assert.equal(await page.locator('#correctiveEnd').isVisible(),false);
   await geometry(`${width}x${height}/${open}/form`);

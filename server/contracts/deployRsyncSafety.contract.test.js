@@ -131,6 +131,7 @@ test('dry-run uses real transfer arguments, verifies the plan, and leaves both t
     const plan = runDryRun(f.source, exclusions, args);
     assert.match(plan, /server\/current.js/);
     assert.match(plan, /\*deleting.*server\/obsolete.js/);
+    assert.ok(plan.trim().split('\n').every(line => line.startsWith('PAYROLL_RSYNC|')), plan);
     assert.deepEqual(snapshot(f.source), sourceBefore);
     assert.deepEqual(snapshot(f.target), targetBefore);
     assert.equal(rsync(f.source, f.target).status, 0);
