@@ -297,7 +297,9 @@ test('Chromium: retry review, first-line controls, full-width reasons, editable 
                 if (url.endsWith('/current')) return { ok: true, json: async () => window.approved ? {
                     success: true, revision: { ...preview, _id: 'a'.repeat(64) },
                     transmission: { _id: 'a'.repeat(64), status: 'REJECTED', result: { error: 'Συνθετική απόρριψη HTTP 400' } },
-                    retry_allowed: true, send_enabled: true } : { success: true, revision: null } };
+                    retry_allowed: true, send_enabled: true } : {
+                    success: true, revision: null, submission: { status: 'NOT_RECORDED' }
+                } };
                 if (!url.endsWith('/submit')) throw new Error('Unexpected action');
                 window.lastCommand = JSON.parse(options.body); window.sends++;
                 return { ok: false, json: async () => ({ success: false, message: 'Το ΕΡΓΑΝΗ απέρριψε τη διορθωτική υποβολή: Συνθετική απόρριψη HTTP 400. 1. Ελέγξτε την αιτία. 2. Ελέγξτε την προηγούμενη υποβολή. Η απόρριψη αποθηκεύτηκε. Κωδικός αναφοράς: WTODAILY_REVISION_REJECTED.' }) };
@@ -307,16 +309,28 @@ test('Chromium: retry review, first-line controls, full-width reasons, editable 
             window.flow = window.openReview();
         }, { preview, uiScope });
         const reason = page.locator('.swal2-textarea'); await reason.waitFor();
-        assert.equal(await reason.inputValue(), 'Διόρθωση απολογιστικών χρονικών διαστημάτων λόγω εφαπτόμενων ή επικαλυπτόμενων εγγραφών που προκάλεσαν απόρριψη της υποβολής WTODailyA από το ΕΡΓΑΝΗ. Το αρχικό οριστικοποιημένο αποτέλεσμα παραμένει αμετάβλητο.');
+        assert.match(await page.locator('.wto-revision-context').innerText(), /Δεν βρέθηκε καταγεγραμμένη υποβολή/);
+        const proposedReason = await reason.inputValue();
+        assert.match(proposedReason, /βάσει των πραγματικών και εγκεκριμένων στοιχείων απασχόλησης/);
+        assert.match(proposedReason, /διατήρηση του αρχικού οριστικοποιημένου αποτελέσματος/);
+        assert.doesNotMatch(proposedReason, /απόρριψη|απορρίφθηκε/i);
+        assert.equal(await page.evaluate(() => window.sends), 0);
         for (const width of [1280, 1366, 1600, 1920, 390]) {
             await page.setViewportSize({ width, height: 800 });
             const geometry = await page.locator('.wto-revision-reason').evaluate(field => {
-                const label = field.querySelector('.swal2-input-label').getBoundingClientRect(), input = field.querySelector('textarea').getBoundingClientRect();
-                return { width: innerWidth, display: getComputedStyle(field).display, columns: getComputedStyle(field).gridTemplateColumns, labelTop: label.top, inputTop: input.top, stacked: input.top >= label.bottom, center: Math.abs((label.top + label.bottom - input.top - input.bottom) / 2),
-                    rightGap: field.getBoundingClientRect().right - parseFloat(getComputedStyle(field).paddingRight) - input.right, overflow: field.scrollWidth - field.clientWidth };
+                const label = field.querySelector('.swal2-input-label').getBoundingClientRect();
+                const input = field.querySelector('textarea').getBoundingClientRect();
+                const box = field.getBoundingClientRect();
+                const style = getComputedStyle(field);
+                const left = box.left + parseFloat(style.paddingLeft);
+                const right = box.right - parseFloat(style.paddingRight);
+                return { width: innerWidth, stacked: input.top >= label.bottom,
+                    leftGap: input.left - left, rightGap: right - input.right,
+                    widthFraction: input.width / (right - left), overflow: field.scrollWidth - field.clientWidth };
             });
-            assert.ok(geometry.overflow <= 1); assert.ok(Math.abs(geometry.rightGap) <= 2);
-            if (width > 600) assert.ok(geometry.center < 2, JSON.stringify(geometry)); else assert.equal(geometry.stacked, true);
+            assert.equal(geometry.stacked, true, JSON.stringify(geometry));
+            assert.ok(geometry.overflow <= 1 && geometry.leftGap >= 0 && geometry.rightGap >= 0, JSON.stringify(geometry));
+            assert.ok(Math.abs(geometry.leftGap - geometry.rightGap) <= 2 && geometry.widthFraction >= 0.9, JSON.stringify(geometry));
         }
         await reason.fill('Επεξεργάσιμη αιτιολογία'); assert.equal(await reason.inputValue(), 'Επεξεργάσιμη αιτιολογία');
         await page.locator('.swal2-cancel').click(); await page.evaluate(() => window.flow);
