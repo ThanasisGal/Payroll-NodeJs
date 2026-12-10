@@ -106,3 +106,52 @@ test('current lean company defaults are explicit for new captures, never histori
     const frozen=fixture().baseline;assert.equal(policy.missing(frozen),true);
     assert.equal(policy.missing({...frozen,policy_context:{suspicious_short_card_policy:current}}),false);
 });
+
+test('company certificate is reused with original approver, stable fingerprint and no second certification', async () => {
+    const f = fixture();
+    const loader = async () => f.state().audits.flatMap(row => row.details.historical_policy_supplement || []);
+    const first = { ...f.input, loadCertifiedCompanyPolicy: loader, historicalPolicySupplement: { value: 30, confirmed: true } };
+    const preview = await saveCorrectiveResult({ ...first, previewOnly: true });
+    assert.equal(f.state().audits.length, 0);
+    await saveCorrectiveResult({ ...first, confirmed: true, previewFingerprint: preview.preview_fingerprint });
+    const original = f.state().audits[0].details.historical_policy_supplement;
+    assert.match(original.certificate_fingerprint, /^[a-f0-9]{64}$/);
+    const reuse = { ...f.input, requestId: 'company-policy-reuse', loadCertifiedCompanyPolicy: loader,
+        session: { ...actor, userId: '630000000000000000000002', userName: 'Δεύτερος χρήστης' } };
+    const next = await saveCorrectiveResult({ ...reuse, previewOnly: true });
+    assert.equal(next.policy_required, undefined);
+    await saveCorrectiveResult({ ...reuse, confirmed: true, previewFingerprint: next.preview_fingerprint });
+    assert.deepEqual(f.state().record.corrected_context.historical_policy_supplement, original);
+    assert.equal(f.state().audits[2].details.reused_company_certificate, original.certificate_fingerprint);
+    assert.equal(f.state().audits.filter(row => row.details.historical_policy_supplement).length, 1);
+    await assert.rejects(saveCorrectiveResult({ ...reuse, previewOnly: true,
+        historicalPolicySupplement: { value: 0, confirmed: true } }), { code: 'CORRECTIVE_HISTORICAL_POLICY_INVALID' });
+});
+
+test('leading week uses distinct October and November tolerances and refuses only material unknowns', async () => {
+    const f = fixture(), rows = f.baseline.weekly_calculation_context.rows;
+    const working = structuredClone(rows[3]);
+    for (let i = 0; i < rows.length; i++) rows[i].hmeromhnia = new Date(Date.UTC(2026, 9, 26 + i)).toISOString();
+    for (const i of [3, 6]) rows[i] = { ...working, _id: rows[i]._id, hmeromhnia: rows[i].hmeromhnia };
+    f.baseline.daily_results = [structuredClone(rows[6])];
+    const before = sha(f.baseline);
+    let calculated, previousReads = 0;
+    const input = { ...f.input, corrections: [{ type: 'RECALCULATE_DERIVED_RESULTS', employee_kodikos: '0001', date: '2026-11-01' }],
+        historicalPolicySupplement: { value: 30, confirmed: true },
+        runAuthoritativeWeek(options) {
+            calculated = hooks.runFrozenAuthoritativeEmploymentWeek(options);
+            return calculated;
+        } };
+    await assert.rejects(saveCorrectiveResult({ ...input, previewOnly: true }), { code: 'CORRECTIVE_BOUNDARY_POLICY_REQUIRED' });
+    const result = await saveCorrectiveResult({ ...input, previewOnly: true, loadPreviousFrozenCompanyPolicy: async ({ scope }) => {
+        previousReads++;
+        assert.equal(scope.period_start.toISOString().slice(0, 10), '2026-10-01');
+        return { frozen_snapshot_fingerprint: 'b'.repeat(64), frozen_snapshot: {
+            policy_context: { suspicious_short_card_policy: { [policy.FIELD]: 0 } } } };
+    } });
+    assert.equal(previousReads, 1);
+    const previousDay = calculated.correctedRows.find(row => row.hmeromhnia.startsWith('2026-10-29'));
+    assert.equal(previousDay.ores_apoysias_apologistika, 0.5);
+    assert.equal(result.after[0].ores_apoysias_apologistika, 0);
+    assert.equal(sha(f.baseline), before);
+});

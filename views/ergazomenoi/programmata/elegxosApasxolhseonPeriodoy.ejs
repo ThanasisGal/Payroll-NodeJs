@@ -59,20 +59,18 @@
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="createWtoDailyRevisionBtn">Διορθωτική έκδοση απολογιστικών διαστημάτων</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="openCorrectivePayrollBtn">Άνοιγμα διορθωτικής μισθοδοσίας</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="calculateCorrectivePayrollBtn">Καταχώρηση διορθωτικών στοιχείων και υπολογισμός</button>
-                    <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-secondary" data-employment-period-action id="closeCorrectivePayrollBtn">Κλείσιμο διορθωτικής μισθοδοσίας</button>
+                    <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-secondary" data-employment-period-action id="closeCorrectivePayrollBtn">Ολοκλήρωση διορθωμένων Απασχολήσεων</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-success" data-employment-period-action id="postCorrectivePayrollBtn">Καταχώριση διορθωτικής μισθοδοσίας</button>
                 </div>
             </div>
         </div>
         <div id="employmentPeriodControlMessage" class="small text-muted mt-1"></div>
-        <div id="employmentPeriodCorrectiveLegend" class="small mt-1 d-none">
-            <span class="fw-semibold">Αρχικό οριστικοποιημένο αποτέλεσμα</span>
-            <span class="mx-2">·</span>
-            <span>Διορθωτική διαφορά</span>
-            <span class="mx-2">·</span>
-            <span>Διορθωμένο αποτέλεσμα</span>
+        <div id="employmentPeriodCorrectiveLegend" class="employment-corrective-views d-none mt-2"
+             role="group" aria-label="Προβολή αποτελεσμάτων διορθωτικής υπόθεσης">
+            <button type="button" class="btn btn-outline-primary" data-corrective-view="original" aria-pressed="false">Αρχικό οριστικοποιημένο αποτέλεσμα</button>
+            <button type="button" class="btn btn-outline-primary" data-corrective-view="delta" aria-pressed="false">Διορθωτική διαφορά</button>
+            <button type="button" class="btn btn-outline-primary" data-corrective-view="corrected" aria-pressed="false">Διορθωμένο αποτέλεσμα</button>
         </div>
-        <div id="employmentPeriodCorrectiveSummary" class="small mt-2 d-none"></div>
     </div>
     <% } else { %>
         <div class="alert alert-warning text-center" role="alert">
@@ -306,6 +304,14 @@
                     </thead>
 
                     <tbody></tbody>
+                    </table>
+                    <table class="table table-bordered align-middle d-none" id="employmentCorrectiveDeltaTable" aria-label="Διορθωτική διαφορά">
+                        <thead class="table-dark"><tr>
+                            <th scope="col">Ημερομηνία</th><th scope="col">Κωδικός</th>
+                            <th scope="col">Διαφορά πληρωτέων ωρών</th>
+                            <th scope="col">Απολογιστικό ΠΡΙΝ → ΜΕΤΑ</th><th scope="col">Προσαυξήσεις</th>
+                        </tr></thead>
+                        <tbody></tbody><tfoot></tfoot>
                     </table>
                 </div>
                             </div>

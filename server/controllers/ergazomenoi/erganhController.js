@@ -808,6 +808,15 @@ function checkBrokenProgramVsBrokenCards(context) {
     if (declaredIntervals.length <= 1 || cardIntervals.length <= 1) return {};
 
     const cardIntervalsByIndex = new Map(cardIntervals.map((interval) => [interval.index, interval]));
+    const structureChanged = declaredIntervals.length !== cardIntervals.length ||
+        declaredIntervals.some(interval => !cardIntervalsByIndex.has(interval.index));
+    if (structureChanged) return {
+        apologistiko_biblio: true,
+        ...Object.fromEntries(['01', '02', '03'].flatMap(pair => [
+            [`apo_ora_${pair}_apologistika`, rec[`cards_apo_ora_${pair}`] || ''],
+            [`eos_ora_${pair}_apologistika`, rec[`cards_eos_ora_${pair}`] || '']
+        ]))
+    };
     const matchedIntervals = [];
 
     for (const declaredInterval of declaredIntervals) {
@@ -823,17 +832,25 @@ function checkBrokenProgramVsBrokenCards(context) {
 
     if (matchedIntervals.length <= 1) return {};
 
-    const hasDeviation = matchedIntervals.some(({ declaredInterval, cardInterval }) =>
-        resolveApologistikoArrivalDecision({ declaredStart: declaredInterval.apo,
-            actualArrival: cardInterval.apo,
-            flexibleArrivalMinutes: evelikthProselefshMinutes }).requiresBook);
+    const options = { flexibleArrivalMinutes: evelikthProselefshMinutes,
+        earlyDepartureToleranceMinutes: context.proorhApoxorhshMinutes };
+    const decision = require('../../services/ergazomenoi/apasxoliseisAttendanceDerivedScheduleService')
+        .resolveSplitScheduleFlexibilityDecision(rec, options);
+    if (!decision.requiresBook) return {};
 
-    if (!hasDeviation) return {};
-
-    const preservedSplitProjection = buildValidSplitProgramCardProjection(rec, {
-        flexibleArrivalMinutes: evelikthProselefshMinutes
-    });
+    const preservedSplitProjection = buildValidSplitProgramCardProjection(rec, { ...options, splitFlexibilityDecision: decision });
     if (preservedSplitProjection) return preservedSplitProjection;
+    // A newly detected non-uniform shift must retain the actual split evidence;
+    // an invalid rest gap remains visible to the existing independent rest checks.
+    if (!matchedIntervals.some(({ declaredInterval, cardInterval }) =>
+        resolveApologistikoArrivalDecision({ declaredStart: declaredInterval.apo,
+            actualArrival: cardInterval.apo, flexibleArrivalMinutes: evelikthProselefshMinutes }).requiresBook)) return {
+        apologistiko_biblio: true,
+        ...Object.fromEntries(['01', '02', '03'].flatMap(pair => [
+            [`apo_ora_${pair}_apologistika`, rec[`cards_apo_ora_${pair}`] || ''],
+            [`eos_ora_${pair}_apologistika`, rec[`cards_eos_ora_${pair}`] || '']
+        ]))
+    };
 
     const firstArrival = matchedIntervals[0].cardInterval.apo;
     const anchored = buildDurationAnchoredInterval({ row: rec, actualArrival: firstArrival });
@@ -7093,7 +7110,7 @@ function buildStaleZeroLengthResolutionWriteSet({ approvedUpdates = {}, metadata
 }
 
 function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, frozenRows,
-    baselineSnapshot, derivedOnly = false }) {
+    baselineSnapshot, derivedOnly = false, monthlyDailySlice = false }) {
     const originalFrozenRows = frozenRows;
     const frozenPolicy = baselineSnapshot.policy_context?.suspicious_short_card_policy || {};
     if (derivedOnly && (typeof frozenPolicy.apoysies_meionoyn_apodoxes !== 'boolean' ||
@@ -7102,6 +7119,22 @@ function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, froz
             '1. Ελέγξτε την τεκμηρίωση της περιόδου. 2. Ζητήστε έλεγχο από την τεχνική υποστήριξη. ' +
             'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_FROZEN_POLICY_REQUIRED.'),
         { code: 'CORRECTIVE_FROZEN_POLICY_REQUIRED', statusCode: 409 });
+    const historicalPolicy = require('../../services/ergazomenoi/correctiveHistoricalPolicyService');
+    const policyRange = historicalPolicy.periodCoverage(baselineSnapshot.scope);
+    const previousPolicy = baselineSnapshot.policy_context?.corrective_previous_period_policy;
+    function toleranceForRow(row) {
+        const date = dateKeyUtc(row.hmeromhnia);
+        if (date >= policyRange.from && date <= policyRange.to) return frozenPolicy[historicalPolicy.FIELD] || 0;
+        if (previousPolicy && date >= previousPolicy.from && date <= previousPolicy.to) return previousPolicy.value;
+        return null;
+    }
+    function missingBoundaryTolerance(row) {
+        const date = dateKeyUtc(row.hmeromhnia);
+        throw Object.assign(new Error(`Η διορθωτική προεπισκόπηση σταμάτησε επειδή δεν τεκμηριώνεται η εταιρική ανοχή για την ${date}, ημέρα που συμμετέχει στην εβδομαδιαία εκκαθάριση της περιόδου. ` +
+            '1. Ελέγξτε την ιστορική εταιρική ανοχή της αντίστοιχης περιόδου. 2. Επαναλάβετε την προεπισκόπηση μετά την τεκμηρίωση. ' +
+            'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_BOUNDARY_POLICY_REQUIRED.'),
+        { code: 'CORRECTIVE_BOUNDARY_POLICY_REQUIRED', statusCode: 409 });
+    }
     // Isolated derived-result simulation. Original locked rows, their cards
     // and the frozen snapshot are never passed to a persistence operation.
     if (derivedOnly) frozenRows = frozenRows.map(row => ({ ...row, is_locked: false }));
@@ -7149,25 +7182,91 @@ function runFrozenAuthoritativeEmploymentWeek({ employeeKodikos, weekStart, froz
                 Boolean(protectionContext?.entriesByRowId?.[String(row._id)]) }) : null;
         approvedTimeShiftByRowId.set(String(row._id), approvedTimeShift);
         approvedHourlyLeaveByRowId.set(String(row._id), approvedHourlyLeave);
-        const preliminary = buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee,
-            approvedHourlyLeave, approvedTimeShift,
-            proorhApoxorhshMinutes: frozenPolicy.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta || 0,
-            argiesDateSet, operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
+        const tolerance = toleranceForRow(row);
+        const preliminaryInput = { row, effectiveEmployee, approvedHourlyLeave, approvedTimeShift,
+            argiesDateSet, operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS };
+        const preliminary = buildEmploymentDailyPreliminaryUpdate({ ...preliminaryInput, proorhApoxorhshMinutes: tolerance ?? 0 });
+        if (tolerance === null) {
+            // The shared attendance and absence checks compare the recorded shortage to a threshold.
+            // Test both ends of that threshold before treating missing evidence as immaterial.
+            const alternate = buildEmploymentDailyPreliminaryUpdate({ ...preliminaryInput,
+                proorhApoxorhshMinutes: Number.MAX_SAFE_INTEGER });
+            if (JSON.stringify(preliminary.update) !== JSON.stringify(alternate.update)) missingBoundaryTolerance(row);
+        }
         if (isRegularWorkingDayForOverwork(preliminary.workingRow, effectiveEmployee)) {
             state.weeklyRegularCardsMinutes += getPayrollDailyWorkMinutes(preliminary.workingRow, effectiveEmployee);
         }
     }
+    // Corrective-only partition: evaluate the existing classifier at both
+    // possible weekly-threshold outcomes. Only equal classified minutes are
+    // daily-settled; the remaining classification stays an unknown weekly debt.
+    // No future attendance rows or alternative minute-calculation algorithm.
+    const dailyOperations = monthlyDailySlice ? { ...AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS,
+        calculateAdditionalAndOverworkForDay(context, weeklyState) {
+            const dailyState = { ...weeklyState, processedRegularMinutes: 0 };
+            const alternateState = { ...dailyState,
+                weeklyRegularCardsMinutes: Math.max(weeklyState.weeklyRegularCardsMinutes,
+                    getWorkTimeRules(context.ergazomenos).weeklyOverworkThresholdMinutes) };
+            const alternate = calculateAdditionalAndOverworkForDay(context, alternateState);
+            const actual = calculateAdditionalAndOverworkForDay(context, dailyState);
+            const daily = { ...alternate };
+            for (const field of Object.keys(actual)) if (field.startsWith('ores_'))
+                daily[field] = Math.min(Number(actual[field]) || 0, Number(alternate[field]) || 0);
+            for (const field of Object.keys(daily)) if (field.startsWith('ores_yperergasias_')) daily[field] = 0;
+            return daily;
+        } } : AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS;
     const firstStageRows = frozenRows.map((row) => {
         if (row.is_locked === true) return { ...row };
         const effectiveEmployee = effectiveEmployeeForRow(row);
-        const plan = buildEmploymentDailyCalculationUpdate({ row, effectiveEmployee, argiesDateSet,
-            proorhApoxorhshMinutes: frozenPolicy.xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta || 0,
+        const tolerance = toleranceForRow(row);
+        const dailyInput = { row, effectiveEmployee, argiesDateSet,
             approvedHourlyLeave: approvedHourlyLeaveByRowId.get(String(row._id)),
             approvedTimeShift: approvedTimeShiftByRowId.get(String(row._id)),
-            weeklyState: state, appliedProtectionContext: protectionContext,
-            operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
+            appliedProtectionContext: protectionContext, operations: dailyOperations };
+        const alternateState = tolerance === null ? { ...state } : null;
+        const plan = buildEmploymentDailyCalculationUpdate({ ...dailyInput,
+            proorhApoxorhshMinutes: tolerance ?? 0, weeklyState: state });
+        if (alternateState) {
+            const alternate = buildEmploymentDailyCalculationUpdate({ ...dailyInput,
+                proorhApoxorhshMinutes: Number.MAX_SAFE_INTEGER, weeklyState: alternateState });
+            if (JSON.stringify(plan.sanitizedUpdate) !== JSON.stringify(alternate.sanitizedUpdate) ||
+                JSON.stringify(state) !== JSON.stringify(alternateState)) missingBoundaryTolerance(row);
+        }
         return { ...row, ...plan.sanitizedUpdate };
     });
+    if (monthlyDailySlice) {
+        const correctedRows = firstStageRows.map((row, index) => {
+            const profile = effectiveEmployeeForRow(row);
+            const crossesMidnight = getPayrollCalculationIntervals(row, profile).some(interval => interval.end > 24 * 60);
+            const nextDate = dateKeyUtc(addDaysUtc(row.hmeromhnia, 1));
+            if (crossesMidnight && !(baselineSnapshot.weekly_calculation_context?.calendar_facts || [])
+                .some(fact => dateKeyUtc(fact.hmeromhnia) === nextDate && typeof fact.is_holiday === 'boolean'))
+                throw Object.assign(new Error(`Η προεπισκόπηση της ημέρας ${dateKeyUtc(row.hmeromhnia)} σταμάτησε επειδή η εργασία συνεχίζεται μετά τα μεσάνυχτα ` +
+                    `και λείπει ο ιστορικός χαρακτηρισμός αργίας της ${nextDate}. ` +
+                    '1. Ζητήστε το τεκμηριωμένο ιστορικό ημερολόγιο αργιών. 2. Εκτελέστε νέα προεπισκόπηση. ' +
+                    'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_DAILY_CALENDAR_REQUIRED.'),
+                    { code: 'CORRECTIVE_DAILY_CALENDAR_REQUIRED', statusCode: 409 });
+            const actualWorkMinutes = getPayrollDailyWorkMinutes(row, profile);
+            const breakdown = require('../../services/ergazomenoi/apasxoliseisDailyCompensationBreakdownService')
+                .buildDailyCompensationBreakdown({ row, companySettings: frozenPolicy, actualWorkMinutes,
+                    absenceMinutes: require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers')
+                        .remainingAbsenceMinutes(row, actualWorkMinutes),
+                    paidHourlyRate: profile.pragmatikoOromisthio, legalHourlyRate: profile.nomimoOromisthio,
+                    companyRules: baselineSnapshot.policy_context?.rules || [],
+                    calculatedWorkHoursAuthoritative: true });
+            if (breakdown.status !== 'READY') throw Object.assign(new Error(
+                'Ο ημερήσιος διορθωτικός υπολογισμός σταμάτησε επειδή δεν προσδιορίζονται όλες οι αποδοχές της ημέρας. ' +
+                '1. Ελέγξτε κάρτες, εγκρίσεις και ιστορικούς όρους. 2. Εκτελέστε νέα προεπισκόπηση. ' +
+                'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_DAILY_RESULT_UNRESOLVED.'),
+                { code: 'CORRECTIVE_DAILY_RESULT_UNRESOLVED', statusCode: 409 });
+            return { ...row, is_locked: originalFrozenRows[index].is_locked,
+                sixth_day_hours: 0, seventh_day_hours: 0, sixth_seventh_classification: '',
+                ores_pragmatikhs_ergasias_apologistika: breakdown.hours.actualWorkHours,
+                compensation_breakdown_apologistika: { ...breakdown,
+                    weekly_settlement: { status: 'PENDING', amount: null, target_month: dateKeyUtc(addDaysUtc(baselineSnapshot.scope.period_end, 1)).slice(0, 7) } } };
+        });
+        return { correctedRows, deviations: [], diagnostics: ['MONTHLY_DAILY_ONLY_WEEKLY_DIFFERENCE_PENDING'] };
+    }
     const historyRows = (baselineSnapshot.weekly_calculation_context?.profile_history || [])
         .filter((row) => String(row.kodikos) === String(employeeKodikos));
     const periodStart = dateKeyUtc(baselineSnapshot.scope.period_start);
@@ -9744,7 +9843,7 @@ class erganhController {
                         lifecycleIndexesReady: lifecycleIndexReadiness.ready,
                         submissionIndexesReady: finalSubmissionIndexReadiness.ready,
                         finalProjection, deferredBoundaryReadiness }),
-                    open_corrective: state.can_corrective && lifecycleIndexReadiness.ready,
+                    open_corrective: state.can_corrective && lifecycleIndexReadiness.ready && latestCorrective?.status !== 'ACTIVE',
                     corrective: state.can_corrective,
                     post_corrective_payroll: latestCorrective?.status === 'CLOSED' &&
                         Boolean(latestCorrective.corrected_result_fingerprint) && lifecycleIndexReadiness.ready
@@ -10233,12 +10332,44 @@ class erganhController {
         try {
             const scope = await activeEmploymentReviewPeriodScope(req, req.body?.ypokatasthma);
             const corrections = normalizeCorrectionCommands(req.body);
+            const policyInput = req.body?.historical_policy_supplement;
+            if (policyInput != null && (typeof policyInput !== 'object' || Array.isArray(policyInput) ||
+                Object.keys(policyInput).some(key => !['value', 'confirmed'].includes(key))))
+                throw require('../../services/ergazomenoi/correctiveHistoricalPolicyService').invalid();
             const result = await saveCorrectiveResult({ session: req.session, scope,
                 caseId: req.body?.case_id, reason: req.body?.reason,
                 requestId: req.body?.request_id, corrections,
                 previewOnly: req.body?.preview_only === true, confirmed: req.body?.confirmed === true,
                 previewFingerprint: req.body?.preview_fingerprint,
-                historicalPolicySupplement: req.body?.historical_policy_supplement,
+                historicalPolicySupplement: policyInput,
+                loadCertifiedCompanyPolicy: options => require('../../services/ergazomenoi/correctiveHistoricalPolicyService')
+                    .loadCompanyCertifications(options, { companyModel: CompaniesModel,
+                        auditModel: require('../../models/apasxoliseisPeriodLifecycleAudit') }),
+                loadPreviousFrozenCompanyPolicy: async ({ scope, session }) => {
+                    const control = await require('../../models/apasxoliseisPeriodControl').findOne({ ...scope, status: 'FINALIZED' })
+                        .select('frozen_snapshot_id frozen_snapshot_fingerprint').session(session).lean();
+                    if (!control?.frozen_snapshot_id || !control.frozen_snapshot_fingerprint) return null;
+                    return ApasxoliseisPeriodFrozenSnapshotModel.findOne({ ...scope, _id: control.frozen_snapshot_id,
+                        frozen_snapshot_fingerprint: control.frozen_snapshot_fingerprint })
+                        .select('frozen_snapshot_fingerprint frozen_snapshot.policy_context.suspicious_short_card_policy')
+                        .session(session).lean();
+                },
+                loadPendingWeeklySettlements: async ({ scope, employeeCodes, session }) => {
+                    const previous = new Date(scope.period_start); previous.setUTCMonth(previous.getUTCMonth() - 1);
+                    const records = await require('../../models/apasxoliseisPeriodCorrectiveCase').find({
+                        team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
+                        period_start: previous,
+                        'corrected_result.weekly_settlements': mongoose.trusted({ $elemMatch: {
+                            target_period_start: dateKeyUtc(scope.period_start), employee_kodikos: { $in: employeeCodes }
+                        } })
+                    }).select('case_id period_start baseline_fingerprint corrected_result_fingerprint corrected_result.weekly_settlements corrected_context.weekly_settlement_receipts')
+                        .session(session).lean();
+                    return records.flatMap(record => (record.corrected_result?.weekly_settlements || [])
+                        .filter(item => item.target_period_start === dateKeyUtc(scope.period_start) && employeeCodes.includes(item.employee_kodikos) &&
+                            !record.corrected_context?.weekly_settlement_receipts?.[item.settlement_id])
+                        .map(item => ({ ...item, source_case_id: record.case_id, source_period_start: record.period_start,
+                            source_result_fingerprint: record.corrected_result_fingerprint, source_baseline_fingerprint: record.baseline_fingerprint })));
+                },
                 loadCurrentCompanyPolicy: ({ scope, session }) => CompaniesModel.findOne({
                     _id: scope.company_kod, team: scope.team
                 }).select('xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta').session(session).lean(),
@@ -10250,6 +10381,7 @@ class erganhController {
                     return records.length === 1 ? records[0] : null;
                 },
                 runAuthoritativeWeek: runFrozenAuthoritativeEmploymentWeek,
+                runAuthoritativeDailySlice: input => runFrozenAuthoritativeEmploymentWeek({ ...input, monthlyDailySlice: true }),
                 requiresNewSubmission: req.body?.requires_new_submission === true });
             if (result.preview) return res.json({ success: true, ...result, saved: false });
             const record = result.record;
@@ -10269,7 +10401,7 @@ class erganhController {
             const corrective = await closeCorrectiveCase({ session: req.session, scope,
                 caseId: req.body?.case_id, reason: req.body?.reason });
             return res.json({ success: true, case_id: corrective.case_id, status: corrective.status,
-                message: 'Η διορθωτική μισθοδοσία έκλεισε και παραμένει διαθέσιμη στο ιστορικό.' });
+                message: 'Τα διορθωμένα αποτελέσματα Απασχολήσεων ολοκληρώθηκαν. Η οικονομική απόδοση παραμένει χωριστή εκκρεμότητα για τον Υπολογισμό Μισθοδοσίας.' });
         } catch (error) { return res.status(error.statusCode || 500).json({ success: false,
             code: error.code, message: error.statusCode ? error.message : 'Το κλείσιμο διορθωτικής μισθοδοσίας απέτυχε.' }); }
     };

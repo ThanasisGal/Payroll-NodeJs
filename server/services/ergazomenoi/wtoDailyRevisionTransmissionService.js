@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { normalizeScope } = require('./apasxoliseisPeriodControlService');
 const { assertCriticalEmploymentDecisionRole } = require('./apasxoliseisCriticalActionAuthorizationService');
-const { baselineFingerprint, buildRevisionPreview } = require('./wtoDailySubmissionRevisionService');
+const { baselineFingerprint, buildRevisionPreview, readAcceptedSubmission, submissionSummary, accountingReviewFingerprint } = require('./wtoDailySubmissionRevisionService');
 const { assertWtoDailyPayloadIntervals } = require('./accountingIntervalValidationService');
 const { assertWtoDailyControlPayloadParity } = require('./wtoDailySubmissionProjectionService');
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
@@ -72,6 +72,14 @@ async function readApproved({ scope, store, dbSession }) {
     const document = await store.frozen.findOne({ ...scope, _id: control.frozen_snapshot_id }).session(dbSession || null).lean();
     if (!document || baselineFingerprint(document.frozen_snapshot) !== revision.baseline_fingerprint ||
         hash(document.frozen_snapshot) !== revision.baseline_content_fingerprint) fail('WTODAILY_REVISION_BASELINE_INVALID', 'Το αρχικό αποτέλεσμα δεν συμφωνεί με την εγκεκριμένη έκδοση.');
+    if (revision.accounting_review) {
+        if (revision.payload != null || revision.preview_fingerprint !== accountingReviewFingerprint({ scope,
+            actor: revision.approval.user_id, baseline_content_fingerprint: revision.baseline_content_fingerprint,
+            reason: revision.reason, corrections: revision.corrections, accounting_review: revision.accounting_review })) {
+            fail('WTODAILY_REVISION_INTEGRITY_FAILED', 'Τα εγκεκριμένα στοιχεία του ελέγχου διαφορών δεν επιβεβαιώθηκαν.');
+        }
+        return { control, revision, document };
+    }
     const corrections = revision.corrections.filter(row => !row.automatic).map(row => ({
         row_id: row.row_id, date: row.date, intervals: row.confirmed_intervals,
         ...(row.keep_pair === undefined ? {} : { keep_pair: row.keep_pair }), confirmed_actual_hours: row.confirmed_actual_hours }));
@@ -87,18 +95,19 @@ async function readApproved({ scope, store, dbSession }) {
 }
 async function currentApprovedRevision(options) {
     const scope = authorize(options); const store = storage(options);
-    const result = await readApproved({ scope, store });
-    const attempts = result.revision ? await attemptsFor(store, scope, result.revision._id) : [];
+    const [result, accepted] = await Promise.all([readApproved({ scope, store }), readAcceptedSubmission(scope, store.source)]);
+    const attempts = result.revision && !result.revision.accounting_review ? await attemptsFor(store, scope, result.revision._id) : [];
     const transmission = result.revision ? latestAttempt(attempts, result.revision._id) || attempts[0] || null : null;
     const retryAllowed = Boolean(transmission && latestAttempt(attempts, result.revision._id) &&
         attempts.every(explicitRejection));
-    const previous = !result.revision ? await store.source.findOne({ team: scope.team, companykod_object: scope.company_kod,
+    const previous = !result.revision && !accepted ? await store.source.findOne({ team: scope.team, companykod_object: scope.company_kod,
         ypokatasthma_kodikos: scope.ypokatasthma, employment_period_start: scope.period_start,
         employment_period_end: scope.period_end, submission_code: 'WTODailyA', environment: process.env.ERGANI_ENV || 'trial', submission_status: 'FAILED'
     }).sort({ createdAt: -1 }).lean() : null;
-    return { revision: result.revision, transmission,
+    return { revision: result.revision, transmission, submission: submissionSummary(accepted || previous),
         attempts: attempts.map(item => ({ _id: item._id, status: item.status, created_at: item.created_at,
-            completed_at: item.completed_at, protocol: item.result?.protocol || '' })), retry_allowed: retryAllowed, send_enabled: options.releaseEnabled === true,
+            completed_at: item.completed_at, protocol: item.result?.protocol || '' })), retry_allowed: retryAllowed,
+        send_enabled: options.releaseEnabled === true && !accepted && !result.revision?.accounting_review,
         ...(previous ? { failed_source: { source_submission_id: String(previous._id),
             submission_outcome: previous.reconciliation_required === true ? 'UNKNOWN' : 'REJECTED' } } : {}) };
 }
@@ -144,6 +153,8 @@ async function submitApprovedRevision(options) {
             employment_period_end: scope.period_end, submission_code: 'WTODailyA', submission_status: 'SUCCESS',
             is_final: true, document_status: 'ACTIVE' }).session(dbSession).lean();
         if (accepted) fail('WTODAILY_REVISION_PREVIOUS_SUCCESS', 'Υπάρχει ήδη επιτυχής υποβολή για την περίοδο.');
+        if (revision.accounting_review) fail('WTODAILY_REVISION_REVIEW_ONLY',
+            'Η εγκεκριμένη καταγραφή αφορά τον έλεγχο διαφορών και δεν περιέχει δήλωση προς αποστολή.');
         // One successor per predecessor, independent of request IDs. The unique
         // _id and period fence serialize concurrent approvals without new indexes.
         const attemptId = existing ? hash({ revision_id: revision._id, previous_attempt_id: existing._id }) : revision._id;

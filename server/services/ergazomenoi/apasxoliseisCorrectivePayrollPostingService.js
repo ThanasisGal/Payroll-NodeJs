@@ -74,6 +74,11 @@ async function postCorrectivePayroll({ session: userSession, scope: input, caseI
         const corrective = await correctiveModel.findOne({ ...scope, case_id: caseId, status: 'CLOSED' }).session(dbSession).lean();
         if (!corrective?.corrective_delta || !corrective.corrected_result_fingerprint || !corrective.corrective_delta_fingerprint) throw periodError('CORRECTIVE_PAYROLL_CASE_NOT_READY', 409,
             'Η διορθωτική υπόθεση δεν είναι κλειστή με έγκυρο αποτέλεσμα.');
+        if (corrective.corrected_result?.economic_deferral || corrective.corrected_context?.economic_deferral ||
+            corrective.corrected_result?.weekly_settlements?.length) throw periodError('CORRECTIVE_ECONOMIC_DEFERRED_TO_PAYROLL', 409,
+            'Η καταχώριση μισθοδοσίας σταμάτησε επειδή εγκρίθηκαν αποτελέσματα Απασχολήσεων και η οικονομική απόδοση εκκρεμεί. ' +
+            '1. Ελέγξτε τις καταγεγραμμένες οικονομικές εκκρεμότητες. 2. Η απόδοσή τους θα γίνει από τον πιστοποιημένο Υπολογισμό Μισθοδοσίας όταν ενεργοποιηθεί. ' +
+            'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_ECONOMIC_DEFERRED_TO_PAYROLL.');
         const commandFingerprint = crypto.createHash('sha256').update(JSON.stringify({ case_id: caseId,
             employee_kodikos: employee, typos_apodoxon: earningsType,
             corrective_delta_fingerprint: corrective.corrective_delta_fingerprint })).digest('hex');

@@ -237,7 +237,8 @@ const snapshotInput = { dailyResults: [{ kodikos: '1', hmeromhnia: '2026-06-01',
                 pragmatikoOromisthio: 10, nomimoOromisthio: 8 } }; });
     const baselineSnapshot = { snapshot_schema_version: 'employment-period-frozen:v2', source_calculation_version: 'employment-calculation:v2', scope,
         employees: [{ kodikos: '1', hmeres_ergasias_ebdomadas: 5, pososto_prosayxhshs_6hs_hmeras: 40,
-            pragmatikoOromisthio: 10, nomimoOromisthio: 8 }], policy_context: { rules: [] },
+            pragmatikoOromisthio: 10, nomimoOromisthio: 8 }], policy_context: { rules: [],
+            suspicious_short_card_policy: { xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta: 0 } },
         weekly_calculation_context: { rows: baselineWeek, calendar_facts: [], profile_history: [], applied_transfer_protection: {} },
         daily_results: [{ kodikos: '1', hmeromhnia: '2026-06-01', ores_ergasias_apologistika: 8,
             ores_pragmatikhs_ergasias_apologistika: 8, compensation_breakdown_apologistika: { amounts: {
@@ -249,28 +250,31 @@ const snapshotInput = { dailyResults: [{ kodikos: '1', hmeromhnia: '2026-06-01',
     } };
     const corrections = [{ type: 'REPLACE_HISTORICAL_CARD_INTERVALS', employee_kodikos: '1',
         date: '2026-06-01', intervals: [{ start: '09:00', end: '18:00' }] }];
-    const calculated = await saveCorrectiveResult({ session: allowed, scope, caseId: 'case-1', reason: 'Διόρθωση κάρτας',
+    const calculationDraft = { session: allowed, scope, caseId: 'case-1', reason: 'Διόρθωση κάρτας',
         corrections, requestId: 'corrective-request-1', requiresNewSubmission: true,
         runAuthoritativeWeek: testAuthoritativeWeek,
         now: new Date('2026-08-01'), correctiveModel: correctionStore.corrective,
-        frozenModel: baselineModel, auditModel: correctionStore.audit, transactionRunner: runner });
+        frozenModel: baselineModel, auditModel: correctionStore.audit, transactionRunner: runner };
+    const preview = await saveCorrectiveResult({ ...calculationDraft, previewOnly: true });
+    assert.match(preview.preview_fingerprint, /^[a-f0-9]{64}$/);
+    const calculationInput = { ...calculationDraft, confirmed: true, previewFingerprint: preview.preview_fingerprint };
+    const calculated = await saveCorrectiveResult(calculationInput);
     assert.strictEqual(calculated.record.corrective_delta.totals.ores_ergasias_apologistika, 1);
     assert.strictEqual(calculated.record.corrective_delta_fingerprint.length, 64);
     assert.strictEqual(calculated.record.corrected_result_fingerprint.length, 64);
     assert.notStrictEqual(calculated.record.corrective_delta_fingerprint,
         calculated.record.corrected_result_fingerprint);
     assert.strictEqual(calculated.record.can_submit_correction, false);
-    const replayCalculation = await saveCorrectiveResult({ session: allowed, scope, caseId: 'case-1', reason: 'retry',
-        corrections, requestId: 'corrective-request-1', requiresNewSubmission: true,
-        runAuthoritativeWeek: testAuthoritativeWeek,
-        now: new Date('2026-08-01'), correctiveModel: correctionStore.corrective,
-        frozenModel: baselineModel, auditModel: correctionStore.audit, transactionRunner: runner });
+    const auditCount = correctionStore.audits.length;
+    const replayCalculation = await saveCorrectiveResult(calculationInput);
     assert.strictEqual(replayCalculation.idempotent, true);
-    await assert.rejects(() => saveCorrectiveResult({ session: allowed, scope, caseId: 'case-1', reason: 'conflict',
-        corrections: [{ ...corrections[0], intervals: [{ start: '09:00', end: '19:00' }] }],
-        requestId: 'corrective-request-1', runAuthoritativeWeek: testAuthoritativeWeek, correctiveModel: correctionStore.corrective,
-        frozenModel: baselineModel, auditModel: correctionStore.audit, transactionRunner: runner }),
-    (error) => error.code === 'CORRECTIVE_REQUEST_ID_CONFLICT');
+    await assert.rejects(() => saveCorrectiveResult({ ...calculationInput, reason: 'Άλλη αιτιολογία' }),
+        { code: 'CORRECTIVE_REQUEST_ID_CONFLICT', statusCode: 409 });
+    await assert.rejects(() => saveCorrectiveResult({ ...calculationInput,
+        corrections: [{ ...corrections[0], intervals: [{ start: '09:00', end: '19:00' }] }] }),
+        { code: 'CORRECTIVE_REQUEST_ID_CONFLICT', statusCode: 409 });
+    assert.strictEqual(correctionStore.cases[0].result_version, calculated.record.result_version);
+    assert.strictEqual(correctionStore.audits.length, auditCount);
     assert.strictEqual(correctionStore.control.frozen_snapshot_fingerprint, 'a'.repeat(64));
     const mismatchedBaselineModel = { findOne() { return query(null); } };
     await assert.rejects(() => saveCorrectiveResult({ session: allowed, scope, caseId: 'case-1', reason: 'mismatch',

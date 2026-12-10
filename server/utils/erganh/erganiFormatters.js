@@ -20,6 +20,13 @@ function formatCurrencyForErgani(amount) {
     return numeric.toFixed(2).replace('.', ',');
 }
 
+// All E3N/MA v1/v2 official XSDs accept 0 ([0-9]{1,3}).
+// Keep the legacy default only for an unrecorded value, never explicit zero.
+function formatBreakMinutesForErgani(value) {
+    return value == null || (typeof value === 'string' && value.trim() === '')
+        ? '30' : String(value);
+}
+
 module.exports = {
-    formatCurrencyForErgani
+    formatCurrencyForErgani, formatBreakMinutesForErgani
 };

@@ -304,3 +304,24 @@ test('shared compact styles fit history choice, date, preview, missing, success 
         }), true);
     });
 });
+
+test('employee document checkbox label is clickable and aligned without sending the Save request', async () => {
+    await withPage({ departure: '' }, async ({ page, requests }) => {
+        await page.setViewportSize({ width: 390, height: 600 });
+        await page.locator('#save').click();
+        const label = page.locator('label[for="create_contract"]');
+        await label.waitFor();
+        const alignment = await label.evaluate(node => {
+            document.getAnimations().forEach(animation => animation.finish());
+            const labelRect = node.getBoundingClientRect(), checkbox = node.control.getBoundingClientRect();
+            return { gap: labelRect.left - checkbox.right,
+                centerDelta: Math.abs((labelRect.top + labelRect.bottom - checkbox.top - checkbox.bottom) / 2) };
+        });
+        assert.ok(alignment.gap >= 0 && alignment.gap < 12 && alignment.centerDelta < 2, JSON.stringify(alignment));
+        await label.click();
+        assert.equal(await page.locator('#create_contract').isChecked(), true);
+        assert.equal(requests.length, 0);
+        await page.locator('.swal2-cancel').click();
+        await page.waitForFunction(() => window.saveFinished);
+    });
+});

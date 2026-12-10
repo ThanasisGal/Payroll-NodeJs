@@ -272,6 +272,137 @@ function employeeDeferredActionHeaders() {
     return key ? { 'X-Employee-History-Action': key } : {};
 }
 
+function employeeSavePreviewContent(documentRef, payload, data) {
+    const content = documentRef.createElement('div');
+    content.className = 'employee-save-preview';
+    const add = (parent, tag, text) => {
+        const node = documentRef.createElement(tag);
+        if (text !== undefined) node.textContent = text;
+        parent.append(node);
+        return node;
+    };
+    const dateText = value => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(String(value ?? ''));
+        return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
+    };
+    const normalize = (value, { type, trim }) => {
+        if (value == null || value === '') return null;
+        if (type === 'Date') return dateText(value) || String(value);
+        if (type === 'Number') return Number.isFinite(Number(value)) ? Number(value) : String(value);
+        if (type === 'Boolean') {
+            if ([true, 1, '1', 'true', 'yes'].includes(value)) return true;
+            if ([false, 0, '0', 'false', 'no'].includes(value)) return false;
+        }
+        if (type === 'Array') return [...new Set((Array.isArray(value) ? value : [value]).map(Number))].sort((a, b) => a - b);
+        return trim ? String(value).trim() : value;
+    };
+    const display = value => value == null ? 'Κενό' : value === true ? 'Ναι' : value === false ? 'Όχι' :
+        typeof value === 'number' ? value.toLocaleString('el-GR', { maximumFractionDigits: 10 }) :
+            value === '5HMERH' ? 'Πενθήμερη' : value === '6HMERH' ? 'Εξαήμερη' :
+                Array.isArray(value) ? (value.join(', ') || 'Κενό') : String(value);
+    const form = payload.formData || {};
+    const change = payload.change;
+    const proposed = change?.correctedTerms || {};
+    const labels = globalThis.employeeHistoryFieldLabels || {};
+    const effectiveDate = dateText(change?.effectiveFrom || payload.pendingResolution?.effectiveFrom || form.hmeromhnia_metabolhs || data.pendingHistory?.effectiveFrom);
+    add(content, 'p', 'Δεν αποθηκεύτηκε καμία αλλαγή.').className = 'fw-semibold mb-2';
+    add(content, 'p', `Ημερομηνία ισχύος: ${effectiveDate || 'Δεν έχει δηλωθεί χωριστή ημερομηνία ισχύος.'}`).className = 'mb-2';
+    if (change) add(content, 'p', change.kind === 'CORRECT_SAVED_ERROR'
+        ? 'Διόρθωση λάθους στην ίδια ιστορική περίοδο' : 'Νέα πραγματική μεταβολή').className = 'mb-2';
+
+    const node = documentRef.getElementById?.('employeeApprovedHistoryAtomicBaseline');
+    let fields = [];
+    if (node?.dataset?.statheraReadable !== 'false') {
+        try {
+            const baseline = JSON.parse(node?.dataset?.profileBaseline || 'null');
+            if (baseline?.version === 1 && Array.isArray(baseline.fields)) fields = baseline.fields;
+        } catch { /* Missing baseline values are not inferred. */ }
+        if (!fields.length && node?.dataset) fields = [
+            ['hmeres_ergasias_ebdomadas', 'atomicDays', 'Number'],
+            ['typos_ebdomadas', 'atomicWeek', 'String'],
+            ['ores_ergasias_ebdomadas', 'atomicHours', 'Number'],
+            ['mo_oron_hmerhsias_ergasias', 'atomicDaily', 'Number']
+        ].filter(([, key]) => node.dataset[key] !== undefined).map(([field, key, type]) => ({
+            field, type, formAliases: [field], value: node.dataset[key], recorded: node.dataset[key] !== ''
+        }));
+    }
+    const rows = { changed: [], unchanged: [], unknown: [] };
+    const compared = new Set();
+    for (const entry of fields) {
+        const alias = entry.formAliases?.find(key => Object.hasOwn(form, key));
+        if (!alias && !Object.hasOwn(proposed, entry.field)) continue;
+        compared.add(entry.field);
+        const supplied = Object.hasOwn(proposed, entry.field) ? proposed[entry.field] : form[alias];
+        const old = normalize(entry.value, entry);
+        const next = normalize(supplied, entry);
+        const label = entry.label || labels[entry.field] || entry.field;
+        if (entry.invalid) {
+            rows.unknown.push([label, 'Μη επαληθευμένη τιμή', display(next)]);
+            continue;
+        }
+        const unchanged = JSON.stringify(old) === JSON.stringify(next) || old == null &&
+            (entry.neutralDefault != null && next === entry.neutralDefault || Array.isArray(next) && next.length === 0);
+        const before = entry.recorded === false ? 'Δεν είχε καταγραφεί' : display(old);
+        rows[unchanged ? 'unchanged' : 'changed'].push([label, before, unchanged ? before : display(next)]);
+    }
+    for (const [field, value] of Object.entries(proposed)) {
+        if (!compared.has(field)) rows.unknown.push([labels[field] || field, 'Μη διαθέσιμη τιμή', display(dateText(value) || value)]);
+    }
+    function table(parent, entries, changed = false) {
+        const scroll = add(parent, 'div');
+        scroll.className = 'employee-save-preview-table';
+        scroll.tabIndex = 0;
+        scroll.setAttribute('aria-label', changed ? 'Πίνακας μεταβολών' : 'Πίνακας σύγκρισης στοιχείων');
+        const grid = add(scroll, 'table');
+        grid.className = 'table table-sm table-bordered align-middle mb-0';
+        const header = add(add(grid, 'thead'), 'tr');
+        for (const label of ['ΠΕΔΙΟ', 'ΠΡΙΝ', 'ΜΕΤΑ']) add(header, 'th', label).scope = 'col';
+        const body = add(grid, 'tbody');
+        for (const [label, before, after] of entries) {
+            const row = add(body, 'tr');
+            add(row, 'th', label).scope = 'row';
+            add(row, 'td', before).className = changed ? 'employee-save-preview-before' : '';
+            add(row, 'td', after).className = changed ? 'employee-save-preview-after' : '';
+        }
+    }
+    add(content, 'h3', 'Μεταβολές στα διαθέσιμα στοιχεία').className = 'h6';
+    if (rows.changed.length) table(content, rows.changed, true);
+    else add(content, 'p', 'Δεν εντοπίστηκαν μεταβολές στα πεδία που μπορούν να συγκριθούν.');
+    if (rows.unknown.length) {
+        add(content, 'h3', 'Τιμές χωρίς διαθέσιμη σύγκριση').className = 'h6 mt-3';
+        table(content, rows.unknown);
+    }
+    if (rows.unchanged.length) {
+        const details = add(content, 'details');
+        details.className = 'my-2';
+        add(details, 'summary', `Αμετάβλητα στοιχεία (${rows.unchanged.length})`);
+        table(details, rows.unchanged);
+    }
+    if (!fields.length) add(content, 'p', 'Δεν είναι διαθέσιμες οι αρχικές τιμές για πλήρη σύγκριση.');
+    if (data.status === 'MISSING_REQUIRED_HISTORY_FIELDS') add(content, 'p',
+        'Το Ιστορικό θα παραμείνει αμετάβλητο και η μεταβολή θα καταγραφεί ως εκκρεμής.');
+    const actions = payload.filesToUpdate || {};
+    const descriptions = {
+        create_contract: 'Δημιουργία σύμβασης',
+        e3_anaggelia_proslhpshs: 'Αναγγελία πρόσληψης (E3N)',
+        wto_pshfiakh_organosh_xronoy_ergasias: 'Ψηφιακή Οργάνωση Χρόνου Εργασίας (WTO)',
+        e3_metaboles_ergasiakhs_sxeshs: 'Μεταβολή εργασιακής σχέσης',
+        e3_metaboles_ergasiakhs_sxeshs_daneizomenoy_prosopikoy: 'Μεταβολή εργασιακής σχέσης δανειζόμενου προσωπικού',
+        ma_217: 'Οικειοθελής αποχώρηση', ma_220: 'Καταγγελία χωρίς προειδοποίηση',
+        ma_221: 'Καταγγελία με προειδοποίηση', ma_222: 'Λύση σύμβασης ορισμένου χρόνου'
+    };
+    const selected = Object.entries(actions).filter(([key, value]) => value === true && key !== 'isPermanent');
+    add(content, 'h3', 'Επιλεγμένες ενέργειες εγγράφων / ΕΡΓΑΝΗ').className = 'h6 mt-3';
+    if (selected.length || payload.hasPendingEmployeeAttachment) {
+        const list = add(content, 'ul');
+        for (const [key] of selected) add(list, 'li', `${descriptions[key] || (/^ma_\d+$/.test(key) ? `Δήλωση λήξης εργασίας ${key.slice(3)}` : key)}${
+            key !== 'create_contract' ? actions.erganiUploadMethod === 'rest' ? ' — οριστική ενημέρωση' : ' — προσωρινή αποθήκευση XML' : ''}`);
+        if (payload.hasPendingEmployeeAttachment) add(list, 'li', 'Αποθήκευση επιλεγμένου συνημμένου');
+        add(content, 'p', 'Οι ενέργειες θα εκτελεστούν μετά την επιβεβαιωμένη αποθήκευση.').className = 'mb-0';
+    } else add(content, 'p', 'Δεν έχουν επιλεγεί ενέργειες εγγράφων ή ΕΡΓΑΝΗ.').className = 'mb-0';
+    return content;
+}
+
 async function continueEmployeeSaveWithHistoryDecision({ response, originalPayload, retryRequest, swal, documentRef }) {
     if (!response.headers.get('content-type')?.includes('application/json')) return { response, originalPayload };
     const data = await response.clone().json();
@@ -349,25 +480,13 @@ async function continueEmployeeSaveWithHistoryDecision({ response, originalPaylo
     }
     // Neither a successful preflight nor Continue approves a write. Every
     // successful preview needs this separate final choice before persistence.
-    const change = originalPayload.change;
-    const historyLabels = typeof globalThis !== 'undefined' ? globalThis.employeeHistoryFieldLabels || {} : {};
-    const changedValues = Object.entries(change?.correctedTerms || {}).map(([field,value]) =>
-        `${historyLabels[field] || field}: ${Array.isArray(value) ? value.join(', ') : value == null ? 'Κενό' : value}`).join(', ');
-    const summary = change
-        ? `${change.kind === 'CORRECT_SAVED_ERROR' ? 'Διόρθωση λάθους στην ίδια ιστορική περίοδο' : 'Νέα μεταβολή'} ` +
-            `με ισχύ ${change.effectiveFrom}. ${changedValues}.\n\n`
-        : '';
+    const content = employeeSavePreviewContent(documentRef, originalPayload, data);
     employeeSaveTiming.confirmationStart();
     const choice = await swal.fire(withEmployeeMaintenanceButtonStyles({ icon: 'info',
-        title: 'Προεπισκόπηση αποθήκευσης',
-        text: 'Η προεπισκόπηση ολοκληρώθηκε. Δεν αποθηκεύτηκε καμία αλλαγή.\n\n' + summary +
-            (data.status === 'MISSING_REQUIRED_HISTORY_FIELDS'
-                ? 'Το Ιστορικό θα παραμείνει αμετάβλητο και η μεταβολή θα καταγραφεί ως εκκρεμής.\n\n' : '') +
-            'Επιλέξτε «Έγκριση και αποθήκευση» για να αποθηκευτούν οι αλλαγές της φόρμας σύμφωνα με τον έλεγχο του Ιστορικού. ' +
-            'Οι επιλεγμένες ενέργειες εγγράφων/ΕΡΓΑΝΗ θα εκτελεστούν μόνο μετά την επιβεβαιωμένη αποθήκευση.',
+        title: 'Προεπισκόπηση αποθήκευσης', html: content,
         confirmButtonText: 'Έγκριση και αποθήκευση', cancelButtonText: 'Ακύρωση',
         showCancelButton: true, focusCancel: true, allowOutsideClick: false, allowEscapeKey: false,
-        customClass: { popup: 'employee-maintenance-swal employee-history-deferral-popup' } }));
+        customClass: { popup: 'employee-maintenance-swal employee-history-deferral-popup employee-save-preview-popup' } }));
     if (choice.isConfirmed !== true) return { cancelled: true };
     employeeSaveTiming.confirmed();
     const approvedPayload = { ...originalPayload, historyPreflight: false,
@@ -1305,7 +1424,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 icon: 'info',
                 title: 'ΕΝΗΜΕΡΩΣΗ ΕΡΓΑΝΗ ΙΙ',
                 html: `
-                    <div class="display-flex flex-direction-column left-align gap-1rem padding-1rem swal-overflow">
+                    <div class="display-flex flex-direction-column left-align gap-1rem padding-1rem swal-overflow employee-save-actions">
 
                         <!-- ── Radio group: Τρόπος Αποθήκευσης ── -->
                         <p class="font-weight-600 margin-bottom-0_5rem">Τρόπος Αποθήκευσης:</p>
@@ -1466,7 +1585,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     confirmButton: 'class-info custom-confirm-button custom-swal-button',
                     cancelButton: 'class-secondary custom-cancel-button custom-swal-button',
                     title: 'custom-title',
-                    popup: 'custom-swal-popup',
+                    popup: 'custom-swal-popup employee-maintenance-swal employee-history-deferral-popup employee-save-actions-popup',
                     htmlContainer: 'custom-html-container'
                 }
             });

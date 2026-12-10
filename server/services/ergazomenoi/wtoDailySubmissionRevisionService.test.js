@@ -38,13 +38,15 @@ function fixture() {
         document, revisions: [], fences: 0, inserts: 0, reads: [], fenceConflict: false, insertFailure: false };
     const command = { ypokatasthma: '0000', reason: 'Επιβεβαιωμένη μία συνεχής απασχόληση μέχρι 00:30 επόμενης ημέρας',
         correction: { row_id: row._id, date: '2026-09-27', confirmed_actual_hours: true, intervals: [{ start: '18:28', end: '00:30' }] } };
-    const query = value => ({ session() { return this; }, async lean() { return clone(value); } });
+    const query = value => ({ session() { return this; }, select() { return this; }, sort() { return this; },
+        async lean() { return clone(value); } });
     const checkScope = filter => {
         assert.equal(filter.team, scope.team); assert.equal(filter.company_kod, scope.company_kod);
         assert.equal(filter.ypokatasthma, scope.ypokatasthma);
     };
     let queue = Promise.resolve();
     const options = { scope, session, command,
+        submissionModel: { findOne: () => query(null) }, correctiveModel: { findOne: () => query(null) },
         periodModel: { findOne(filter) { checkScope(filter); state.reads.push('period'); return query(state.control); },
             async updateOne(filter, update) {
                 checkScope(filter); assert.deepEqual(update, { $inc: { write_fence_version: 1 } });
@@ -356,7 +358,8 @@ test('verified rejected JSON preserves all non-time fields and is rebound during
     source.payload_fingerprint = require('./wtoDailyRestIdentityService').buildWtoDailyPayloadFingerprint({
         team: f.options.scope.team, company: f.options.scope.company_kod, branch: '0000',
         periodStart: f.options.scope.period_start, periodEnd: f.options.scope.period_end, payload: source.request_payload });
-    f.options.submissionModel = { findOne: () => ({ session() { return this; }, lean: async () => clone(source) }) };
+    f.options.submissionModel = { findOne: filter => ({ session() { return this; }, select() { return this; },
+        lean: async () => filter.submission_status === 'SUCCESS' ? null : clone(source) }) };
     f.command.source_submission_id = source._id;
     const before = JSON.stringify(f.state.document);
     const preview = await previewSubmissionRevision(f.options);
@@ -387,4 +390,57 @@ test('unknown original attempt blocks sending before any external request', asyn
     }), { code: 'WTODAILY_PREVIOUS_ATTEMPT_UNKNOWN' });
     assert.equal(filter.reconciliation_required, true);
     assert.equal(filter.submission_code, 'WTODailyA');
+});
+
+test('#21 approved employment removal compares submitted facts and cannot become a transmission', async () => {
+    const crypto = require('node:crypto');
+    const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
+    const { currentApprovedRevision, submitApprovedRevision } = require('./wtoDailyRevisionTransmissionService');
+    const f = fixture();
+    const [day, other] = f.state.document.frozen_snapshot.daily_results.slice().sort((a, b) =>
+        b.hmeromhnia.localeCompare(a.hmeromhnia));
+    const corrected = { daily_results: [{ ...day, apo_ora_01_apologistika: '', eos_ora_01_apologistika: '',
+        apo_ora_02_apologistika: '', eos_ora_02_apologistika: '' }, other] };
+    const accepted = { _id: '507f1f77bcf86cd799439099', submission_status: 'SUCCESS', protocol: 'OP89370460',
+        request_payload: { WTOS: { WTO: [{ f_aa_pararthmatos: '0',
+            f_from_date: '01/09/2026', f_to_date: '30/09/2026',
+            Ergazomenoi: { ErgazomenoiWTO: [{ f_afm: '123456789', f_date: '27/09/2026', ErgazomenosAnalytics: {
+                ErgazomenosWTOAnalytics: [{ f_type: 'ΕΡΓ', f_from: '18:30', f_to: '00:30' }] } },
+            { f_afm: '123456789', f_date: '25/09/2026', ErgazomenosAnalytics: {
+                ErgazomenosWTOAnalytics: [{ f_type: 'ΕΡΓ', f_from: '18:00', f_to: '18:29' },
+                    { f_type: 'ΕΡΓ', f_from: '18:29', f_to: '22:00' }] } }] } }] } } };
+    const corrective = { case_id: 'accepted-corrective', result_version: 1, corrected_result: corrected,
+        corrected_result_fingerprint: crypto.createHash('sha256').update(JSON.stringify(canonicalize(corrected))).digest('hex') };
+    const query = value => ({ session() { return this; }, select() { return this; }, sort() { return this; },
+        lean: async () => clone(value) });
+    f.options.submissionModel = { findOne: filter => query(filter.submission_status === 'SUCCESS' ? accepted : null) };
+    f.options.correctiveModel = { findOne: () => query(corrective) };
+    const command = { reason: 'Ρητός έλεγχος διαφορών', corrections: [{ row_id: day._id, date: '2026-09-27',
+        intervals: [], confirmed_actual_hours: true }] };
+    const before = clone(f.state.document);
+    const preview = await previewSubmissionRevision({ ...f.options, command });
+    assert.equal(preview.comparison_source, 'SUBMITTED');
+    assert.equal(preview.payload, null);
+    assert.deepEqual(preview.comparison_rows.find(row => row.changed).before, [{ start: '18:30', end: '00:30' }]);
+    assert.deepEqual(preview.comparison_rows.find(row => row.changed).after, []);
+    assert.deepEqual(preview.accounting_review.selections, command.corrections);
+    const approve = { ...command, expected_preview_fingerprint: preview.preview_fingerprint,
+        approve: true, reviewed_entire_preview: true, request_id: 'review-only' };
+    corrective.result_version += 1;
+    await assert.rejects(createSubmissionRevision({ ...f.options, command: approve }), { code: 'WTODAILY_REVISION_PREVIEW_STALE' });
+    corrective.result_version -= 1;
+    const { revision } = await createSubmissionRevision({ ...f.options, command: approve });
+    assert.equal(revision.payload, null);
+    assert.deepEqual(f.state.document, before);
+    const readOptions = { ...f.options, releaseEnabled: true,
+        revisionModel: { findOne: () => query(revision) }, transmissionModel: {
+            collection: { indexes: async () => [{ name: '_id_', key: { _id: 1 } }] }, find: () => query([]) } };
+    const current = await currentApprovedRevision(readOptions);
+    assert.equal(current.submission.protocol, 'OP89370460');
+    assert.equal(current.send_enabled, false);
+    await assert.rejects(submitApprovedRevision({ ...readOptions, command: { revision_id: revision._id,
+        expected_preview_fingerprint: revision.preview_fingerprint, request_id: 'must-block',
+        approve_submission: true, previous_attempt_not_accepted: true, previous_attempt_evidence: 'synthetic',
+        reviewed_entire_payload: true, boundary_reviewed: true },
+        preflight: assert.fail, send: assert.fail, recordSuccess: assert.fail }), { code: 'WTODAILY_REVISION_PREVIOUS_SUCCESS' });
 });

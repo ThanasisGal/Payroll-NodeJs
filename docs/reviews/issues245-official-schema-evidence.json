@@ -1,0 +1,41 @@
+{
+  "retrieved_at": "2026-12-10",
+  "announcement": "https://trialv2eservices.yeka.gr/Announcements.aspx?id=7",
+  "source": "https://static-ypakp-gr-gefufeabdmg3ggcs.a01.azurefd.net/staticfiles/trialv2/HELP_FILES_SAMPLES_trial2.zip",
+  "package_sha256": "31290d0617c0df87c8d481874759f6cd5442da6560b9f5bfd78149ba27d9edf8",
+  "schemas": [
+    {
+      "file": "E3N_v1.xsd",
+      "sha256": "62334d640e6dbd5efdd383cb467ae540f679f2c0b5caf8e1658a0a363e391103",
+      "field": "f_dialeimma_minutes",
+      "pattern": "[0-9]{1,3}",
+      "zero_lexically_valid": true,
+      "empty_lexically_valid": false
+    },
+    {
+      "file": "E3N_v2.xsd",
+      "sha256": "83f72aed75c51e2861743126459c6b13667b8cd1d3227dee89c7e3e99b084f52",
+      "field": "f_dialeimma_minutes",
+      "pattern": "[0-9]{1,3}",
+      "zero_lexically_valid": true,
+      "empty_lexically_valid": false
+    },
+    {
+      "file": "MA_v1.xsd",
+      "sha256": "332df0fe4cee7f8e0cc77deb7b2d441121cfe26eb957a4d6c226d56da4bc28b8",
+      "field": "f_dialeimma_minutes",
+      "pattern": "[0-9]{1,3}",
+      "zero_lexically_valid": true,
+      "empty_lexically_valid": false
+    },
+    {
+      "file": "MA_v2.xsd",
+      "sha256": "a36821c776d270d98e6bd1ee26b5fa5f533cf31926cef3a0e6cd6a157980d81e",
+      "field": "f_dialeimma_minutes",
+      "pattern": "[0-9]{1,3}",
+      "zero_lexically_valid": true,
+      "empty_lexically_valid": false
+    }
+  ],
+  "rest_note": "Official REST JSON examples use this field as a string. No authenticated API call or submission was performed. Lexical schema compatibility is distinct from live server certification."
+}

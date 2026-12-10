@@ -174,6 +174,8 @@ async function openCorrectiveCase({ session: userSession, scope: input, reason, 
     return transactionRunner(async (dbSession) => {
         const control = await periodControlModel.findOne({ ...scope, status: 'FINALIZED' }).session(dbSession).lean();
         if (!control?.frozen_snapshot_id || !control?.frozen_snapshot_fingerprint) throw periodError('CORRECTIVE_BASELINE_REQUIRED', 409, 'Δεν υπάρχει οριστικοποιημένο ιστορικό αποτέλεσμα.');
+        const active = await correctiveModel.findOne({ ...scope, status: 'ACTIVE' }).session(dbSession).lean();
+        if (active) return active;
         try {
             const documents = await correctiveModel.create([{ ...scope, case_id: caseId, reason: cleanReason,
                 opened_at: now, opened_by_user_id: by.user_id, opened_by_user_name: by.user_name,
@@ -187,11 +189,36 @@ async function openCorrectiveCase({ session: userSession, scope: input, reason, 
     });
 }
 
+// Employment approval records obligations; it never certifies financial settlement.
+function buildEconomicDeferral({ current, incoming, outgoing, scope, caseId, baselineFingerprint }) {
+    const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
+    const fingerprint = value => crypto.createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
+    const retained = current?.obligations || [];
+    const entries = [...retained];
+    for (const [direction, rows] of [['INCOMING', incoming], ['OUTGOING', outgoing || []]]) {
+        for (const row of rows) {
+            const evidence = canonicalize({ direction, source_case_id: row.source_case_id || caseId,
+                source_baseline_fingerprint: row.source_baseline_fingerprint || baselineFingerprint,
+                source_result_fingerprint: row.source_result_fingerprint || null,
+                source_period_start: row.source_period_start || scope.period_start,
+                target_period_start: row.target_period_start || scope.period_start,
+                details: row });
+            entries.push({ ...evidence, amount: null, status: 'DEFERRED_TO_PAYROLL', fingerprint: fingerprint(evidence) });
+        }
+    }
+    const obligations = [...new Map(entries.map(entry => [entry.fingerprint, entry])).values()]
+        .sort((a, b) => a.fingerprint.localeCompare(b.fingerprint));
+    const result = { status: 'DEFERRED_TO_PAYROLL', financially_settled: false, obligations };
+    return { ...result, fingerprint: fingerprint(result) };
+}
+
 function buildCorrectiveResult({ baselineSnapshot, correctedRows, correctedContext, correctedDeviations = [],
     requiresNewSubmission, deadline, now = new Date() }) {
     const deltaResult = buildCorrectiveDelta({ baselineRows: baselineSnapshot?.daily_results || [], correctedRows,
         payrollResults: baselineSnapshot?.payroll_results || [] });
-    const correctedResult = { daily_results: correctedRows, deviations: correctedDeviations };
+    const correctedResult = { daily_results: correctedRows, deviations: correctedDeviations,
+        ...(correctedContext?.weekly_settlements ? { weekly_settlements: correctedContext.weekly_settlements } : {}),
+        ...(correctedContext?.economic_deferral ? { economic_deferral: correctedContext.economic_deferral } : {}) };
     const correctedResultFingerprint = crypto.createHash('sha256').update(JSON.stringify(
         require('./apasxoliseisPeriodFrozenSnapshotService').canonicalize(correctedResult))).digest('hex');
     return Object.freeze({ corrected_context: correctedContext, corrected_result: correctedResult,
@@ -203,9 +230,11 @@ function buildCorrectiveResult({ baselineSnapshot, correctedRows, correctedConte
 async function saveCorrectiveResult({ session: userSession, scope: input, caseId, reason,
     corrections, requestId, requiresNewSubmission = false, now = new Date(),
     previewOnly = false, confirmed = false, previewFingerprint = null,
-    historicalPolicySupplement = null, loadCurrentCompanyPolicy = null,
+    historicalPolicySupplement = null, loadCurrentCompanyPolicy = null, loadCertifiedCompanyPolicy = null,
+    loadPreviousFrozenCompanyPolicy = null,
     loadOriginalSubmission = null,
-    runAuthoritativeWeek,
+    loadPendingWeeklySettlements = null,
+    runAuthoritativeWeek, runAuthoritativeDailySlice,
     correctiveModel = CorrectiveModel, frozenModel = FrozenModel,
     auditModel = LifecycleAuditModel, transactionRunner = transaction }) {
     const scope = normalizeScope(input); const by = actor(userSession); const cleanReason = requiredText(reason,
@@ -220,26 +249,69 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             frozen_snapshot_fingerprint: correctiveCase.baseline_fingerprint }).session(dbSession).lean();
         if (!baseline?.frozen_snapshot) throw periodError('CORRECTIVE_BASELINE_MISMATCH', 409,
             'Το παγωμένο ιστορικό αποτέλεσμα δεν συμφωνεί με τη διορθωτική υπόθεση.');
+        const incoming = loadPendingWeeklySettlements ? await loadPendingWeeklySettlements({ scope,
+            employeeCodes: [...new Set(normalizedCommands.map(command => command.employee_kodikos))], session: dbSession }) : [];
         const historicalPolicy = require('./correctiveHistoricalPolicyService');
         let calculationSnapshot = baseline.frozen_snapshot;
         let policyEvidence = null;
-        if (historicalPolicy.missing(calculationSnapshot) && !historicalPolicySupplement && previewOnly) {
+        let originalCertification = null;
+        let supplement = historicalPolicySupplement;
+        if (historicalPolicy.missing(calculationSnapshot)) {
+            const certified = loadCertifiedCompanyPolicy
+                ? await loadCertifiedCompanyPolicy({ scope, session: dbSession, claim: !previewOnly }) : [];
+            originalCertification = historicalPolicy.originalCertification(certified, scope);
+            if (supplement && Object.keys(supplement).every(key => ['value', 'confirmed'].includes(key)))
+                supplement = historicalPolicy.periodConfirmation(scope, supplement);
+            if (originalCertification && supplement && supplement.value !== originalCertification.terms.value)
+                throw historicalPolicy.invalid();
+            supplement ||= originalCertification?.terms;
+        }
+        if (historicalPolicy.missing(calculationSnapshot) && !supplement && previewOnly) {
             const current = loadCurrentCompanyPolicy ? await loadCurrentCompanyPolicy({ scope, session: dbSession }) : null;
             return { preview: true, policy_required: true, historical_value_recorded: false,
-                current_company_value: Number.isFinite(current?.[historicalPolicy.FIELD]) ? current[historicalPolicy.FIELD] : null,
-                required_coverage: historicalPolicy.coverage(calculationSnapshot) };
+                current_company_value: historicalPolicy.validValue(current?.[historicalPolicy.FIELD]) ? current[historicalPolicy.FIELD] : null,
+                required_coverage: historicalPolicy.periodCoverage(scope) };
         }
-        if (historicalPolicySupplement) {
-            const supplemented = historicalPolicy.supplement(calculationSnapshot, historicalPolicySupplement);
+        if (supplement) {
+            const supplemented = historicalPolicy.supplement(calculationSnapshot, supplement);
             calculationSnapshot = supplemented.snapshot;
             policyEvidence = supplemented.evidence;
         }
+        const boundaryPolicy = await historicalPolicy.previousPeriodPolicy({ snapshot: calculationSnapshot,
+            scope, commands: normalizedCommands, session: dbSession, loadCertified: loadCertifiedCompanyPolicy,
+            loadFrozen: loadPreviousFrozenCompanyPolicy });
+        if (boundaryPolicy) calculationSnapshot = { ...calculationSnapshot, policy_context: {
+            ...calculationSnapshot.policy_context, corrective_previous_period_policy: boundaryPolicy } };
         const reconstructed = reconstructCorrectedHistoricalResult({ baselineSnapshot: calculationSnapshot,
-            commands: normalizedCommands, runAuthoritativeWeek });
-        if (policyEvidence) reconstructed.correctedContext.historical_policy_supplement = {
-            ...policyEvidence, attested_by: by.user_id, attested_name: by.user_name,
-            attested_role: by.role, attested_at: now.toISOString(), baseline_fingerprint: correctiveCase.baseline_fingerprint
-        };
+            commands: normalizedCommands, runAuthoritativeWeek, runAuthoritativeDailySlice });
+        reconstructed.correctedContext.economic_deferral = buildEconomicDeferral({
+            current: correctiveCase.corrected_context?.economic_deferral || correctiveCase.corrected_result?.economic_deferral, incoming,
+            outgoing: reconstructed.correctedContext.weekly_settlements, scope, caseId,
+            baselineFingerprint: correctiveCase.baseline_fingerprint });
+        if (boundaryPolicy) reconstructed.correctedContext.historical_policy_boundary = boundaryPolicy;
+        if (policyEvidence) {
+            const evidence = { ...policyEvidence, attested_by: by.user_id, attested_name: by.user_name,
+                attested_role: by.role, attested_at: now.toISOString(), baseline_fingerprint: correctiveCase.baseline_fingerprint,
+                attested_in_case: caseId };
+            reconstructed.correctedContext.historical_policy_supplement = originalCertification?.evidence || {
+                ...evidence, certificate_fingerprint: historicalPolicy.certificationFingerprint(scope, evidence) };
+        }
+        if (reconstructed.correctedContext.result_status === 'PARTIAL') {
+            const message = 'Η προεπισκόπηση είναι μερική: υπολογίστηκαν μόνο οι πλήρεις ιστορικές εβδομάδες. ' +
+                'Οι διαθέσιμες ημέρες της τελευταίας διαμηνιαίας εβδομάδας παραμένουν αμετάβλητες και η εβδομαδιαία εκκαθάριση εκκρεμεί για τον επόμενο μήνα. ' +
+                'Η οριστική έγκριση και αποθήκευση δεν επιτρέπονται όσο λείπουν ιστορικά στοιχεία. ' +
+                '1. Ελέγξτε τις πλήρεις εβδομάδες στην προεπισκόπηση. ' +
+                '2. Ζητήστε τεκμηριωμένα ιστορικά στοιχεία για τις ελλείπουσες ημέρες πριν από νέα πλήρη διόρθωση. ' +
+                'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_PARTIAL_PREVIEW_ONLY.';
+            if (!previewOnly) throw periodError('CORRECTIVE_PARTIAL_PREVIEW_ONLY', 409, message);
+            const delta = buildCorrectiveDelta({ baselineRows: baseline.frozen_snapshot.daily_results,
+                correctedRows: reconstructed.correctedRows, payrollResults: baseline.frozen_snapshot.payroll_results });
+            return { preview: true, result_status: 'PARTIAL', can_approve: false,
+                can_submit_correction: false, pending_weeks: reconstructed.correctedContext.pending_weeks,
+                before: baseline.frozen_snapshot.daily_results, after: reconstructed.correctedRows,
+                delta: delta.delta, baseline_fingerprint: correctiveCase.baseline_fingerprint,
+                historical_policy_supplement: policyEvidence, message };
+        }
         if (normalizedCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS')) {
             const submission = loadOriginalSubmission ? await loadOriginalSubmission({scope,session:dbSession}) : null;
             reconstructed.correctedContext.original_submission_comparison = require('./correctiveWtoDailyComparisonService')
@@ -247,7 +319,8 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
         }
         const calculationCommandFingerprint = crypto.createHash('sha256').update(JSON.stringify({
             corrections: normalizedCommands, requires_new_submission: requiresNewSubmission === true, reason: cleanReason,
-            ...(policyEvidence ? { historical_policy_supplement: policyEvidence } : {})
+            ...(policyEvidence ? { historical_policy_supplement: policyEvidence } : {}),
+            ...(boundaryPolicy ? { historical_policy_boundary: boundaryPolicy } : {})
         })).digest('hex');
         if (correctiveCase.last_calculation_request_id === cleanRequestId) {
             if (correctiveCase.last_calculation_command_fingerprint !== calculationCommandFingerprint) {
@@ -259,13 +332,19 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             correctedRows: reconstructed.correctedRows, correctedContext: reconstructed.correctedContext,
             correctedDeviations: reconstructed.correctedDeviations,
             requiresNewSubmission, deadline: calculatePeriodDeadline(scope.period_end), now });
-        if (policyEvidence || previewOnly || confirmed ||
+        if (built.corrected_result.economic_deferral || policyEvidence || previewOnly || confirmed ||
             normalizedCommands.every(command => command.type === 'RECALCULATE_DERIVED_RESULTS')) {
             const binding = JSON.stringify({ scope, actor: by.user_id, caseId,
                 version: correctiveCase.result_version, baseline: correctiveCase.baseline_fingerprint,
-                command: calculationCommandFingerprint, result: built.corrected_result_fingerprint });
+                command: calculationCommandFingerprint, result: built.corrected_result_fingerprint,
+                ...(!historicalPolicySupplement && originalCertification ? {
+                    company_certificate: originalCertification.evidence.certificate_fingerprint } : {}) });
             const fingerprint = crypto.createHmac('sha256', correctivePreviewSecret).update(binding).digest('hex');
             if (previewOnly) return { preview: true, preview_fingerprint: fingerprint,
+                ...(reconstructed.correctedContext.result_status === 'MONTHLY_COMPLETE' ? {
+                    result_status: 'MONTHLY_COMPLETE', can_approve: true,
+                    weekly_settlements: reconstructed.correctedContext.weekly_settlements } : {}),
+                economic_deferral: built.corrected_result.economic_deferral,
                 before: baseline.frozen_snapshot.daily_results, after: reconstructed.correctedRows,
                 delta: built.corrective_delta, baseline_fingerprint: correctiveCase.baseline_fingerprint,
                 historical_policy_supplement: policyEvidence,
@@ -288,7 +367,11 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
         await auditModel.create([{ ...scope, event_type: 'CORRECTIVE_CALCULATION', actor_user_id: by.user_id,
             actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason, reference_id: caseId,
             details: { corrected_result_fingerprint: built.corrected_result_fingerprint,
-                ...(policyEvidence ? { historical_policy_supplement: reconstructed.correctedContext.historical_policy_supplement } : {}) }, occurred_at: now },
+                economic_deferral: built.corrected_result.economic_deferral,
+                ...(built.corrected_result.weekly_settlements ? { weekly_settlements: built.corrected_result.weekly_settlements } : {}),
+                ...(boundaryPolicy ? { historical_policy_boundary: boundaryPolicy } : {}),
+                ...(originalCertification ? { reused_company_certificate: originalCertification.evidence.certificate_fingerprint }
+                    : policyEvidence ? { historical_policy_supplement: reconstructed.correctedContext.historical_policy_supplement } : {}) }, occurred_at: now },
         { ...scope, event_type: 'SUBMISSION_NEEDED_DETERMINATION', actor_user_id: by.user_id,
             actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason, reference_id: caseId,
             details: { requires_new_submission: built.requires_new_submission,
