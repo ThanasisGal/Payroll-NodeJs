@@ -32,10 +32,12 @@ assert.ok(!/apologistiko_biblio[\s\S]{0,100}(submission|FINALIZED|corrective)/i.
 for (const label of ['Οριστικοποιημένη περίοδος', 'Ημερομηνία οριστικοποίησης', 'Υποβολή', 'Πρωτόκολλο',
     'Εμπρόθεσμη', 'Εκπρόθεσμη', 'Άνοιγμα διορθωτικής μισθοδοσίας', 'Διορθωτική μισθοδοσία σε εξέλιξη',
     'Αρχικό οριστικοποιημένο αποτέλεσμα', 'Διορθωτική διαφορά', 'Διορθωμένο αποτέλεσμα',
-    'Καταχώρηση διορθωτικών στοιχείων', 'Διόρθωση αποτελεσμάτων',
-    'Κλείσιμο διορθωτικής μισθοδοσίας']) {
+    'Καταχώρηση διορθωτικών στοιχείων', 'Διόρθωση αποτελεσμάτων']) {
     assert.ok(`${view}\n${browser}`.includes(label), `missing Greek UI label: ${label}`);
 }
+assert.match(view, /id="closeCorrectivePayrollBtn">Ολοκλήρωση διορθωμένων Απασχολήσεων<\/button>/);
+assert.match(browser, /title: 'Ολοκλήρωση διορθωμένων Απασχολήσεων'/);
+assert.doesNotMatch(`${view}\n${browser}`, /Κλείσιμο διορθωτικής μισθοδοσίας/);
 assert.ok(browser.includes("FINALIZED: 'Οριστικοποιημένη περίοδος'"));
 assert.ok(!browser.includes("textContent = state?.frozen_snapshot_fingerprint"));
 assert.match(browser, /payload\.finalized !== true[\s\S]*fetchScenarioClassifications/);
