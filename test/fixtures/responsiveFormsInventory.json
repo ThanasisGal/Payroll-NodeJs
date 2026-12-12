@@ -170,6 +170,13 @@
       "showInPrivileges": true
     },
     {
+      "form": "EmploymentLoanTransfer",
+      "formLabel": "Ενημέρωση από Δανειζόμενη Εταιρεία",
+      "sidebarOrder": 12100,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
       "form": "ApologistikosPinakasOrarion",
       "formLabel": "Απολογιστικός Πίνακας Ωραρίων",
       "sidebarOrder": 13000,
@@ -1510,7 +1517,19 @@
         }
       ],
       "includes": [],
-      "controls": 43,
+      "controls": 60,
+      "kind": "page"
+    },
+    {
+      "template": "views/ergazomenoi/programmata/employmentLoanTransfer.ejs",
+      "routes": [
+        {
+          "method": "get",
+          "path": "/ergazomenoi/programmata/employment-loan-transfer"
+        }
+      ],
+      "includes": [],
+      "controls": 19,
       "kind": "page"
     },
     {
