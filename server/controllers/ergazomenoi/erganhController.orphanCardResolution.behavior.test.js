@@ -99,8 +99,20 @@ function overrides(persist, { record = oldRecord, loadRecord = null,
                 input.orphanResolutionCommand),
         ...(prepareZeroLengthResolution ? { prepareZeroLengthResolution } : {}),
         ...(prepareDailyActualWorkResolution ? { prepareDailyActualWorkResolution } : {}),
-        getPeriodAccess: async () => ({ scope: {}, token: 'token',
-            state: { effective_mode: 'NORMAL' } }),
+        getPeriodAccess: async ({ oldRecord }) => {
+            const date = oldRecord.hmeromhnia;
+            const year = date.getUTCFullYear();
+            const month = date.getUTCMonth();
+            return {
+                scope: { team: oldRecord.team, company_kod: oldRecord.company_kod,
+                    ypokatasthma: oldRecord.ypokatasthma,
+                    period_start: new Date(Date.UTC(year, month, 1)),
+                    period_end: new Date(Date.UTC(year, month + 1, 0)) },
+                token: 'token',
+                state: { effective_mode: 'NORMAL', successful_calculation_version: 1,
+                    last_successful_calculation_at: new Date(Date.UTC(year, month + 1, 1)) }
+            };
+        },
         loadAppliedProtection: async () => ({ entriesByRowId: {}, diagnostics: [],
             hasConflicts: false }),
         periodFence: async ({ work }) => work({ session: { isolated: true } }),
