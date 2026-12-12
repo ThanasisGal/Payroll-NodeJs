@@ -20,7 +20,7 @@ const cards = row => Object.fromEntries(Object.keys(row).filter(key => key.start
 test('multiple approved actual intervals survive real HTTP, MongoDB, reload and Chromium without changing cards', {
     skip: !uri || !vendor, timeout: 180000
 }, async t => {
-    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-30T12:00:00Z').getTime() });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-01T12:00:00Z').getTime() });
     t.after(() => mongoose.disconnect());
     const data = await createStage1CompletionFixture(uri, vendor);
     const baseSnapshot = data.snapshot;
