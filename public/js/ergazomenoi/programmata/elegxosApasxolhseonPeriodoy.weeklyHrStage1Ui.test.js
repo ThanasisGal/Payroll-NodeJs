@@ -655,16 +655,16 @@ assert.match(source.match(/function weeklyHrStage1Counts[\s\S]*?\n}/)?.[0] || ''
 assert.match(source.match(/function renderWeeklyHrStage1Presentation[\s\S]*?\n}/)?.[0] || '',
     /stage1PayloadsForDisplay\(\)/);
 assert.match(source.match(/function updateEmploymentReviewWorkflowPresentation[\s\S]*?\n}/)?.[0] || '',
-    /visibleWeeklyHrPayloads\(allPayloads\)/);
+    /derivePeriodLifecyclePresentation\(allPayloads, currentEmploymentPeriodControl,/);
 assert.match(source, /weekly-hr-select-all-days'[\s\S]*?visibleWeeklyHrStage1Payloads\(\)/);
 const stage1PresentationSource = source.match(
     /function renderWeeklyHrStage1Presentation\(\)[\s\S]*?\n}/)?.[0] || '';
 assert.match(stage1PresentationSource, /Δεν βρέθηκαν εγγραφές με τα επιλεγμένα φίλτρα/);
 assert.match(stage1PresentationSource,
     /stage1PayloadsForDisplay\(\)\.length > 0 && filtered\.length === 0/);
-const employeeSearchHandlerStart = source.indexOf("document.addEventListener('input'");
-const employeeSearchHandler = source.slice(employeeSearchHandlerStart,
-    source.indexOf('async function loadResults', employeeSearchHandlerStart));
+const employeeSearchHandler = source.match(
+    /document\.addEventListener\('input', \(event\) => \{\n\s*if \(!event\.target\.closest\('#stage1EmployeeSearch'\)\)[\s\S]*?^\}\);/m
+)?.[0] || '';
 assert.match(employeeSearchHandler, /stage1DisplayFilters\.employeeQuery = event\.target\.value/);
 assert.doesNotMatch(employeeSearchHandler, /fetch\s*\(/);
 for (const internalStatus of ['OPEN', 'BLOCKED', 'STALE', 'COMPLETED']) {
