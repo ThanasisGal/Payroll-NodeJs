@@ -10,7 +10,7 @@ const vendor = process.env.PAYROLL_PERIOD_EMPLOYEES_TOM_VENDOR_DIR;
 test('Stage 1 completion, pending 12–13 September, approved NON_WORK and fresh searches', {
     skip: !uri || !vendor, timeout: 180000
 }, async t => {
-    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-30T12:00:00Z').getTime() });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-01T12:00:00Z').getTime() });
     const data = await createStage1CompletionFixture(uri, vendor);
     t.after(() => mongoose.disconnect());
     const server = data.app.listen(0, '127.0.0.1');
