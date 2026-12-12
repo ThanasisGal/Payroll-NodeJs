@@ -1,0 +1,61 @@
+.employment-loan-form,
+.employment-loan-form .form-control,
+.employment-loan-form .form-select {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.employment-loan-form {
+    --bs-card-spacer-x: clamp(0.5rem, 3cqi, 1rem);
+}
+
+.payroll-form-layout > #employmentLoanTransferPage {
+    height: var(--payroll-card-space, calc(100dvh - var(--app-header-h) - var(--app-footer-h) - 2rem)) !important;
+    overflow: hidden !important;
+}
+
+#employmentLoanTransferPage > :is(.card-header, .card-footer) {
+    flex: 0 0 auto;
+}
+
+#employmentLoanTransferPage > .card-body {
+    min-height: 0;
+    overflow-y: auto !important;
+    scrollbar-gutter: stable;
+}
+
+.employment-loan-form .card-header {
+    height: auto;
+    min-height: 5vh;
+}
+
+.employment-loan-form .employment-loan-fields > .col {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.employment-loan-form .table-responsive {
+    overflow-x: auto;
+}
+
+.employment-loan-form .table-responsive > table {
+    min-width: max-content;
+}
+
+.employment-loan-form .btn {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.employment-loan-form :is(h1, summary, p) {
+    overflow-wrap: anywhere;
+}
+
+@layer application-buttons {
+    #employmentLoanTransferPage .btn {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+}

@@ -1,10 +1,12 @@
 'use strict';
 
 const crypto = require('crypto');
+const { mongo: { BSON } } = require('mongoose');
 const T = require('../../utils/ergazomenoi/employmentProfileTemporal');
 
 const SNAPSHOT_SCHEMA_VERSION = 'employment-period-frozen:v3';
 const DEFAULT_SOURCE_VERSION = 'employment-calculation:v2';
+const MAX_SNAPSHOT_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const APPROVED_LEAVE_FIELDS = Object.freeze([
     'egkekrimenh_oroadeia_apologistika', 'egkekrimena_diastimata_oroadeias_apologistika',
     'apo_ora_egkekrimenhs_oroadeias_apologistika', 'eos_ora_egkekrimenhs_oroadeias_apologistika',
@@ -103,6 +105,69 @@ function canonicalize(value) {
     return Object.fromEntries(Object.keys(value).sort().filter((key) => value[key] !== undefined)
         .map((key) => [key, canonicalize(value[key])]));
 }
+// Feed the original canonical JSON to SHA-256 without allocating one string
+// for a whole period. Each array item already has a bounded BSON counterpart.
+function hashCanonical(input, alreadyCanonical = false) {
+    const hash = crypto.createHash('sha256');
+    const encode = value => JSON.stringify(alreadyCanonical ? value : canonicalize(value));
+    function append(value, depth) {
+        if (Array.isArray(value)) {
+            hash.update('[');
+            for (let i = 0; i < value.length; i++) {
+                if (i) hash.update(',');
+                hash.update(encode(value[i]) ?? 'null');
+            }
+            hash.update(']');
+        } else if (depth < 3 && value && Object.getPrototypeOf(value) === Object.prototype) {
+            const keys = Object.keys(Object.fromEntries(Object.keys(value).sort()
+                .filter(key => value[key] !== undefined).map(key => [key, true])));
+            hash.update('{');
+            keys.forEach((key, index) => {
+                if (index) hash.update(',');
+                hash.update(JSON.stringify(key) + ':');
+                append(value[key], depth + 1);
+            });
+            hash.update('}');
+        } else hash.update(encode(value) ?? 'null');
+    }
+    append(input, 0);
+    return hash.digest('hex');
+}
+
+const frozenRowKey = row => `${row.ypokatasthma}|${row.kodikos}|${row.hmeromhnia}|${row._id}`;
+const frozenRowOrder = (left, right) => frozenRowKey(left).localeCompare(frozenRowKey(right));
+
+function storedFrozenFingerprint(snapshot, exact = false) {
+    return hashCanonical(exact ? snapshot : { ...snapshot, applied_repo_transfers: (snapshot.applied_repo_transfers || []).map(row => {
+        const projected = { ...row };
+        for (const field of ['created_by_user_id', 'created_by_user_name', 'created_by_user_role',
+            'applied_at', 'created_at']) delete projected[field];
+        return projected;
+    }) });
+}
+
+function assertFrozenSnapshotSize(snapshotBytes, minimum = false) {
+    if (snapshotBytes < MAX_SNAPSHOT_DOCUMENT_BYTES) return;
+    const code = 'EMPLOYMENT_FROZEN_SNAPSHOT_TOO_LARGE';
+    throw Object.assign(new Error('Η οριστικοποίηση σταμάτησε επειδή τα πλήρη αποτελέσματα του μήνα υπερβαίνουν το όριο ασφαλούς αποθήκευσης. '
+        + '1. Κρατήστε τον μήνα κλειδωμένο μέχρι να ελεγχθούν τα αποτελέσματα. '
+        + '2. Ζητήστε από την τεχνική υποστήριξη να ελέγξει την αποθήκευση της περιόδου. Δεν αποθηκεύτηκε οριστικοποίηση. '
+        + 'Κωδικός αναφοράς: ' + code), { code, statusCode: 409, snapshotBytes, snapshotBytesIsMinimum: minimum });
+}
+
+function assertFrozenSnapshotCompensationFits(dailyRows, weeklyRows) {
+    // Both arrays keep this field byte-for-byte after canonicalization. Their
+    // field lengths alone can prove that the document cannot fit.
+    let bytes = 0;
+    for (const rows of [dailyRows, weeklyRows]) for (const row of rows) {
+        if (row.compensation_breakdown_apologistika === undefined) continue;
+        bytes += BSON.calculateObjectSize({
+            compensation_breakdown_apologistika: canonicalize(row.compensation_breakdown_apologistika)
+        }) - 5; // BSON document length and terminator, outside the field.
+        assertFrozenSnapshotSize(bytes, true);
+    }
+}
+
 function pick(source = {}, fields = []) {
     return canonicalize(Object.fromEntries(fields.filter((field) => source[field] !== undefined)
         .map((field) => [field, source[field]])));
@@ -123,14 +188,19 @@ function pickProfile(row, fields, includeLegacyBreakHistory = false) {
 function sorted(rows, key) {
     return rows.map(canonicalize).sort((a, b) => String(key(a)).localeCompare(String(key(b))));
 }
+const orderedFields = value => Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
 function buildEmploymentPeriodFrozenSnapshot(input = {}) {
     const scope = canonicalize(input.scope || {});
-    const dailyResults = sorted((input.dailyResults || []).map((row) => pickDaily(row)),
-        (row) => `${row.ypokatasthma}|${row.kodikos}|${row.hmeromhnia}|${row._id}`);
+    const projectedRows = new WeakMap();
+    const projectDaily = row => {
+        if (!projectedRows.has(row)) projectedRows.set(row, pickDaily(row));
+        return projectedRows.get(row);
+    };
+    const dailyResults = (input.dailyResults || []).map(projectDaily).sort(frozenRowOrder);
     const employeesByCode = new Map((input.employees || []).map((employee) => [String(employee.kodikos || ''), pickProfile(employee, EMPLOYEE_FIELDS)]));
     const employees = [...new Set(dailyResults.map((row) => String(row.kodikos || '')).filter(Boolean))]
         .sort().map((kodikos) => employeesByCode.get(kodikos) || { kodikos });
-    const snapshot = canonicalize({
+    const snapshot = orderedFields({
         snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
         source_calculation_version: String(input.sourceCalculationVersion || DEFAULT_SOURCE_VERSION),
         ...((input.dailyResults || []).some(row => row.compensation_breakdown_apologistika?.calculation_semantics_version)
@@ -138,16 +208,14 @@ function buildEmploymentPeriodFrozenSnapshot(input = {}) {
                 row.compensation_breakdown_apologistika?.calculation_semantics_version || 'LEGACY_UNRECORDED'))].sort()} : {}),
         scope,
         employees,
-        weekly_calculation_context: {
-            rows: sorted((input.weeklyDailyResults || input.dailyResults || [])
-                .map((row) => pickDaily(row)),
-            (row) => `${row.ypokatasthma}|${row.kodikos}|${row.hmeromhnia}|${row._id}`),
+        weekly_calculation_context: orderedFields({
+            rows: (input.weeklyDailyResults || input.dailyResults || []).map(projectDaily).sort(frozenRowOrder),
             profile_history: sorted((input.profileHistory || []).map((row) => pickProfile(row, HISTORY_FIELDS, true)),
                 (row) => `${row.kodikos}|${row.hmeromhnia_isxyos_oron_ergasias_apo || ''}|${row._id}`),
             calendar_facts: sorted((input.calendarFacts || []).map(canonicalize),
                 (row) => `${row.hmeromhnia}|${row.ypokatasthma || ''}`),
             applied_transfer_protection: canonicalize(input.appliedTransferProtection || {})
-        },
+        }),
         daily_results: dailyResults,
         payroll_results: sorted((input.payrollResults || []).map((row) => pick(row, PAYROLL_FIELDS)),
             (row) => `${row.kodikos}|${row.typos_apodoxon}|${row.aa_misthodosias}`),
@@ -162,14 +230,7 @@ function buildEmploymentPeriodFrozenSnapshot(input = {}) {
         policy_context: canonicalize({ ...(input.policyContext || {}),
             rules: (input.policyContext?.rules || []).map((row) => pick(row, POLICY_FIELDS)) })
     });
-    const fingerprintProjection = canonicalize({ ...snapshot,
-        applied_repo_transfers: (snapshot.applied_repo_transfers || []).map((row) => {
-            const projected = { ...row };
-            for (const field of ['created_by_user_id', 'created_by_user_name', 'created_by_user_role',
-                'applied_at', 'created_at']) delete projected[field];
-            return projected;
-        }) });
-    const frozen_snapshot_fingerprint = crypto.createHash('sha256').update(JSON.stringify(fingerprintProjection)).digest('hex');
+    const frozen_snapshot_fingerprint = storedFrozenFingerprint(snapshot);
     return Object.freeze({ snapshot, frozen_snapshot_fingerprint,
         snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
         source_calculation_version: snapshot.source_calculation_version });
@@ -184,4 +245,5 @@ function projectFrozenReview(snapshot = {}, { kodikos = '' } = {}) {
 
 module.exports = { SNAPSHOT_SCHEMA_VERSION, DEFAULT_SOURCE_VERSION, DAILY_FIELDS, EMPLOYEE_FIELDS,
     HISTORY_FIELDS, PAYROLL_FIELDS,
-    canonicalize, buildEmploymentPeriodFrozenSnapshot, projectFrozenReview };
+    canonicalize, hashCanonical, storedFrozenFingerprint, frozenRowOrder, buildEmploymentPeriodFrozenSnapshot, projectFrozenReview,
+    assertFrozenSnapshotSize, assertFrozenSnapshotCompensationFits };

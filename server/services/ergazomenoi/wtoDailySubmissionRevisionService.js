@@ -1,13 +1,11 @@
 'use strict';
-const crypto = require('node:crypto');
 const mongoose = require('mongoose');
-const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
+const { canonicalize, hashCanonical: hash } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { assertCriticalEmploymentDecisionRole } = require('./apasxoliseisCriticalActionAuthorizationService');
 const { normalizeScope } = require('./apasxoliseisPeriodControlService');
 const { filterEligibleApologistikosSource, buildCanonicalApologistikosRows, buildReportFromCanonical } = require('./apologistikosPinakasControlReportService');
 const { buildWtoDailySubmissionProjection, buildWTODayilyAPayload, serializeWtoDailyProjection, flattenWtoDailyPayloadFacts, dateKey } = require('./wtoDailySubmissionProjectionService');
 const { assertAccountingIntervals, assertWtoDailyPayloadIntervals, accountingIntervalsFromRow, inspectAccountingIntervals, normalizedAccountingRowUpdate } = require('./accountingIntervalValidationService');
-const hash = value => crypto.createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(canonicalize(value)));
 const TIME_FIELDS = ['01', '02', '03'].flatMap(pair => [`apo_ora_${pair}_apologistika`, `eos_ora_${pair}_apologistika`]);
 const pickTimes = row => Object.fromEntries(TIME_FIELDS.map(field => [field, row[field] || '']));
@@ -119,7 +117,7 @@ function buildRevisionPreview({ scope, control, document, command, session, sour
     if (originalsById.has('') || originalsById.size !== source.daily_results.length) {
         fail('WTODAILY_REVISION_BASELINE_INVALID', 'Το αρχικό αποτέλεσμα δεν περιέχει μοναδικές ημερήσιες εγγραφές.');
     }
-    const draft = copy(source);
+    const draft = { ...source, daily_results: source.daily_results.map(copy) };
     for (const row of draft.daily_results) if (String(row.ypokatasthma).padStart(4, '0') !== scope.ypokatasthma ||
         row.team != null && String(row.team) !== scope.team ||
         row.company_kod != null && String(row.company_kod) !== scope.company_kod ||

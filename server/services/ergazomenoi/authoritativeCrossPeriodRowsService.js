@@ -1,10 +1,9 @@
 'use strict';
 
 // Read-only composition. Cached evidence belongs to one request/invocation only.
-const crypto = require('node:crypto');
 const mongoose = require('mongoose');
 const { dateKeyUtc: day, startOfWeekMondayUtc, endOfWeekSundayUtc } = require('../../utils/date/mondaySundayWeek');
-const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
+const { storedFrozenFingerprint } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { frozenReadError } = require('./apasxoliseisStoredReviewReadService');
 const clone = value => mongoose.mongo.BSON.deserialize(mongoose.mongo.BSON.serialize({ value })).value;
 const rowKey = row => `${String(row.ypokatasthma || '').padStart(4, '0')}|${row.kodikos}|${day(row.hmeromhnia)}`;
@@ -19,20 +18,34 @@ function validateSnapshot(document, control) {
         if (normalize(document[field]) !== normalize(control[field]) || normalize(snapshot.scope?.[field]) !== normalize(control[field]))
             throw frozenReadError('FINALIZED_SNAPSHOT_SCOPE_MISMATCH');
     }
-    const projected = { ...snapshot, applied_repo_transfers: (snapshot.applied_repo_transfers || []).map(row => {
-        const result = { ...row };
-        for (const key of ['created_by_user_id', 'created_by_user_name', 'created_by_user_role', 'applied_at', 'created_at']) delete result[key];
-        return result;
-    }) };
-    const hash = value => crypto.createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
     const fingerprint = document.frozen_snapshot_fingerprint;
     if (!fingerprint || fingerprint !== control.frozen_snapshot_fingerprint ||
-        (hash(projected) !== fingerprint && !(snapshot.snapshot_schema_version === 'employment-period-frozen:v1' && hash(snapshot) === fingerprint)))
+        (storedFrozenFingerprint(snapshot) !== fingerprint && !(snapshot.snapshot_schema_version === 'employment-period-frozen:v1' &&
+            storedFrozenFingerprint(snapshot, true) === fingerprint)))
         throw frozenReadError('FINALIZED_SNAPSHOT_FINGERPRINT_MISMATCH');
     if (!Array.isArray(snapshot.daily_results)) throw frozenReadError();
     return snapshot;
 }
-async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cache = new Map(), models = {}, session = null, tolerant = false }) {
+async function readAuthoritativeDailySlice({ document, control, model, session, from, through, employeeCodes }) {
+    if (!document?.storage_manifest) return validateSnapshot(document, control).daily_results.filter(row => {
+        const date = day(row.hmeromhnia);
+        return (!from || date >= from) && (!through || date <= through) &&
+            (!employeeCodes || employeeCodes.has(String(row.kodikos)));
+    });
+    if (String(document._id) !== String(control.frozen_snapshot_id) ||
+        document.frozen_snapshot_fingerprint !== control.frozen_snapshot_fingerprint ||
+        document.snapshot_schema_version !== 'employment-period-frozen:v3') throw frozenReadError();
+    for (const field of ['team', 'company_kod', 'ypokatasthma', 'period_start', 'period_end']) {
+        const normalize = field.startsWith('period_') ? day : String;
+        if (normalize(document[field]) !== normalize(control[field]) ||
+            normalize(document.storage_manifest.structure?.scope?.[field]) !== normalize(control[field]))
+            throw frozenReadError('FINALIZED_SNAPSHOT_SCOPE_MISMATCH');
+    }
+    return require('./employmentFrozenSnapshotStorageService').readFrozenDailySlice(model.db, document,
+        { session, from, through, employeeCodes });
+}
+
+async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cache = new Map(), models = {}, session = null, tolerant = false, employeeCodes }) {
     if (!rows.length) return { rows: [], blockedWeeks: [] };
     if (rows.some(row => row.team != null && String(row.team) !== String(scope.team) ||
         row.company_kod != null && String(row.company_kod) !== String(scope.company_kod)))
@@ -44,7 +57,9 @@ async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cach
     const last = new Date((day(to) || dates.at(-1)).slice(0, 7) + '-01T00:00:00Z');
     last.setUTCMonth(last.getUTCMonth() + 1); last.setUTCMilliseconds(-1);
     const branches = [...new Set(rows.map(row => String(row.ypokatasthma || scope.ypokatasthma || '').padStart(4, '0')))].sort();
-    const key = JSON.stringify([scope.team, String(scope.company_kod), branches, start, day(last)]);
+    const lower = [day(from), dates[0]].filter(Boolean).sort()[0];
+    const upper = [day(to), dates.at(-1)].filter(Boolean).sort().at(-1);
+    const key = JSON.stringify([scope.team, String(scope.company_kod), branches, start, day(last), lower, upper, employeeCodes]);
     const read = query => (session ? query.session(session) : query).lean();
     if (!cache.has(key)) cache.set(key, (async () => {
         const controlModel = models.periodControlModel || require('../../models/apasxoliseisPeriodControl');
@@ -53,20 +68,28 @@ async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cach
             ypokatasthma: mongoose.trusted({ $in: branches }), status: 'FINALIZED',
             period_start: mongoose.trusted({ $lte: last }), period_end: mongoose.trusted({ $gte: new Date(start) }) }));
         const ids = controls.map(control => control.frozen_snapshot_id).filter(Boolean);
-        const documents = ids.length ? await read(frozenModel.find({ team: scope.team, company_kod: String(scope.company_kod),
-            _id: mongoose.trusted({ $in: ids }) })) : [];
-        return controls.map(control => {
+        const snapshotQuery = ids.length && frozenModel.find({ team: scope.team, company_kod: String(scope.company_kod),
+            _id: mongoose.trusted({ $in: ids }) });
+        if (typeof snapshotQuery?.mongooseOptions === 'function') snapshotQuery.mongooseOptions({ employmentFrozenEnvelopeOnly: true });
+        const documents = snapshotQuery ? await read(snapshotQuery) : [];
+        const results = [];
+        for (const control of controls) {
             try {
-                const snapshot = validateSnapshot(documents.find(doc => String(doc._id) === String(control.frozen_snapshot_id)), control);
+                const snapshotRows = await readAuthoritativeDailySlice({
+                    document: documents.find(doc => String(doc._id) === String(control.frozen_snapshot_id)), control,
+                    model: frozenModel, session, from: lower, through: upper,
+                    employeeCodes: employeeCodes ? new Set(employeeCodes) : undefined
+                });
                 const byKey = new Map();
-                for (const row of snapshot.daily_results) {
+                for (const row of snapshotRows) {
                     const identity = rowKey(row);
                     if (byKey.has(identity)) throw frozenReadError('FINALIZED_SNAPSHOT_DUPLICATE_DAY');
                     byKey.set(identity, row);
                 }
-                return { control, byKey };
-            } catch (error) { return { control, error }; }
-        });
+                results.push({ control, byKey });
+            } catch (error) { results.push({ control, error }); }
+        }
+        return results;
     })());
     const evidence = await cache.get(key);
     const identities = new Set(rows.map(row => `${String(row.ypokatasthma || '').padStart(4, '0')}|${row.kodikos}`));
@@ -119,4 +142,4 @@ function blockedWeekPayload(issue) {
         lifecycle_projection: { read_only: true, requires_hr_action: true, total_pending_count: 1,
             current_stage: 'STAGE1', stages, diagnostics: [{ code: issue.code, message: issue.message }] } };
 }
-module.exports = { composeAuthoritativeCrossPeriodRows, validateSnapshot, blockedWeekPayload };
+module.exports = { composeAuthoritativeCrossPeriodRows, validateSnapshot, readAuthoritativeDailySlice, blockedWeekPayload };

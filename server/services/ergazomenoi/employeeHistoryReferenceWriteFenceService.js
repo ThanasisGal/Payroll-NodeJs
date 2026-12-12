@@ -15,7 +15,7 @@ function employeeHistoryReferenceTargets(collectionName, documents = []) {
 }
 
 async function fenceEmployeeHistoryReferences({ collectionName, documents, session,
-    historyModel = IstorikoProslhpseonAllagonModel, preserveMetadata = false } = {}) {
+    historyModel = IstorikoProslhpseonAllagonModel, preserveMetadata = false, batch = false } = {}) {
     const targets = employeeHistoryReferenceTargets(collectionName, documents);
     if (!targets.length) return { fenced: 0 };
     if (!session) {
@@ -23,6 +23,18 @@ async function fenceEmployeeHistoryReferences({ collectionName, documents, sessi
         error.code = 'EMPLOYEE_HISTORY_REFERENCE_TRANSACTION_REQUIRED';
         error.statusCode = 503;
         throw error;
+    }
+    if (batch && !preserveMetadata) {
+        for (let offset = 0; offset < targets.length; offset += 500) {
+            const operations = targets.slice(offset, offset + 500).map(target => ({ updateOne: {
+                filter: { team: target.team, company_kod: target.company_kod, kodikos: target.kodikos, _id: target.historyId },
+                update: { $inc: { [HISTORY_REFERENCE_FENCE_FIELD]: 1 } }, timestamps: false
+            } }));
+            const result = await historyModel.bulkWrite(operations, { session, ordered: true });
+            if (result.matchedCount !== operations.length) throw Object.assign(new Error('EMPLOYEE_HISTORY_REFERENCE_TARGET_MISSING'),
+                { code: 'EMPLOYEE_HISTORY_REFERENCE_TARGET_MISSING', statusCode: 409 });
+        }
+        return { fenced: targets.length };
     }
     for (const target of targets) {
         if (preserveMetadata) {

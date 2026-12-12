@@ -113,9 +113,13 @@ const session = { userTeam: 'THA', companyInUse: 'company', userStatus: 'A', use
     assert.equal(buildProfileCandidates(employee, []).length, 1);
     const approvedOrphanRows = rows.map((row, index) => index === 5 ? {
         ...row,
+        apo_ora_01_apologistika: '09:00',
+        eos_ora_01_apologistika: '16:00',
         orphan_card_resolution: {
             status: 'HR_APPROVED',
-            policy_version: 'orphan-card-continuous:v1'
+            policy_version: 'orphan-card-continuous:v1',
+            orphan_type: 'START_ONLY',
+            approved_interval: { start: '09:00', end: '16:00' }
         }
     } : row);
     const approvedOrphanContext = await loadWeeklyCanonicalDecisionContext({

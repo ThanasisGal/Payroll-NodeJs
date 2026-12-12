@@ -43,7 +43,7 @@ async function preloadEmployeeEmploymentCycleContexts({
     company_kod,
     employees = [],
     historyModel = IstorikoProslhpseonAllagonModel,
-    includeAllHistory = false
+    includeAllHistory = false, session = null
 } = {}) {
     if (!Array.isArray(employees) || employees.length === 0) return [];
 
@@ -63,7 +63,7 @@ async function preloadEmployeeEmploymentCycleContexts({
         return employees.map((employee) => ({ ...employee }));
     }
 
-    const historyRows = await historyModel.find({
+    const historyQuery = historyModel.find({
         team,
         company_kod,
         kodikos: mongoose.trusted({ $in: uniqueMasterCodes })
@@ -76,8 +76,8 @@ async function preloadEmployeeEmploymentCycleContexts({
             aa_eggrafhs: 1,
             createdAt: 1,
             _id: 1
-        })
-        .lean();
+        });
+    const historyRows = await (session ? historyQuery.session(session) : historyQuery).lean();
 
     const historyByCode = new Map();
     for (const row of historyRows || []) {

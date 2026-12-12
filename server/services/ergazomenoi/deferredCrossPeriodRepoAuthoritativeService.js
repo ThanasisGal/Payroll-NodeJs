@@ -69,6 +69,29 @@ function sessionModels(models, dbSession) {
         } }) : model]));
 }
 
+function indexBoundarySnapshot(snapshot, cache) {
+    if (!snapshot) return null;
+    if (cache?.has(snapshot)) return cache.get(snapshot);
+    const profilesById = new Map(), profilesByCode = new Map();
+    const firstById = new Map(), rowsByCode = new Map();
+    for (const employee of snapshot.employees || []) {
+        const id = String(employee._id || '');
+        const code = String(employee.kodikos);
+        if (!profilesById.has(id)) profilesById.set(id, employee);
+        if (!profilesByCode.has(code)) profilesByCode.set(code, employee);
+    }
+    for (const [index, row] of (snapshot.daily_results || []).entries()) {
+        const id = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || '');
+        if (id && !firstById.has(id)) firstById.set(id, { row, index });
+        const code = String(row.kodikos);
+        if (!rowsByCode.has(code)) rowsByCode.set(code, []);
+        rowsByCode.get(code).push({ row, index });
+    }
+    const result = { profilesById, profilesByCode, firstById, rowsByCode };
+    cache?.set(snapshot, result);
+    return result;
+}
+
 async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSession = null, availableSnapshot = null }) {
     const rowModel = models.rowModel || ProdhlomenaOrariaModel; const employeeModel = models.employeeModel || ErgazomenoiModel;
     const historyModel = models.historyModel || IstorikoProslhpseonAllagonModel; const frozenModel = models.frozenModel || FrozenSnapshot;
@@ -84,9 +107,13 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         ? [await readWorkflow(), await readFrozen()]
         : await Promise.all([readWorkflow(), readFrozen()]);
     const sourceSnapshot = availableSnapshot || frozen?.frozen_snapshot;
-    const frozenRow = (sourceSnapshot?.daily_results || []).find((item) =>
-        String(item.effective_profile_employee_id || item.employee_id || item.effective_profile_resolved?.profile_employee_id || '') === deferredWeek.employee_id ||
-        (sourceSnapshot?.employees || []).some(employee => String(employee._id || '') === deferredWeek.employee_id && String(employee.kodikos) === String(item.kodikos)));
+    const indexedSource = indexBoundarySnapshot(sourceSnapshot, models.boundarySnapshotIndex);
+    const indexedPrior = frozen?.frozen_snapshot === sourceSnapshot ? indexedSource :
+        indexBoundarySnapshot(frozen?.frozen_snapshot, models.boundarySnapshotIndex);
+    const employeeById = indexedSource?.profilesById.get(deferredWeek.employee_id);
+    const byId = indexedSource?.firstById.get(deferredWeek.employee_id);
+    const byCode = employeeById && indexedSource.rowsByCode.get(String(employeeById.kodikos))?.[0];
+    const frozenRow = !byCode || byId && byId.index <= byCode.index ? byId?.row : byCode.row;
     let workflow = storedWorkflow || (frozenRow ? { employee_id: new mongoose.Types.ObjectId(deferredWeek.employee_id),
         employee_kodikos: String(frozenRow.kodikos || ''), week_start: new Date(`${deferredWeek.week_start}T00:00:00Z`),
         week_end: new Date(`${deferredWeek.week_end}T00:00:00Z`) } : null);
@@ -105,7 +132,7 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         'Δεν βρέθηκαν στοιχεία του εργαζομένου για τη μεταφορά ρεπό. 1. Ελέγξτε εταιρεία και παράρτημα. 2. Εκτελέστε ξανά Αναζήτηση. Δεν αποθηκεύτηκε καμία αλλαγή.');
     const current = currentFromIdentity || await employeeModel.findOne(finalizedEmployeeFilter({ _id: workflow.employee_id, team: deferredWeek.team, company_kod: deferredWeek.company_kod }))
         .select(ATOMIC_REPO_TRANSFER_EMPLOYEE_FIELDS).lean();
-    const frozenEmployee = (sourceSnapshot?.employees || []).find((item) => String(item.kodikos) === String(workflow.employee_kodikos));
+    const frozenEmployee = indexedSource?.profilesByCode.get(String(workflow.employee_kodikos));
     const employee = frozenEmployee ? { ...(current || {}), ...frozenEmployee, _id: workflow.employee_id,
         kodikos: workflow.employee_kodikos, ypokatasthma: deferredWeek.ypokatasthma } : current;
     if (!employee) throw flowError('DEFERRED_RESOLUTION_FROZEN_EMPLOYEE_IDENTITY_MISSING', 'Δεν βρέθηκε ο εργαζόμενος στην επιλεγμένη εταιρεία. 1. Ελέγξτε την εταιρεία. 2. Ανανεώστε την αναζήτηση. Δεν αποθηκεύτηκε καμία αλλαγή.');
@@ -126,9 +153,9 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
     // Submission readiness combines existing evidence only; HR mutation callers keep their original reads.
     let availableRows = weekRows.filter(row => employmentDates.includes(dateKey(row.hmeromhnia)));
     if (availableSnapshot) {
-        const snapshotRows = [...(frozen?.frozen_snapshot?.daily_results || []), ...(availableSnapshot.daily_results || [])]
-            .filter(row => String(row.kodikos) === String(workflow.employee_kodikos) &&
-                String(row.ypokatasthma || '').padStart(4, '0') === deferredWeek.ypokatasthma &&
+        const code = String(workflow.employee_kodikos);
+        const snapshotRows = [...(indexedPrior?.rowsByCode.get(code) || []), ...(indexedSource?.rowsByCode.get(code) || [])]
+            .map(({ row }) => row).filter(row => String(row.ypokatasthma || '').padStart(4, '0') === deferredWeek.ypokatasthma &&
                 dateKey(row.hmeromhnia) >= deferredWeek.week_start && dateKey(row.hmeromhnia) <= deferredWeek.week_end &&
                 employmentDates.includes(dateKey(row.hmeromhnia)));
         const frozenDates = new Set(snapshotRows.map(row => dateKey(row.hmeromhnia)));
@@ -156,8 +183,14 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
     const borrowedContext = borrowedContexts.get(borrowedProfileEmployeeKey(employee)) || null;
     const frozenProfilesByDate = new Map(rows.filter(row => row.authoritative_source === 'FROZEN_FINALIZED')
         .map(row => [dateKey(row.hmeromhnia), row.effective_profile_resolved]));
-    const resolveProfileForDate = (reviewDate) => frozenProfilesByDate.get(dateKey(reviewDate)) || resolveEffectiveEmploymentProfileForReviewDate({
-        reviewDate, normalEmployee: employee, normalHistory: history, borrowedContext });
+    const resolvedProfilesByDate = new Map();
+    const resolveProfileForDate = reviewDate => {
+        const key = dateKey(reviewDate);
+        if (!resolvedProfilesByDate.has(key)) resolvedProfilesByDate.set(key,
+            frozenProfilesByDate.get(key) || resolveEffectiveEmploymentProfileForReviewDate({
+                reviewDate, normalEmployee: employee, normalHistory: history, borrowedContext }));
+        return resolvedProfilesByDate.get(key);
+    };
     const weeklyProfile = getWeeklyRepoProfileInfo({ week: { weekStart: new Date(`${deferredWeek.week_start}T00:00:00Z`),
         weekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`), naturalWeekEnd: new Date(`${deferredWeek.week_end}T00:00:00Z`) }, istorikoRows: history, ergazomenos: employee });
     const holidayProvider = models.holidayProvider || await preloadEffectiveHolidayContextProvider({ session: dbSession, team: deferredWeek.team,
@@ -176,8 +209,9 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         if (profile.profile_history_id) row.effective_profile_istoriko_id = String(profile.profile_history_id);
     }
     const calendarRows = [];
-    if (!models.holidayProvider) {
-        const companyIds = [...new Set(rows.map(row => String(resolveProfileForDate(row.hmeromhnia).profile_company_id)).filter(Boolean))];
+    if (!models.holidayProvider && !models.reviewReadOnly) {
+        const companyIds = [...new Set(rows.map(row => resolveProfileForDate(row.hmeromhnia).profile_company_id)
+            .filter(value => value != null && value !== '').map(String))];
         const companyModel = models.companiesModel || require('../../models/companies').CompaniesModel;
         const holidayModel = models.argiesModel || require('../../models/stathera_arxeia').ArgiesModel;
         const companies = await companyModel.find({ team: deferredWeek.team,

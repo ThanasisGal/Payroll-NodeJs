@@ -18,7 +18,9 @@ async function inspectApprovedReferences({ connection, historyRows, scope, sessi
         for (const reference of partition.frozenProvenance) {
             if (reference.collection !== 'Apasxoliseis_Period_Frozen_Snapshots') throw P.failure('REFERENCE');
             const identity = BSON.deserialize(Buffer.from(reference.documentIdBson, 'base64'));
-            const doc = await connection.collection(reference.collection).findOne(identity, { session });
+            const stored = await connection.collection(reference.collection).findOne(identity, { session });
+            const doc = await require('./employmentFrozenSnapshotStorageService')
+                .materializeEmploymentFrozenSnapshot(connection, stored, session);
             if (allowLegacySnapshots) {
                 require('./employeeHistoryFrozenProvenanceContract').verifyStoredFrozenProvenance(doc, scope, historyId);
                 const controls = await connection.collection('Apasxoliseis_Period_Controls').find({
@@ -67,7 +69,8 @@ async function inspectApprovedReferences({ connection, historyRows, scope, sessi
                 payrollResults: snapshot.payroll_results, deviations: snapshot.deviations, canonicalDecisions: snapshot.canonical_decisions,
                 appliedRepoTransfers: snapshot.applied_repo_transfers, payrollPhaseFacts: snapshot.payroll_phase_facts,
                 policyContext: snapshot.policy_context, sourceCalculationVersion: snapshot.source_calculation_version });
-            if (!A.equal(rebuilt.snapshot, snapshot) || rebuilt.frozen_snapshot_fingerprint !== doc.frozen_snapshot_fingerprint)
+            if (F.hashCanonical(rebuilt.snapshot) !== F.hashCanonical(snapshot) ||
+                rebuilt.frozen_snapshot_fingerprint !== doc.frozen_snapshot_fingerprint)
                 throw P.failure('REFERENCE');
         }
     }

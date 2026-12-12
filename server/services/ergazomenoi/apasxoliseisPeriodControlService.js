@@ -580,11 +580,11 @@ function normalizeCalculationId(value) {
     return calculationId;
 }
 async function acquirePeriodCalculationOwnership({ scope: input, now = new Date(), calculationId = crypto.randomUUID(),
-    historicalRequestId = '',
+    historicalRequestId = '', employeeBatch = false,
     periodControlModel = PeriodControlModel, indexGuard = assertPeriodControlIndexesReady,
     transactionRunner = runTransaction }) {
     const scope = normalizeScope(input);
-    const ownerId = normalizeCalculationId(calculationId);
+    const ownerId = normalizeCalculationId(employeeBatch ? `employee-batch:${calculationId}` : calculationId);
     if (typeof indexGuard === 'function') await indexGuard();
     const overdue = isPastDeadline(calculatePeriodDeadline(scope.period_end), now);
     if (overdue && !String(historicalRequestId || '').trim()) {
@@ -599,6 +599,12 @@ async function acquirePeriodCalculationOwnership({ scope: input, now = new Date(
                 $or: [{ active_calculation_id: '' }, { active_calculation_id: null },
                     { active_calculation_id: mongoose.trusted({ $exists: false }) }]
             };
+            // A terminated interim worker can be replaced only by another batch worker.
+            // Its old transaction must still prove the exact owner before it can write.
+            if (employeeBatch && !overdue && !historicalRequestId) ownershipFilter.$or.push({
+                active_calculation_id: mongoose.trusted({ $regex: /^employee-batch:[a-f0-9-]{36}$/ }),
+                active_calculation_started_at: mongoose.trusted({ $lte: new Date(now.getTime() - 15 * 60 * 1000) })
+            });
             if (overdue) Object.assign(ownershipFilter, { historical_reconstruction_status: 'AUTHORIZED',
                 last_historical_reconstruction_request_id: String(historicalRequestId).trim() });
             let record = await periodControlModel.findOneAndUpdate(ownershipFilter,
@@ -712,6 +718,7 @@ function actorFromSession(session = {}) {
 async function transitionPeriodControl({ session, scope: input, action, reason, requestId, now = new Date(), expectedVersion,
     periodControlModel = PeriodControlModel, auditModel = PeriodControlAuditModel, indexGuard,
     dbSession = null, transactionRunner = runTransaction,
+    verifyMonthlyLock,
     historicalFingerprintResolver = (options) => require('./apasxoliseisHistoricalPeriodReconstructionService')
         .calculateHistoricalFingerprints(options) }) {
     const actor = actorFromSession(session); const scope = normalizeScope(input);
@@ -727,7 +734,7 @@ async function transitionPeriodControl({ session, scope: input, action, reason, 
             return await transactionRunner((transactionSession) => transitionPeriodControl({
                 session, scope, action, reason: cleanReason, requestId: cleanRequestId, now, expectedVersion,
                 periodControlModel, auditModel, indexGuard: null, dbSession: transactionSession,
-                transactionRunner: null, historicalFingerprintResolver
+                transactionRunner: null, historicalFingerprintResolver, verifyMonthlyLock
             }));
         } catch (error) {
             if (error?.code !== 11000) throw error;
@@ -783,6 +790,9 @@ async function transitionPeriodControl({ session, scope: input, action, reason, 
     if (action === 'UNLOCK' && !current) throw periodError('PERIOD_CONTROL_STATE_CONFLICT', 409, 'Η περίοδος δεν είναι κλειδωμένη.');
     if (expectedVersion !== undefined && Number(expectedVersion) !== Number(current?.version || 0)) {
         throw periodError('PERIOD_CONTROL_STATE_CONFLICT', 409, 'Η κατάσταση της περιόδου άλλαξε.');
+    }
+    if (action === 'LOCK' && verifyMonthlyLock) {
+        await verifyMonthlyLock({ scope, control: current, now, session: dbSession });
     }
     await require('./employeeHistoryPeriodSerializationService').claimPeriodModelCompany({ periodControlModel, scope, session: dbSession });
     const at = new Date(now); const beforeVersion = Number(current?.version || 0); const afterVersion = beforeVersion + 1;

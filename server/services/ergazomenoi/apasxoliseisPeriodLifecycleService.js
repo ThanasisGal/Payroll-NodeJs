@@ -9,12 +9,15 @@ const CorrectiveModel = require('../../models/apasxoliseisPeriodCorrectiveCase')
 const LifecycleAuditModel = require('../../models/apasxoliseisPeriodLifecycleAudit');
 const { assertCriticalEmploymentDecisionRole } = require('./apasxoliseisCriticalActionAuthorizationService');
 const { normalizeScope, calculatePeriodDeadline, isPastDeadline, periodError } = require('./apasxoliseisPeriodControlService');
-const { buildEmploymentPeriodFrozenSnapshot } = require('./apasxoliseisPeriodFrozenSnapshotService');
+const { buildEmploymentPeriodFrozenSnapshot, assertFrozenSnapshotSize, hashCanonical,
+    storedFrozenFingerprint } = require('./apasxoliseisPeriodFrozenSnapshotService');
+const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { buildCorrectiveDelta, correctionSubmissionCapability,
     normalizeCorrectionCommands, reconstructCorrectedHistoricalResult } = require('./apasxoliseisPeriodCorrectiveService');
 const { assertPeriodLifecycleIndexesReady } = require('./apasxoliseisPeriodLifecycleIndexGuardService');
 const { isHistoricalDependencyCurrent } =
     require('./apasxoliseisHistoricalPeriodReconstructionService');
+const { monthlyCalculationReady } = require('./employmentInterimScopeService');
 const { fenceEmployeeHistoryReferences } =
     require('./employeeHistoryReferenceWriteFenceService');
 
@@ -42,11 +45,46 @@ function authoritativeSubmissionPeriod(submission = {}) {
     return start && end ? { start: key(start), end: key(end) } : null;
 }
 
+function snapshotStale() {
+    return periodError('PERIOD_FINALIZE_SNAPSHOT_STALE', 409,
+        'Η οριστικοποίηση σταμάτησε επειδή άλλαξαν τα αποτελέσματα ή τα στοιχεία της περιόδου. Δεν αποθηκεύτηκε οριστικοποίηση.\n1. Ανανεώστε τα αποτελέσματα της περιόδου.\n2. Ελέγξτε τα νέα στοιχεία και οριστικοποιήστε ξανά.\nΚωδικός αναφοράς: PERIOD_FINALIZE_SNAPSHOT_STALE.');
+}
+
+function snapshotDependenciesFingerprint(input) {
+    if (!Array.isArray(input?.writeDependencies)) throw snapshotStale();
+    return hashCanonical(input.writeDependencies.map(([model, rows]) =>
+        [model.collection.name, hashCanonical(rows.slice().sort((a, b) => String(a._id).localeCompare(String(b._id))))]));
+}
+
+function assertFinalizationAllowed(control, scope, now, requireMonthlyCalculation) {
+    if (!control || control.status !== 'LOCKED') throw periodError('PERIOD_FINALIZE_REQUIRES_LOCKED', 409, 'Η περίοδος πρέπει πρώτα να κλειδωθεί.');
+    if (control.active_calculation_id) throw periodError('PERIOD_CONTROL_CALCULATION_IN_PROGRESS', 409,
+        'Δεν είναι δυνατή η οριστικοποίηση όσο εκτελείται Υπολογισμός Απασχολήσεων.');
+    if (control.frozen_snapshot_id) throw periodError('PERIOD_ALREADY_FINALIZED', 409, 'Η περίοδος έχει ήδη οριστικοποιηθεί.');
+    if (requireMonthlyCalculation && !monthlyCalculationReady(scope, control, now)) {
+        const code = 'EMPLOYMENT_MONTH_CALCULATION_REQUIRED';
+        throw periodError(code, 409, 'Η οριστικοποίηση σταμάτησε επειδή δεν έχει επιβεβαιωθεί πλήρης υπολογισμός για τον μήνα που έκλεισε. '
+            + '1. Μετά τη λήξη του μήνα εκτελέστε Υπολογισμό Απασχολήσεων για όλες τις ημερομηνίες του. '
+            + '2. Ελέγξτε τα αποτελέσματα και επαναλάβετε την οριστικοποίηση. Δεν αποθηκεύτηκε οριστικοποίηση. '
+            + 'Κωδικός αναφοράς: ' + code);
+    }
+}
+
+function finalizationReplay(existing, scope, reason) {
+    const sameScope = ['team', 'company_kod', 'ypokatasthma'].every(key => String(existing[key]) === String(scope[key])) &&
+        ['period_start', 'period_end'].every(key => new Date(existing[key]).getTime() === scope[key].getTime());
+    if (!sameScope || existing.finalize_reason !== reason) throw periodError('PERIOD_FINALIZE_REQUEST_CONFLICT', 409,
+        'Η οριστικοποίηση σταμάτησε επειδή το ίδιο αίτημα είχε καταγραφεί για διαφορετική περίοδο ή αιτιολογία. Δεν αποθηκεύτηκε νέα αλλαγή.\n1. Ελέγξτε την ήδη καταγεγραμμένη οριστικοποίηση.\n2. Ανανεώστε την περίοδο πριν από νέα εντολή.\nΚωδικός αναφοράς: PERIOD_FINALIZE_REQUEST_CONFLICT.');
+    return { idempotent: true, snapshot: existing };
+}
+
 async function finalizeEmploymentPeriod({ session: userSession, scope: input, reason, requestId, snapshotInput, now = new Date(),
     periodControlModel = PeriodControlModel, frozenModel = FrozenModel, auditModel = LifecycleAuditModel,
     indexGuard = assertPeriodLifecycleIndexesReady, transactionRunner = transaction,
-    loadFreshSnapshotInput = null, claimSnapshotInputs = null,
-    referenceFence = fenceEmployeeHistoryReferences,
+    loadFreshSnapshotInput = null, claimSnapshotInputs = null, loadSnapshotInput = null,
+    scalableStorage = null,
+    referenceFence = fenceEmployeeHistoryReferences, requireMonthlyCalculation = false,
+    verifyFinalizationBoundary,
     historicalFingerprintResolver = (options) => require('./apasxoliseisHistoricalPeriodReconstructionService')
         .calculateHistoricalFingerprints(options) }) {
     const scope = normalizeScope(input); const by = actor(userSession); const cleanReason = requiredText(reason,
@@ -54,22 +92,53 @@ async function finalizeEmploymentPeriod({ session: userSession, scope: input, re
     const cleanRequestId = requiredText(requestId, 'INVALID_PERIOD_FINALIZE_REQUEST_ID', 'Μη έγκυρο αναγνωριστικό αιτήματος.');
     if (typeof indexGuard === 'function') await indexGuard();
     const { assertErganiResultsCurrent } = require('./erganiResultFreshnessService');
-    assertErganiResultsCurrent(snapshotInput?.dailyResults);
-    assertErganiResultsCurrent(snapshotInput?.weeklyDailyResults);
-    const prepared = buildEmploymentPeriodFrozenSnapshot({ ...snapshotInput, scope });
-    return transactionRunner(async (dbSession) => {
-        const existing = await frozenModel.findOne({ team: scope.team, company_kod: scope.company_kod, request_id: cleanRequestId }).session(dbSession).lean();
+    const storage = scalableStorage && require('./employmentFrozenSnapshotStorageService');
+    const replayFilter = { team: scope.team, company_kod: scope.company_kod, request_id: cleanRequestId };
+    const readExisting = dbSession => {
+        const query = frozenModel.findOne(replayFilter);
+        if (storage) query.select('-frozen_snapshot');
+        return query.session(dbSession).lean();
+    };
+    let preflightControl;
+    if (storage) {
+        const existing = await readExisting(null);
         if (existing) {
-            const sameScope = ['team', 'company_kod', 'ypokatasthma'].every(key => String(existing[key]) === String(scope[key])) &&
-                ['period_start', 'period_end'].every(key => new Date(existing[key]).getTime() === scope[key].getTime());
-            if (!sameScope || existing.finalize_reason !== cleanReason) throw periodError('PERIOD_FINALIZE_REQUEST_CONFLICT', 409,
-                'Η οριστικοποίηση σταμάτησε επειδή το ίδιο αίτημα είχε καταγραφεί για διαφορετική περίοδο ή αιτιολογία. Δεν αποθηκεύτηκε νέα αλλαγή.\n1. Ελέγξτε την ήδη καταγεγραμμένη οριστικοποίηση.\n2. Ανανεώστε την περίοδο πριν από νέα εντολή.\nΚωδικός αναφοράς: PERIOD_FINALIZE_REQUEST_CONFLICT.');
-            return { idempotent: true, snapshot: existing };
+            const replay = finalizationReplay(existing, scope, cleanReason);
+            if (existing.storage_manifest) await storage.readVerifiedSections(frozenModel.db, existing, { collect: false });
+            return replay;
         }
-        const control = await periodControlModel.findOne({ ...scope }).session(dbSession).lean();
-        if (!control || control.status !== 'LOCKED') throw periodError('PERIOD_FINALIZE_REQUIRES_LOCKED', 409, 'Η περίοδος πρέπει πρώτα να κλειδωθεί.');
-        if (control.active_calculation_id) throw periodError('PERIOD_CONTROL_CALCULATION_IN_PROGRESS', 409, 'Δεν είναι δυνατή η οριστικοποίηση όσο εκτελείται Υπολογισμός Απασχολήσεων.');
-        if (control.frozen_snapshot_id) throw periodError('PERIOD_ALREADY_FINALIZED', 409, 'Η περίοδος έχει ήδη οριστικοποιηθεί.');
+        preflightControl = await periodControlModel.findOne(scope).lean();
+        assertFinalizationAllowed(preflightControl, scope, now, requireMonthlyCalculation);
+    }
+    let initialInput = loadSnapshotInput ? await loadSnapshotInput({ scope, control: preflightControl }) : snapshotInput;
+    assertErganiResultsCurrent(initialInput?.dailyResults);
+    assertErganiResultsCurrent(initialInput?.weeklyDailyResults);
+    let prepared = buildEmploymentPeriodFrozenSnapshot({ ...initialInput, scope });
+    if (!storage) assertFrozenSnapshotSize(mongoose.mongo.BSON.calculateObjectSize(prepared.snapshot));
+    if (verifyFinalizationBoundary) await verifyFinalizationBoundary(initialInput);
+    const dependenciesFingerprint = storage && snapshotDependenciesFingerprint(initialInput);
+    let staged;
+    if (storage) {
+        staged = await storage.stageEmploymentFrozenSnapshot({ connection: frozenModel.db, scope,
+            requestId: cleanRequestId, reason: cleanReason, snapshot: prepared.snapshot, onPart: scalableStorage.onPart });
+        await storage.readVerifiedSections(frozenModel.db, { ...scope, ...staged,
+            request_id: cleanRequestId, finalize_reason: cleanReason }, { collect: false });
+        const { snapshot, ...metadata } = prepared;
+        prepared = metadata;
+        initialInput = null;
+    }
+    const publish = () => transactionRunner(async dbSession => {
+        const existing = await readExisting(dbSession);
+        if (existing) return finalizationReplay(existing, scope, cleanReason);
+        const control = await periodControlModel.findOne(scope).session(dbSession).lean();
+        assertFinalizationAllowed(control, scope, now, requireMonthlyCalculation);
+        if (storage) {
+            if (String(control._id) !== String(preflightControl._id) || control.version !== preflightControl.version ||
+                control.write_fence_version !== preflightControl.write_fence_version ||
+                control.successful_calculation_version !== preflightControl.successful_calculation_version ||
+                control.last_successful_calculation_id !== preflightControl.last_successful_calculation_id) throw snapshotStale();
+            await require('./employeeHistoryPeriodSerializationService').claimPeriodModelCompany({ periodControlModel, scope, session: dbSession });
+        }
         if (control.historical_reconstruction_status === 'COMPLETED') {
             const currentFingerprints = await historicalFingerprintResolver({ scope, session: dbSession });
             if (!isHistoricalDependencyCurrent(control, currentFingerprints)) {
@@ -78,33 +147,39 @@ async function finalizeEmploymentPeriod({ session: userSession, scope: input, re
             }
         }
         const historicalReconstructionVersion = Number(control.historical_reconstruction_version || 0);
-        const existingVersion = await frozenModel.findOne({ ...scope,
-            historical_reconstruction_version: historicalReconstructionVersion }).session(dbSession).lean();
+        const versionQuery = frozenModel.findOne({ ...scope, historical_reconstruction_version: historicalReconstructionVersion });
+        if (storage) versionQuery.select('_id');
+        const existingVersion = await versionQuery.session(dbSession).lean();
         if (existingVersion) throw periodError('PERIOD_FROZEN_SNAPSHOT_VERSION_CONFLICT', 409,
             'Υπάρχει ήδη παγωμένο αποτέλεσμα για την ίδια έκδοση ιστορικής ανακατασκευής.');
         const baselineOrigin = control.historical_reconstruction_status === 'COMPLETED'
             ? 'HISTORICAL_RECONSTRUCTION_AFTER_DEADLINE' : 'NORMAL';
         let built = prepared;
         if (loadFreshSnapshotInput) {
-            const freshInput = await loadFreshSnapshotInput({ session: dbSession, scope });
-            assertErganiResultsCurrent(freshInput?.dailyResults);
-            assertErganiResultsCurrent(freshInput?.weeklyDailyResults);
-            built = buildEmploymentPeriodFrozenSnapshot({ ...freshInput, scope });
-            if (built.frozen_snapshot_fingerprint !== prepared.frozen_snapshot_fingerprint)
-                throw periodError('PERIOD_FINALIZE_SNAPSHOT_STALE', 409,
-                    'Η οριστικοποίηση σταμάτησε επειδή άλλαξαν τα αποτελέσματα ή τα στοιχεία της περιόδου. Δεν αποθηκεύτηκε οριστικοποίηση.\n1. Ανανεώστε τα αποτελέσματα της περιόδου.\n2. Ελέγξτε τα νέα στοιχεία και οριστικοποιήστε ξανά.\nΚωδικός αναφοράς: PERIOD_FINALIZE_SNAPSHOT_STALE.');
-            if (claimSnapshotInputs) await claimSnapshotInputs(freshInput, dbSession);
-        }
+            const freshInput = await loadFreshSnapshotInput({ session: dbSession, scope, control, verificationOnly: Boolean(storage) });
+            if (storage) {
+                if (snapshotDependenciesFingerprint(freshInput) !== dependenciesFingerprint) throw snapshotStale();
+            } else {
+                assertErganiResultsCurrent(freshInput?.dailyResults);
+                assertErganiResultsCurrent(freshInput?.weeklyDailyResults);
+                built = buildEmploymentPeriodFrozenSnapshot({ ...freshInput, scope });
+                if (built.frozen_snapshot_fingerprint !== prepared.frozen_snapshot_fingerprint) throw snapshotStale();
+            }
+            if (claimSnapshotInputs) await claimSnapshotInputs(freshInput, dbSession, { segmented: Boolean(storage) });
+        } else if (storage) throw snapshotStale();
+        if (storage) await storage.assertPublishedPartInventory(frozenModel.db,
+            { ...scope, ...staged, request_id: cleanRequestId, finalize_reason: cleanReason }, dbSession);
         let documents;
         try {
-            const frozenRecord = { ...scope, ...built, frozen_snapshot: built.snapshot,
+            const { snapshot, ...metadata } = built;
+            const frozenRecord = { ...scope, ...metadata, ...(storage ? staged : { frozen_snapshot: snapshot }),
                 finalized_at: now, finalized_by_user_id: by.user_id, finalized_by_user_name: by.user_name,
                 finalized_by_user_role: by.role, finalize_reason: cleanReason, request_id: cleanRequestId,
                 baseline_origin: baselineOrigin,
                 historical_reconstruction_version: historicalReconstructionVersion,
                 created_at: now };
             await referenceFence({ collectionName: 'Apasxoliseis_Period_Frozen_Snapshots',
-                documents: [frozenRecord], session: dbSession });
+                documents: [frozenRecord], session: dbSession, ...(storage ? { batch: true } : {}) });
             documents = await frozenModel.create([frozenRecord], { session: dbSession });
         } catch (error) {
             const scopeVersionConflict = error?.code === 11000 && (
@@ -116,6 +191,7 @@ async function finalizeEmploymentPeriod({ session: userSession, scope: input, re
         }
         const frozen = documents[0];
         const updated = await periodControlModel.findOneAndUpdate({ ...scope, status: 'LOCKED', version: control.version,
+            ...(storage && control.write_fence_version != null ? { write_fence_version: control.write_fence_version } : {}),
             active_calculation_id: mongoose.trusted({ $in: ['', null] }), frozen_snapshot_id: null }, { $set: {
             status: 'FINALIZED', frozen_snapshot_id: frozen._id,
             frozen_snapshot_fingerprint: built.frozen_snapshot_fingerprint, finalized_at: now,
@@ -131,6 +207,16 @@ async function finalizeEmploymentPeriod({ session: userSession, scope: input, re
                 historical_reconstruction_version: historicalReconstructionVersion }, occurred_at: now }], { session: dbSession });
         return { idempotent: false, snapshot: frozen, control: updated };
     });
+    try { return await publish(); }
+    catch (error) {
+        if (!storage || ![11000, 112].includes(error.code) && error.code !== 'PERIOD_CONTROL_STATE_CONFLICT' &&
+            error.code !== 'PERIOD_FROZEN_SNAPSHOT_VERSION_CONFLICT' && error.code !== 'PERIOD_FINALIZE_REQUIRES_LOCKED') throw error;
+        const winner = await readExisting(null);
+        if (!winner) throw error;
+        const replay = finalizationReplay(winner, scope, cleanReason);
+        if (winner.storage_manifest) await storage.readVerifiedSections(frozenModel.db, winner, { collect: false });
+        return replay;
+    }
 }
 
 async function linkEmploymentPeriodSubmission({ session: userSession, scope: input, reason, submissionId, now = new Date(),
@@ -219,12 +305,93 @@ function buildCorrectiveResult({ baselineSnapshot, correctedRows, correctedConte
     const correctedResult = { daily_results: correctedRows, deviations: correctedDeviations,
         ...(correctedContext?.weekly_settlements ? { weekly_settlements: correctedContext.weekly_settlements } : {}),
         ...(correctedContext?.economic_deferral ? { economic_deferral: correctedContext.economic_deferral } : {}) };
-    const correctedResultFingerprint = crypto.createHash('sha256').update(JSON.stringify(
-        require('./apasxoliseisPeriodFrozenSnapshotService').canonicalize(correctedResult))).digest('hex');
-    return Object.freeze({ corrected_context: correctedContext, corrected_result: correctedResult,
+    const correctedResultFingerprint = hashCanonical(correctedResult);
+    return withCorrectiveLoanEvidence({ corrected_context: correctedContext, corrected_result: correctedResult,
         corrective_delta: deltaResult.delta, corrective_delta_fingerprint: deltaResult.fingerprint,
         corrected_result_fingerprint: correctedResultFingerprint,
         ...correctionSubmissionCapability({ requiresNewSubmission, deadline, now, isPastDeadline }) });
+}
+
+// Borrowed facts have their own owner and never enter the locally calculated
+// daily rows or the monetary totals. Bind their evidence to both case hashes.
+function withCorrectiveLoanEvidence(result) {
+    const loans = result.corrected_context?.loan_transfer_corrections;
+    if (!loans?.length) return Object.freeze(result);
+    const loan_transfer_fingerprint = hashCanonical(loans);
+    const corrected_result = { ...result.corrected_result, loan_transfer_fingerprint };
+    const corrective_delta = { ...result.corrective_delta, loan_transfer_fingerprint };
+    return Object.freeze({ ...result, corrected_result, corrective_delta,
+        corrected_result_fingerprint: hashCanonical(corrected_result),
+        corrective_delta_fingerprint: hashCanonical(corrective_delta) });
+}
+
+function correctiveLoanPreviewFingerprint(binding) {
+    return crypto.createHmac('sha256', correctivePreviewSecret).update(hashCanonical(binding)).digest('hex');
+}
+
+function compareCorrectiveLoanFacts(before, after) {
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort().flatMap(field => {
+        const from = before[field] ?? null, to = after[field] ?? null;
+        if (from === to) return [];
+        return [{ field, before: from, after: to, difference: Number.isFinite(from) && Number.isFinite(to)
+            ? Number((to - from).toFixed(6)) : null }];
+    });
+}
+
+// Called only with server-verified published facts in the receipt transaction.
+async function saveCorrectiveLoanResult({ session: userSession, scope, correctiveCase, loanChanges, dbSession,
+    now = new Date(), correctiveModel = CorrectiveModel, frozenModel = FrozenModel, auditModel = LifecycleAuditModel }) {
+    const by = actor(userSession);
+    const baseline = await frozenModel.findOne({ ...scope, _id: correctiveCase.baseline_snapshot_reference,
+        frozen_snapshot_fingerprint: correctiveCase.baseline_fingerprint }).session(dbSession).lean();
+    if (!baseline?.frozen_snapshot || !baseline.storage_manifest &&
+        storedFrozenFingerprint(baseline.frozen_snapshot) !== correctiveCase.baseline_fingerprint)
+        throw periodError('CORRECTIVE_BASELINE_MISMATCH', 409, 'Δεν επιβεβαιώθηκε το παγωμένο αποτέλεσμα.');
+    const prior = await correctiveModel.findOne({ ...scope, _id: correctiveCase._id, status: 'ACTIVE',
+        result_version: correctiveCase.result_version }).session(dbSession).lean();
+    if (!prior) throw periodError('CORRECTIVE_CALCULATION_CONFLICT', 409, 'Η διορθωτική υπόθεση άλλαξε ταυτόχρονα.');
+    const loanKeys = new Set(loanChanges.map(({ target }) => `${target.employee_kodikos}|${target.date}`));
+    if (baseline.frozen_snapshot.daily_results.some(row => loanKeys.has(`${row.kodikos}|${dateKeyUtc(row.hmeromhnia)}`))) {
+        throw periodError('CORRECTIVE_LOAN_NATIVE_DAY_CONFLICT', 409, 'Η ίδια ημέρα υπάρχει ήδη στο παγωμένο αποτέλεσμα του προορισμού.');
+    }
+    const approvals = new Map((prior.corrected_context?.loan_transfer_corrections || []).map(item => [item.key, item]));
+    for (const change of loanChanges) {
+        const previous = approvals.get(change.key);
+        const before = previous?.before || change.before;
+        approvals.set(change.key, { ...change, before, before_evidence: previous?.before_evidence || change.before_evidence,
+            differences: compareCorrectiveLoanFacts(before, change.after) });
+    }
+    const loans = [...approvals.values()].sort((a, b) => a.key.localeCompare(b.key));
+    const cleanReason = 'Έγκριση διορθωτικών Απασχολήσεων από δανειζόμενη εταιρεία';
+    const current = prior.corrected_context?.economic_deferral || prior.corrected_result?.economic_deferral;
+    const economic_deferral = buildEconomicDeferral({
+        current: { obligations: (current?.obligations || []).filter(item => !item.details?.loan_transfer_key) },
+        incoming: loans.map(({ key, target, source }) => ({ loan_transfer_key: key,
+            employee_kodikos: target.employee_kodikos, date: target.date, source_case_id: source.case_id,
+            source_baseline_fingerprint: source.baseline, source_result_fingerprint: source.result,
+            source_period_start: source.period_start })), scope, caseId: prior.case_id,
+        baselineFingerprint: prior.baseline_fingerprint });
+    const correctedContext = { ...prior.corrected_context, loan_transfer_corrections: loans, economic_deferral };
+    const built = prior.corrected_result_fingerprint ? withCorrectiveLoanEvidence({ corrected_context: correctedContext,
+        corrected_result: { ...prior.corrected_result, economic_deferral }, corrective_delta: prior.corrective_delta,
+        requires_new_submission: prior.requires_new_submission, can_submit_correction: prior.can_submit_correction })
+        : buildCorrectiveResult({ baselineSnapshot: baseline.frozen_snapshot, correctedRows: baseline.frozen_snapshot.daily_results,
+            correctedContext, correctedDeviations: baseline.frozen_snapshot.deviations,
+            requiresNewSubmission: false, deadline: calculatePeriodDeadline(scope.period_end), now });
+    const persisted = baseline.storage_manifest ? require('./employmentCorrectiveSnapshotOverlayService')
+        .packCorrectiveResult(baseline, built) : built;
+    const updated = await correctiveModel.findOneAndUpdate({ ...scope, _id: prior._id, status: 'ACTIVE',
+        result_version: correctiveCase.result_version, baseline_fingerprint: correctiveCase.baseline_fingerprint },
+    { $set: { ...persisted, calculated_at: now, updated_at: now }, $inc: { result_version: 1 } },
+    { returnDocument: 'after', session: dbSession });
+    if (!updated) throw periodError('CORRECTIVE_CALCULATION_CONFLICT', 409, 'Η διορθωτική υπόθεση άλλαξε ταυτόχρονα.');
+    await auditModel.create([{ ...scope, event_type: 'CORRECTIVE_CALCULATION', actor_user_id: by.user_id,
+        actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason, reference_id: prior.case_id,
+        details: { corrected_result_fingerprint: built.corrected_result_fingerprint,
+            loan_transfer_changes: loanChanges, loan_transfer_fingerprint: built.corrected_result.loan_transfer_fingerprint },
+        occurred_at: now }], { session: dbSession });
+    return { case_id: prior.case_id, result_fingerprint: built.corrected_result_fingerprint,
+        loan_transfer_fingerprint: built.corrected_result.loan_transfer_fingerprint };
 }
 
 async function saveCorrectiveResult({ session: userSession, scope: input, caseId, reason,
@@ -284,6 +451,9 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             ...calculationSnapshot.policy_context, corrective_previous_period_policy: boundaryPolicy } };
         const reconstructed = reconstructCorrectedHistoricalResult({ baselineSnapshot: calculationSnapshot,
             commands: normalizedCommands, runAuthoritativeWeek, runAuthoritativeDailySlice });
+        if (correctiveCase.corrected_context?.loan_transfer_corrections?.length) {
+            reconstructed.correctedContext.loan_transfer_corrections = correctiveCase.corrected_context.loan_transfer_corrections;
+        }
         reconstructed.correctedContext.economic_deferral = buildEconomicDeferral({
             current: correctiveCase.corrected_context?.economic_deferral || correctiveCase.corrected_result?.economic_deferral, incoming,
             outgoing: reconstructed.correctedContext.weekly_settlements, scope, caseId,
@@ -357,9 +527,11 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
                     '1. Εκτελέστε νέα προεπισκόπηση ΠΡΙΝ/ΜΕΤΑ. 2. Εγκρίνετε τις διαφορές που εμφανίζονται. ' +
                     'Δεν αποθηκεύτηκε καμία αλλαγή. Κωδικός αναφοράς: CORRECTIVE_PREVIEW_CONFIRMATION_REQUIRED.');
         }
+        const persisted = baseline.storage_manifest ? require('./employmentCorrectiveSnapshotOverlayService')
+            .packCorrectiveResult(baseline, built) : built;
         const updated = await correctiveModel.findOneAndUpdate({ ...scope, case_id: caseId, status: 'ACTIVE',
             result_version: Number(correctiveCase.result_version || 0) },
-            { $set: { ...built, calculated_at: now, updated_at: now,
+            { $set: { ...persisted, calculated_at: now, updated_at: now,
                 last_calculation_request_id: cleanRequestId,
                 last_calculation_command_fingerprint: calculationCommandFingerprint },
             $inc: { result_version: 1 } }, { new: true, session: dbSession });
@@ -376,6 +548,10 @@ async function saveCorrectiveResult({ session: userSession, scope: input, caseId
             actor_user_name: by.user_name, actor_user_role: by.role, reason: cleanReason, reference_id: caseId,
             details: { requires_new_submission: built.requires_new_submission,
                 can_submit_correction: built.can_submit_correction }, occurred_at: now }], { session: dbSession, ordered: true });
+        if (baseline.storage_manifest) {
+            if (typeof updated.$__setValue === 'function') updated.$__setValue('corrected_result', built.corrected_result);
+            else updated.corrected_result = built.corrected_result;
+        }
         return { record: updated, idempotent: false };
     });
 }
@@ -401,4 +577,5 @@ async function closeCorrectiveCase({ session: userSession, scope: input, caseId,
 
 module.exports = { athensDateKey, submissionTimeliness, authoritativeSubmissionPeriod, finalizeEmploymentPeriod,
     linkEmploymentPeriodSubmission, openCorrectiveCase, buildCorrectiveResult,
-    saveCorrectiveResult, closeCorrectiveCase };
+    saveCorrectiveResult, closeCorrectiveCase, correctiveLoanPreviewFingerprint, compareCorrectiveLoanFacts,
+    saveCorrectiveLoanResult };

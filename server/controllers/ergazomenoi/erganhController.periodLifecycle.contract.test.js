@@ -24,10 +24,12 @@ for (const duplicatedRule of ['ordinal < 480', 'ordinal < 540', 'ordinal < 720',
 assert.match(controller, /closeEmploymentReviewCorrectiveCase[\s\S]*closeCorrectiveCase/);
 assert.match(controller, /generateWTOApologistiko[\s\S]*xmlType:\s*'wto_variable_apologistiko'[\s\S]*isPermanent:\s*false/);
 assert.ok(!/submitWTOWeekToErganh[\s\S]*employment_period_start/.test(controller));
-assert.match(controller, /finalizeEmploymentReviewPeriod[\s\S]*loadEmploymentPeriodFrozenSnapshotInput[\s\S]*finalizeEmploymentPeriod/);
+const finalize = controller.slice(controller.indexOf('static finalizeEmploymentReviewPeriod'),
+    controller.indexOf('static previewWtoDailySubmissionRevision'));
+assert.match(finalize, /await finalizeEmploymentPeriod\(\{[\s\S]*requireMonthlyCalculation: true[\s\S]*loadSnapshotInput: async \(\{ control \}\) => \{\s*await assertIncrementalMonthlyRevision\(scope, control, null\);\s*return loadEmploymentPeriodFrozenSnapshotInput\(req, scope, null, \{ segmented: true \}\);/);
 assert.match(controller, /async function loadStoredFinalizedReview[\s\S]*stored_status !== 'FINALIZED'[\s\S]*projectStoredFrozenReview/);
-assert.match(controller, /getProdhlomenaOrariaForReview[\s\S]*loadStoredFinalizedReview\(req\)[\s\S]*storedRead\?\.projection/);
-assert.match(controller, /async function getReviewRowsForExport[\s\S]*loadStoredFinalizedReview\(req\)[\s\S]*return storedRead.projection.rows/);
+assert.match(controller, /const storedRead = await timeReviewRead\(req, 'review_initial_period_gate', \(\) => loadStoredFinalizedReview\(req, req\.query, \{ deferValidation: true \}\)\);\s*presentationPeriodState = storedRead\?\.state \|\| null;\s*if \(storedRead\?\.projection\)/);
+assert.match(controller, /async function getReviewRowsForExport[\s\S]*const storedRead = await loadStoredFinalizedReview\(req, groupOptions \? req\.query : \{ \.\.\.req\.query, employee_limit: undefined \}\);\s*if \(storedRead\?\.projection\) return storedRead\.projection\.rows;/);
 assert.ok(!/apologistiko_biblio[\s\S]{0,100}(submission|FINALIZED|corrective)/i.test(controller));
 for (const label of ['Οριστικοποιημένη περίοδος', 'Ημερομηνία οριστικοποίησης', 'Υποβολή', 'Πρωτόκολλο',
     'Εμπρόθεσμη', 'Εκπρόθεσμη', 'Άνοιγμα διορθωτικής μισθοδοσίας', 'Διορθωτική μισθοδοσία σε εξέλιξη',
@@ -42,6 +44,6 @@ assert.ok(browser.includes("FINALIZED: 'Οριστικοποιημένη περ�
 assert.ok(!browser.includes("textContent = state?.frozen_snapshot_fingerprint"));
 assert.match(browser, /payload\.finalized !== true[\s\S]*fetchScenarioClassifications/);
 assert.match(browser, /if \(payload\.finalized !== true\) \{[\s\S]*Promise\.allSettled/);
-assert.match(controller, /loadFreshSnapshotInput: \({ session }\) => loadEmploymentPeriodFrozenSnapshotInput\(req, scope, session\)/);
-assert.match(controller, /claimSnapshotInputs:[\s\S]*claimEmploymentPeriodFrozenSnapshotInputs/);
+assert.match(finalize, /loadFreshSnapshotInput: async \(\{ session, control, verificationOnly \}\) => \{\s*await assertIncrementalMonthlyRevision\(scope, control, session\);\s*return loadEmploymentPeriodFrozenSnapshotInput\(req, scope, session, \{ segmented: true, verificationOnly \}\);/);
+assert.match(finalize, /claimSnapshotInputs: claimEmploymentPeriodFrozenSnapshotInputs/);
 console.log('employment period lifecycle controller/UI contracts: PASS');

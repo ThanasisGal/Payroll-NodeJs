@@ -1,6 +1,14 @@
+const { employeeGroupOptions, employeeReviewGroupOptions, selectEmployeeGroup, selectLiveReviewGroup, restrictEmployeeCodes,
+    workerBatchSize, groupError } = require('../../services/ergazomenoi/employmentEmployeePaginationService');
 const { providerLogFields } = require('../../services/ergazomenoi/employeeExternalRecoveryEvidence');
 const { readOperationalHistory } = require('../../services/ergazomenoi/employeeHistoryOperationalReadService');
 const { assertErganiResultsCurrent, assertErganiScopeCurrent, pendingResultResponse, readErganiSourceRevision, assertErganiRevisionMatches } = require('../../services/ergazomenoi/erganiResultFreshnessService');
+const { athensBusinessDate, validateInterimRange, interimError, interimWeekKey, earlierCalendarDay, interimFrozenRevision,
+    monthlyCalculationReady, allowFullMonthInterim } =
+    require('../../services/ergazomenoi/employmentInterimScopeService');
+const { assertMonthlyCoverage, loadIncrementalScope, currentProjection, sourceChangedError } = require('../../services/ergazomenoi/employmentIncrementalScopeService');
+const { sourceFingerprint, reviewEvidence, staleReviewError, needsDecisionReview, interimCalculationRowModel } =
+    require('../../services/ergazomenoi/employmentInterimReviewService');
 const { setScheduleDownloadStage, sendScheduleDownloadFailure, scheduleDownloadFailureCode,
     recordScheduleDownload } = require('../../utils/erganh/scheduleDownloadDiagnostics');
 const { resolveFinalWtoDailySubmittedDocument } = require('../../services/ergazomenoi/wtoDailyFinalSubmittedDocumentService');
@@ -250,6 +258,7 @@ const {
 const {
     buildPostDepartureExclusionDescriptors,
     isDateWithinEmploymentPeriod,
+    isDateWithinEmploymentReviewPeriod,
     assertEmploymentReviewDateOwned,
     isWeekFullyWithinEmploymentPeriod,
     restrictBoundaryContextToPeriodEmployees,
@@ -1494,6 +1503,26 @@ async function combinedReviewPeriodControl(req) {
     return payload;
 }
 
+const preparedPolicySearch = Symbol('preparedPolicySearch');
+
+async function readSearchPolicyPresentation(req, stateRead, context) {
+    const state = await stateRead;
+    if (state?.stored_status !== 'OPEN' || !state.has_authoritative_calculation_result ||
+        state.effective_mode === 'HISTORICAL_RECONSTRUCTION_STALE') return undefined;
+    const policyRequest = Object.create(req);
+    Object.defineProperty(policyRequest, 'query', { value: {
+        apo_hmeromhnia: req.query.apo_hmeromhnia, eos_hmeromhnia: req.query.eos_hmeromhnia,
+        ypokatasthma: req.query.ypokatasthma, kodikos: req.query.kodikos
+    } });
+    policyRequest[preparedPolicySearch] = context;
+    let payload;
+    await timeReviewRead(req, 'review_policy_preview', () => erganhController.getProdhlomenaOrariaPolicyPreview(policyRequest, {
+        status() { return this; },
+        json(value) { payload = value; return value; }
+    }));
+    return payload;
+}
+
 function beginReviewReadDiagnostics(req, res) {
     if (process.env.NODE_ENV === 'production' || typeof res.setHeader !== 'function') return;
     const started = performance.now();
@@ -1569,6 +1598,8 @@ async function readPresentationPeriodControl(req, options) {
 // Only live, unfiltered boundary contexts with the exact same scope are shared.
 // BSON preserves ObjectId/Date values through the bounded cache's value cloning.
 async function readPresentationBoundaryContext(req, options) {
+    if (options.employeeCodes) return loadWtoDailyDeferredBoundaryContext({ ...options, reviewReadOnly: true,
+        measureRead: (name, work) => timeReviewRead(req, `review_${name}`, work) });
     const load = () => loadWtoDailyDeferredBoundaryContext(options);
     if (req.method !== 'GET' || ![
         '/api/prodhlomena-oraria/review',
@@ -1582,7 +1613,7 @@ async function readPresentationBoundaryContext(req, options) {
     const key = JSON.stringify(['boundary', req.session.userId, req.session.userRole,
         req.session.userStatus, options.scope.team, String(options.scope.company_kod),
         options.scope.ypokatasthma, new Date(options.scope.period_start).toISOString(),
-        new Date(options.scope.period_end).toISOString(), Boolean(options.batchReads)]);
+        new Date(options.scope.period_end).toISOString(), Boolean(options.batchReads), options.employeeCodes]);
     const packed = await cache.getOrLoad(key, async () => {
         const context = await loadWtoDailyDeferredBoundaryContext({
             ...options, batchReads: true, requestReadCache: cache,
@@ -1680,13 +1711,11 @@ async function assertActiveEmploymentReviewPeriodPresentationReadable(
     return { scope, state };
 }
 
-async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = null) {
+async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = null, { segmented = false, verificationOnly = false } = {}) {
     const range = { $gte: asDateOnlyUtc(scope.period_start), $lte: asDateOnlyUtc(scope.period_end, true) };
-    const weeklyRange = { $gte: startOfWeekMondayUtc(scope.period_start),
-        $lte: endOfWeekSundayUtc(scope.period_end) };
+    const weeklyRange = { $gte: startOfWeekMondayUtc(scope.period_start), $lte: range.$lte };
     const base = { team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma };
     const loads = [
-        () => ProdhlomenaOrariaModel.find({ ...base, hmeromhnia: mongoose.trusted(range) }).sort({ kodikos: 1, hmeromhnia: 1 }).session(dbSession).lean(),
         () => ProdhlomenaOrariaModel.find({ ...base, hmeromhnia: mongoose.trusted(weeklyRange) }).sort({ kodikos: 1, hmeromhnia: 1 }).session(dbSession).lean(),
         () => ErgazomenoiModel.find(finalizedEmployeeFilter(base)).select(temporalProfile.profileSelect('kodikos afm eponymo onoma hmeromhnia_proslhpshs hmeromhnia_apoxorhshs aa_eggrafhs hmeres_ergasias_ebdomadas ores_ergasias_ebdomadas mo_oron_hmerhsias_ergasias kathestos_apasxolhshs typos_apasxolhshs typos_ebdomadas typos_ergazomenon eidikh_kathgoria_ergazomenoy eidikh_periptosh dialleima_entos_ektos_orarioy dialleima_se_lepta evelikth_proselefsh plhrhs_apasxolhsh pliris_apasxolhsh merikh_apasxolhsh pososto_prosayxhshs_6hs_hmeras nomimoHmeromisthio nomimoOromisthio pragmatikoHmeromisthio pragmatikoOromisthio afora_daneismo_ergazomenoy typos_ergodoth_daneismoy hmnia_enarxhs_daneismoy hmnia_lhxhs_daneismoy afm_daneizomenoy_ergodoth kodikos_ergazomenoy_alloy_ergodoth')).session(dbSession).lean(),
         () => ProdhlomenaOrariaDeviationsModel.find({ ...base, period_apo: asDateOnlyUtc(scope.period_start), period_eos: asDateOnlyUtc(scope.period_end, true) }).sort({ kodikos: 1, week_apo: 1 }).session(dbSession).lean(),
@@ -1704,10 +1733,17 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
     const loaded = [];
     if (dbSession) { for (const read of loads) loaded.push(await read()); }
     else loaded.push(...await Promise.all(loads.map(read => read())));
-    const [dailyResults, weeklyDailyResults, employees, deviations, canonicalDecisions, appliedRepoTransfers,
+    const [allWeeklyDailyResults, employees, deviations, canonicalDecisions, appliedRepoTransfers,
         payrollResults, payrollPhaseFacts, policyRules, companySettings] = loaded;
-    assertErganiResultsCurrent(dailyResults);
+    const ownershipByCode = new Map(employees.map(employee => [String(employee.kodikos), employee]));
+    const weeklyDailyResults = allWeeklyDailyResults.filter(row => {
+        const employee = ownershipByCode.get(String(row.kodikos));
+        return employee?.afora_daneismo_ergazomenoy !== true || isDateWithinEmploymentReviewPeriod(row.hmeromhnia, employee);
+    });
     assertErganiResultsCurrent(weeklyDailyResults);
+    const inCurrentMonth = row => new Date(row.hmeromhnia) >= range.$gte;
+    if (!segmented) require('../../services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService')
+        .assertFrozenSnapshotCompensationFits(weeklyDailyResults.filter(inCurrentMonth), weeklyDailyResults);
     const employeeByCode = new Map(employees.map((employee) => [String(employee.kodikos || ''), employee]));
     const historyRows = weeklyDailyResults.length ? await readOperationalHistory(IstorikoProslhpseonAllagonModel.find({
         team: scope.team, company_kod: scope.company_kod,
@@ -1781,8 +1817,8 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
             sixth_day_hours: sixthHours,
             sixth_seventh_classification: sixthHours > 0 ? 'SIXTH' : '' };
     };
-    const frozenDailyResults = dailyResults.map(decorateFrozenRow);
-    const frozenWeeklyRows = weeklyDailyResults.map(decorateFrozenRow);
+    const frozenWeeklyRows = verificationOnly ? [] : weeklyDailyResults.map(decorateFrozenRow);
+    const frozenDailyResults = frozenWeeklyRows.filter(inCurrentMonth);
     const frozenHolidayContext = await buildNoCardsDisplayContext({ team: scope.team,
         companyId: scope.company_kod, companyKodikos: req.session.companyKodikos,
         etos: req.session.yearInUse, periodStart: weeklyRange.$gte,
@@ -1809,6 +1845,17 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
         [ErgazomenoiModel, [...borrowedProfileContexts.values()].map(context => context.borrowingEmployee).filter(Boolean)],
         [IstorikoProslhpseonAllagonModel, [...borrowedProfileContexts.values()].flatMap(context => context.borrowingHistory || [])]
     ];
+    if (segmented && weeklyRange.$gte < range.$gte) {
+        const leadingWeek = { ...base, week_start: weeklyRange.$gte, week_end: asDateOnlyUtc(endOfWeekSundayUtc(weeklyRange.$gte)) };
+        const [decisions, workflows] = [
+            await ApasxoliseisWeeklyRepoTransferDecisionModel.find(leadingWeek).session(dbSession).lean(),
+            await ApasxoliseisWeeklyHrWorkflowStateModel.find(leadingWeek)
+                .select('employee_id employee_kodikos week_start week_end').session(dbSession).lean()
+        ];
+        writeDependencies.push([ApasxoliseisWeeklyRepoTransferDecisionModel, decisions],
+            [ApasxoliseisWeeklyHrWorkflowStateModel, workflows]);
+    }
+    if (verificationOnly) return { writeDependencies };
     return { writeDependencies, dailyResults: frozenDailyResults, weeklyDailyResults: frozenWeeklyRows,
         profileHistory: historyRows, calendarFacts, employees, deviations, canonicalDecisions, appliedRepoTransfers,
         appliedTransferProtection: { executions: appliedRepoTransfers.map((execution) => ({
@@ -1824,7 +1871,30 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
 // Snapshot reads alone cannot detect an input changed after snapshot creation.
 // Keep write intent on exactly the documents loaded for this finalization,
 // restoring the existing version and its BSON type in this same transaction.
-async function claimEmploymentPeriodFrozenSnapshotInputs(input, session) {
+async function claimEmploymentPeriodFrozenSnapshotInputs(input, session, { segmented = false } = {}) {
+    if (segmented) {
+        // Daily writers hold the locked period's write fence. Keep write intent
+        // on the calendar, terms and other reference data independently of it.
+        const groups = new Map();
+        for (const [model, rows] of input.writeDependencies) {
+            if (model === ProdhlomenaOrariaModel) continue;
+            if (!groups.has(model)) groups.set(model, new Map());
+            for (const row of rows) groups.get(model).set(String(row._id), row._id);
+        }
+        const field = '__employment_snapshot_publication_claim';
+        for (const [model, ids] of groups) for (const chunk of chunkArray([...ids.values()], 500)) {
+            const identity = { _id: { $in: chunk } };
+            const claimed = await model.collection.updateMany({ ...identity, [field]: { $exists: false } },
+                { $set: { [field]: true } }, { session });
+            const restored = await model.collection.updateMany({ ...identity, [field]: true },
+                { $unset: { [field]: 1 } }, { session });
+            if (claimed.matchedCount !== chunk.length || restored.matchedCount !== chunk.length)
+                throw Object.assign(new Error('Η οριστικοποίηση σταμάτησε επειδή άλλαξε ένα από τα τεκμήρια της περιόδου. Δεν αποθηκεύτηκε οριστικοποίηση. '
+                    + '1. Ανανεώστε τα στοιχεία. 2. Ελέγξτε την περίοδο και επαναλάβετε την οριστικοποίηση. '
+                    + 'Κωδικός αναφοράς: PERIOD_FINALIZE_SNAPSHOT_STALE.'), { code: 'PERIOD_FINALIZE_SNAPSHOT_STALE', statusCode: 409 });
+        }
+        return;
+    }
     const seen = new Set();
     for (const [model, rows] of input.writeDependencies) for (const row of rows) {
         const key = model.collection.name + ':' + row._id;
@@ -2238,7 +2308,8 @@ async function buildAtomicRepoTransferPolicyPreviewProjection({
     holidayContextResolved,
     reusableApprovals = [],
     includeContextGroups = false,
-    sameRunDailyCalculatedRowIds = new Set()
+    sameRunDailyCalculatedRowIds = new Set(),
+    deferFollowingMonth = false
 }) {
     const rangeDiagnostic = getAtomicPeriodRangeDiagnostic({
         periodStart: requestedPeriodStart,
@@ -2258,7 +2329,7 @@ async function buildAtomicRepoTransferPolicyPreviewProjection({
     }
 
     const analysisPeriodStart = startOfWeekMondayUtc(requestedPeriodStart);
-    const analysisPeriodEnd = endOfWeekSundayUtc(requestedPeriodEnd);
+    const analysisPeriodEnd = deferFollowingMonth ? requestedPeriodEnd : endOfWeekSundayUtc(requestedPeriodEnd);
     const atomicReadFilter = {
         ...fullPeriodFilter,
         hmeromhnia: mongoose.trusted({
@@ -2463,7 +2534,11 @@ async function runWeeklyRepoPostCheck({
     effectiveHolidayContextProvider = null,
     periodControlScope = null,
     calculationId = null,
-    transactionEvidence = null
+    transactionEvidence = null,
+    interim = null,
+    deferFollowingMonth = false,
+    promotedWeeks = null,
+    respectLoanOwnership = false
 }) {
     const result = {
         recordsChecked: 0,
@@ -2478,8 +2553,8 @@ async function runWeeklyRepoPostCheck({
 
     const periodStart = clampDateStartUtc(apoDate);
     const periodEnd = clampDateEndUtc(eosDate);
-    const naturalContextStart = startOfWeekMondayUtc(periodStart);
-    const naturalContextEnd = endOfWeekSundayUtc(periodEnd);
+    const naturalContextStart = interim ? periodStart : startOfWeekMondayUtc(periodStart);
+    const naturalContextEnd = interim || deferFollowingMonth ? periodEnd : endOfWeekSundayUtc(periodEnd);
 
     const employeeQuery = {
         team: sessionTeam,
@@ -2503,6 +2578,8 @@ async function runWeeklyRepoPostCheck({
     if (selectedYpokatasthma) {
         employeeQuery.ypokatasthma = selectedYpokatasthma;
     }
+
+    if (interim?.selectedCodes) employeeQuery.kodikos = mongoose.trusted({ $in: interim.selectedCodes });
 
     const employees = await ErgazomenoiModel.find(finalizedEmployeeFilter(employeeQuery))
         .select(temporalProfile.profileSelect(
@@ -2615,6 +2692,8 @@ async function runWeeklyRepoPostCheck({
         postCheckRowsQuery.ypokatasthma = selectedYpokatasthma;
     }
 
+    if (interim?.selectedIds) postCheckRowsQuery._id = mongoose.trusted({ $in: [...interim.selectedIds] });
+
     const loadedRows = await ProdhlomenaOrariaModel.find(postCheckRowsQuery)
         .select(
             'team company_kod kodikos hmeromhnia kathgoria_ergasias kathgoria_ergasias_apologistika repo repo_apologistika ' +
@@ -2635,23 +2714,30 @@ async function runWeeklyRepoPostCheck({
         .sort({ kodikos: 1, hmeromhnia: 1 })
         .lean();
 
-    const weeklyContextRows = loadedRows.filter((row) => {
+    const calculatedRows = interim ? loadedRows.map(row => ({ ...row, ...interim.dailyUpdates.get(String(row._id)) })) : loadedRows;
+    const eligibleContextRows = calculatedRows.filter((row) => {
         const employee = employeesByKodikos.get(String(row.kodikos || ''));
         return employee
-            ? isDateWithinEmploymentPeriod(row.hmeromhnia, employee)
+            ? (respectLoanOwnership ? isDateWithinEmploymentReviewPeriod : isDateWithinEmploymentPeriod)(row.hmeromhnia, employee)
             : false;
     });
 
-    const rows = weeklyContextRows.filter((row) => {
+    const rows = eligibleContextRows.filter((row) => {
         const rowDate = clampDateStartUtc(row.hmeromhnia).getTime();
         return rowDate >= periodStart.getTime() && rowDate <= periodEnd.getTime();
     });
+    const weeklyContextRows = interim ? [...eligibleContextRows, ...interim.frozenContext]
+        .filter(row => interim.weeks.get(interimWeekKey(row)) === 'COMPLETE')
+        : deferFollowingMonth ? eligibleContextRows.filter(row => endOfWeekSundayUtc(row.hmeromhnia) <= periodEnd)
+            : eligibleContextRows;
 
     const postCheckArgiesDateSet = new Set(
         weeklyContextRows
             .filter((row) => row.argia === true || row.argia_apologistika === true)
             .map((row) => dateKeyUtc(row.hmeromhnia))
     );
+
+    for (const date of interim?.collectiveHolidays || []) postCheckArgiesDateSet.add(date);
 
     result.recordsChecked = rows.length;
 
@@ -2715,7 +2801,7 @@ async function runWeeklyRepoPostCheck({
         return resolution;
     };
 
-    const writePlan = buildWeeklyRepoPostCheckWritePlan({
+    const planInput = {
         sessionTeam,
         companyId,
         apoDate,
@@ -2733,13 +2819,38 @@ async function runWeeklyRepoPostCheck({
         appliedProtectionReasonsByWeek,
         canonicalDecisionsByWeek,
         sameRunDailyCalculatedRowIds,
-        resolveProfileForDate: (input) =>
-            resolvePostCheckHoliday(input).effectiveProfile,
-        resolveHolidayContextForDate: (input) =>
-            resolvePostCheckHoliday(input).holidayContext,
+        resolveProfileForDate: (input) => resolvePostCheckHoliday(input).effectiveProfile,
+        resolveHolidayContextForDate: (input) => resolvePostCheckHoliday(input).holidayContext,
         buildWeeklyIllegalOvertimeUpdate
-    });
+    };
+    const writePlan = promotedWeeks ? buildRemainingWeeklyPlans(planInput, promotedWeeks)
+        : buildWeeklyRepoPostCheckWritePlan(planInput);
     const bulkOps = writePlan.bulkOps;
+    if (interim) {
+        const interimUpdates = new Map(bulkOps.map(({ updateOne }) =>
+            [String(updateOne.filter._id), updateOne.update.$set]));
+        const unresolved = new Set([...writePlan.deviations, ...writePlan.diagnostics].map(item =>
+            `${item.kodikos || item.employee_kodikos}|${item.weekStart || item.week_start}`));
+        const cleanWeeks = new Set(rows.filter(row => interimUpdates.get(String(row._id))
+            ?.compensation_breakdown_apologistika).map(interimWeekKey));
+        for (const row of rows) if (!interimUpdates.get(String(row._id))?.compensation_breakdown_apologistika)
+            cleanWeeks.delete(interimWeekKey(row));
+        for (const week of unresolved) cleanWeeks.delete(week);
+        return { ...result, interimUpdates, cleanWeeks };
+    }
+    if (deferFollowingMonth) {
+        const trailingWeek = startOfWeekMondayUtc(periodEnd);
+        const affected = new Set(rows.filter(row => new Date(row.hmeromhnia) >= trailingWeek)
+            .map(row => String(row._id)));
+        for (const { updateOne } of bulkOps) {
+            const breakdown = updateOne.update.$set.compensation_breakdown_apologistika;
+            if (breakdown && affected.has(String(updateOne.filter._id))) {
+                updateOne.update.$set.compensation_breakdown_apologistika = { ...breakdown,
+                    weekly_settlement: { status: 'PENDING', amount: null,
+                        target_month: dateKeyUtc(endOfWeekSundayUtc(periodEnd)).slice(0, 7) } };
+            }
+        }
+    }
     result.deviations = writePlan.deviations;
     result.compensationBreakdowns = writePlan.compensationBreakdowns;
     const CHUNK_SIZE = 1000;
@@ -2822,6 +2933,45 @@ async function runWeeklyRepoPostCheck({
     result.deviationsSaved = result.deviations.length;
 
     return result;
+}
+
+// Feed the original post-check only the employee/weeks still requiring calculation.
+// A promoted week has seven verified results and no deviation to replace.
+function buildRemainingWeeklyPlans(input, promotedWeeks) {
+    const { apoDate, eosDate, employees, rows, weeklyContextRows } = input;
+    const indexedRows = new Map();
+    const indexedContext = new Map();
+    for (const [collection, index] of [[rows, indexedRows], [weeklyContextRows, indexedContext]]) {
+        for (const row of collection) {
+            const week = getWeekKeyMonday(row.hmeromhnia);
+            if (!index.has(week)) index.set(week, []);
+            index.get(week).push(row);
+        }
+    }
+    const combined = { bulkOps: [], deviations: [], compensationBreakdowns: {
+        ready: 0, needsHrDecision: 0, daysWithRejectedCompanyRule: 0 } };
+    for (let monday = startOfWeekMondayUtc(apoDate); monday <= eosDate; monday = addDaysUtc(monday, 7)) {
+        const week = dateKeyUtc(monday);
+        const sunday = asDateOnlyUtc(endOfWeekSundayUtc(monday), true);
+        const selected = row => !promotedWeeks.has(`${row.kodikos}|${week}`);
+        const weekRows = indexedRows.get(week) || [];
+        const remaining = buildWeeklyRepoPostCheckWritePlan({ ...input,
+            apoDate: monday < apoDate ? apoDate : monday, eosDate: sunday > eosDate ? eosDate : sunday,
+            employees: employees.filter(selected), rows: weekRows.filter(selected),
+            weeklyContextRows: (indexedContext.get(week) || []).filter(selected) });
+        for (const operation of remaining.bulkOps) combined.bulkOps.push(operation);
+        for (const deviation of remaining.deviations) combined.deviations.push({ ...deviation,
+            period_apo: asDateOnlyUtc(apoDate), period_eos: asDateOnlyUtc(eosDate, true) });
+        for (const field of Object.keys(combined.compensationBreakdowns))
+            combined.compensationBreakdowns[field] += remaining.compensationBreakdowns[field];
+        for (const row of weekRows) if (!selected(row)) {
+            if (row.compensation_breakdown_apologistika?.status === 'READY') combined.compensationBreakdowns.ready++;
+            else combined.compensationBreakdowns.needsHrDecision++;
+            if (row.compensation_breakdown_apologistika?.warnings?.some(warning => String(warning).startsWith('REJECTED_')))
+                combined.compensationBreakdowns.daysWithRejectedCompanyRule++;
+        }
+    }
+    return combined;
 }
 
 // Shared by the production post-check and the narrow MongoDB concurrency seam.
@@ -4721,6 +4871,146 @@ function addReviewTotals(t, row) {
     t.sixthDayHours += reviewNum(row.policy?.sixthDayHours);
     t.paranomiYperoria += reviewParanomiYperoriaTotal(row);
 }
+function buildEmploymentReviewSearchFilter(req) {
+    const { userTeam: sessionTeam, companyInUse: companyId } = req.session;
+    const { apo_hmeromhnia, eos_hmeromhnia, ypokatasthma, kodikos,
+        only_apologistiko, only_nyxta, only_argia, only_yperergasia } = req.query;
+    const filter = {
+        team: sessionTeam,
+        company_kod: companyId
+    };
+
+    if (apo_hmeromhnia && eos_hmeromhnia) {
+        filter.hmeromhnia = mongoose.trusted({
+            $gte: new Date(`${apo_hmeromhnia}T00:00:00.000Z`),
+            $lte: new Date(`${eos_hmeromhnia}T23:59:59.999Z`)
+        });
+    }
+
+    if (ypokatasthma && String(ypokatasthma).trim() !== '') {
+        filter.ypokatasthma = String(ypokatasthma).trim().padStart(4, '0');
+    }
+
+    if (kodikos && String(kodikos).trim() !== '') {
+        filter.kodikos = String(kodikos).trim();
+    }
+
+    const andFilters = [];
+
+    if (only_apologistiko === 'true') {
+        andFilters.push({ apologistiko_biblio: true });
+    }
+
+    if (only_nyxta === 'true') {
+        andFilters.push({
+            $or: [
+                { ores_nyxtas_apologistika: mongoose.trusted({ $gt: 0 }) },
+                { ores_yperergasias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 }) },
+                {
+                    ores_nominhs_yperorias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 })
+                },
+                {
+                    ores_paranomhs_yperorias_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                }
+            ]
+        });
+    }
+
+    if (only_argia === 'true') {
+        andFilters.push({
+            $or: [
+                { argia: true },
+                { kyriakes_apologistika: true },
+                { ores_argion_prosayxhsh_apologistika: mongoose.trusted({ $gt: 0 }) },
+                { ores_argion_ergasia_apologistika: mongoose.trusted({ $gt: 0 }) },
+                { ores_yperergasias_argion_apologistika: mongoose.trusted({ $gt: 0 }) },
+                {
+                    ores_yperergasias_argion_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                {
+                    ores_nominhs_yperorias_argion_apologistika: mongoose.trusted({ $gt: 0 })
+                },
+                {
+                    ores_nominhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                {
+                    ores_paranomhs_yperorias_argion_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                {
+                    ores_paranomhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                }
+            ]
+        });
+    }
+
+    if (only_yperergasia === 'true') {
+        andFilters.push({
+            $or: [
+                { ores_prostheths_ergasias_apologistika: mongoose.trusted({ $gt: 0 }) },
+                { ores_yperergasias_apologistika: mongoose.trusted({ $gt: 0 }) },
+                { ores_yperergasias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 }) },
+                { ores_yperergasias_argion_apologistika: mongoose.trusted({ $gt: 0 }) },
+                {
+                    ores_yperergasias_argion_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                { ores_nominhs_yperorias_apologistika: mongoose.trusted({ $gt: 0 }) },
+                {
+                    ores_nominhs_yperorias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 })
+                },
+                {
+                    ores_nominhs_yperorias_argion_apologistika: mongoose.trusted({ $gt: 0 })
+                },
+                {
+                    ores_nominhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                { ores_paranomhs_yperorias_apologistika: mongoose.trusted({ $gt: 0 }) },
+                {
+                    ores_paranomhs_yperorias_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                {
+                    ores_paranomhs_yperorias_argion_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                },
+                {
+                    ores_paranomhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
+                        $gt: 0
+                    })
+                }
+            ]
+        });
+    }
+
+    if (andFilters.length > 0) {
+        filter.$and = mongoose.trusted(andFilters);
+    }
+
+    return filter;
+}
+
+async function loadEmploymentReviewEmployeeGroup(req) {
+    const options = employeeGroupOptions(req.query);
+    if (!options) return null;
+    return selectLiveReviewGroup(ProdhlomenaOrariaModel, buildEmploymentReviewSearchFilter(req), options,
+        { employeeModel: ErgazomenoiModel });
+}
+
 function buildProdhlomenaReviewFilter(req) {
     const filter = { team: req.session.userTeam, company_kod: req.session.companyInUse };
     const {
@@ -4805,10 +5095,10 @@ async function applyEmploymentDepartureScopeToFilters({
     team,
     companyId,
     ypokatasthma = '',
-    kodikos = ''
+    kodikos = '', employeeCodes = null
 }) {
     const lifecycle = await require('../../services/ergazomenoi/employmentReviewLifecycleScopeService')
-        .loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthma, kodikos });
+        .loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthma, kodikos, employeeCodes });
     for (const filter of filters) require('../../services/ergazomenoi/employmentReviewLifecycleScopeService')
         .applyEmploymentReviewLifecycleScope(filter, lifecycle.employmentScope);
     return lifecycle;
@@ -4831,10 +5121,356 @@ async function assertReviewRowEmploymentDate({ req, row }) {
     assertEmploymentReviewDateOwned(row.hmeromhnia, employees);
 }
 
+const INTERIM_REVIEW_SOURCE_FIELDS = ' check_ergasia';
 const REVIEW_SELECT_FIELDS = withHrDailyPreviewRowFields(
     'ergani_pipeline ' +
     'kathestos_apasxolhshs_hmeras hmeres_apoysias_apologistika ores_apoysias_base_apologistika ' +
     'team company_kod updatedAt ypokatasthma kodikos hmeromhnia kathgoria_ergasias kathgoria_ergasias_apologistika apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ores_ergasias cards_apo_ora_01 cards_eos_ora_01 cards_apo_ora_02 cards_eos_ora_02 cards_apo_ora_03 cards_eos_ora_03 cards_ores_ergasias orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution apo_ora_01_apologistika eos_ora_01_apologistika apo_ora_02_apologistika eos_ora_02_apologistika apo_ora_03_apologistika eos_ora_03_apologistika repo adeia kathgoria_adeias ores_apoysias hr_declared_leave argia argia_apologistika perigrafh_argias apologistiko_biblio kyriakes_apologistika repo_apologistika adeia_apologistika kathgoria_adeias_apologistika astheneia astheneia_apologistika apousia_apologistika ores_ergasias_apologistika ores_pragmatikhs_ergasias_apologistika ores_adeias_pistomenes_apologistika egkekrimenh_oroadeia_apologistika ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika ores_argias_pistomenes_apologistika compensation_breakdown_apologistika ores_apoysias_apologistika ores_nyxtas_apologistika ores_argion_prosayxhsh_apologistika ores_argion_ergasia_apologistika ores_prostheths_ergasias_apologistika ores_yperergasias_apologistika ores_yperergasias_nyxtas_apologistika ores_yperergasias_argion_apologistika ores_yperergasias_argion_nyxtas_apologistika ores_nominhs_yperorias_apologistika ores_nominhs_yperorias_nyxtas_apologistika ores_nominhs_yperorias_argion_apologistika ores_nominhs_yperorias_argion_nyxtas_apologistika ores_paranomhs_yperorias_apologistika ores_paranomhs_yperorias_nyxtas_apologistika ores_paranomhs_yperorias_argion_apologistika ores_paranomhs_yperorias_argion_nyxtas_apologistika is_locked locked_by locked_at unlocked_by unlocked_at');
+
+async function loadInterimFrozenContext({ scope, rows, from, to, session = null }) {
+    const last = earlierCalendarDay(to);
+    if (!rows.length) return [];
+    const identity = { team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma };
+    const { readAuthoritativeDailySlice } = require('../../services/ergazomenoi/authoritativeCrossPeriodRowsService');
+    const controls = await require('../../models/apasxoliseisPeriodControl').find({ ...identity, status: 'FINALIZED',
+        period_start: mongoose.trusted({ $lte: asDateOnlyUtc(from) }), period_end: asDateOnlyUtc(last) })
+        .limit(2).session(session).lean();
+    if (controls.length !== 1) return [];
+    const [control] = controls;
+    const loadDocument = () => {
+        const query = ApasxoliseisPeriodFrozenSnapshotModel.findOne({ ...identity, _id: control.frozen_snapshot_id });
+        if (typeof query.mongooseOptions === 'function') query.mongooseOptions({ employmentFrozenEnvelopeOnly: true });
+        return query.session(session).lean();
+    };
+    const loadCorrection = () => ApasxoliseisPeriodCorrectiveCaseModel.findOne({ ...identity, period_start: control.period_start,
+        period_end: control.period_end, baseline_snapshot_reference: control.frozen_snapshot_id,
+        baseline_fingerprint: control.frozen_snapshot_fingerprint, status: 'CLOSED' })
+        .select('corrected_result corrected_result_fingerprint').sort({ closed_at: -1, _id: -1 }).session(session).lean();
+    const [document, correction] = session ? [await loadDocument(), await loadCorrection()]
+        : await Promise.all([loadDocument(), loadCorrection()]);
+    const employees = new Set(rows.map(row => String(row.kodikos)));
+    const first = dateKeyUtc(from);
+    let evidence;
+    try { evidence = await readAuthoritativeDailySlice({ document, control, model: ApasxoliseisPeriodFrozenSnapshotModel,
+        session, from: first, through: last, employeeCodes: employees }); }
+    catch (error) { if (error.statusCode === 409) return []; throw error; }
+    if (correction) {
+        const { hashCanonical } = require('../../services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService');
+        const fingerprint = hashCanonical(correction.corrected_result);
+        if (fingerprint !== correction.corrected_result_fingerprint ||
+            !Array.isArray(correction.corrected_result?.daily_results)) return [];
+        evidence = correction.corrected_result.daily_results;
+    }
+    return evidence.filter(row => employees.has(String(row.kodikos)) && row.ypokatasthma === scope.ypokatasthma &&
+        dateKeyUtc(row.hmeromhnia) >= first && dateKeyUtc(row.hmeromhnia) <= last);
+}
+
+async function loadInterimDecisionEvidence({ req, scope, state, row, session = null }) {
+    if (state.stored_status !== 'OPEN' || state.effective_mode !== 'NORMAL' ||
+        !isDateInsideEmploymentPeriod({ ...scope, date: row.hmeromhnia })) throw staleReviewError();
+    const identity = { team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
+        kodikos: row.kodikos };
+    const read = query => (session ? query.session(session) : query).lean();
+    const control = await read(require('../../models/apasxoliseisPeriodControl').findOne(scope)
+        .select('active_calculation_id version status'));
+    if (!control || control.status !== 'OPEN' || control.active_calculation_id) throw staleReviewError();
+    const employee = await read(ErgazomenoiModel.findOne(finalizedEmployeeFilter(identity)));
+    if (!employee || !isDateWithinEmploymentPeriod(row.hmeromhnia, employee)) throw staleReviewError();
+    const weekStart = startOfWeekMondayUtc(row.hmeromhnia);
+    const weekEnd = endOfWeekSundayUtc(row.hmeromhnia);
+    const projection = row.ergani_pipeline?.interim;
+    if (!projection?.available) throw staleReviewError();
+    const weekRows = await read(ProdhlomenaOrariaModel.find({ ...identity, hmeromhnia: mongoose.trusted({
+        $gte: asDateOnlyUtc(dateKeyUtc(weekStart) < projection.from ? projection.from : weekStart),
+        $lte: asDateOnlyUtc(dateKeyUtc(weekEnd) > projection.through ? projection.through : weekEnd, true)
+    }) }).sort({ hmeromhnia: 1 }));
+    const current = weekRows.find(candidate => String(candidate._id) === String(row._id));
+    if (!current) throw staleReviewError();
+    const from = dateKeyUtc(weekStart) < projection.from ? projection.from : weekStart;
+    const through = dateKeyUtc(weekEnd) > projection.through ? projection.through : weekEnd;
+    const inputs = await loadIncrementalScope({ scope, from, through, employeeCode: row.kodikos,
+        loadFrozenContext: loadInterimFrozenContext, session });
+    const week = inputs.weeks.get(interimWeekKey(row));
+    if (!currentProjection(current, week)) throw staleReviewError();
+    const evidence = reviewEvidence({ row: current, scope, version: control.version, employeeId: employee._id, weekRows });
+    if (!evidence || evidence.day !== req.body?.interim_evidence?.day) throw staleReviewError();
+    return { current, evidence, employee, weekRows, weekStart, weekEnd, inputContext: week.approvalContext };
+}
+
+function requireInterimWeek({ current, evidence, weekRows, weekStart, weekEnd }, supplied) {
+    const dates = new Set(weekRows.map(row => dateKeyUtc(row.hmeromhnia)));
+    if (current.ergani_pipeline.interim.week_status !== 'COMPLETE' || weekRows.length !== 7 || dates.size !== 7 ||
+        !dates.has(dateKeyUtc(weekStart)) || !dates.has(dateKeyUtc(weekEnd)) ||
+        dateKeyUtc(weekEnd) >= athensBusinessDate() || weekRows.some(row => row.ergani_pipeline?.cards_pending !== false ||
+            !row.ergani_pipeline?.interim?.available || needsDecisionReview(row))) {
+        throw interimError('EMPLOYMENT_INTERIM_WEEK_PENDING',
+            'Η εβδομαδιαία ενέργεια σταμάτησε επειδή η φυσική εβδομάδα δεν έχει πλήρη επίκαιρα στοιχεία.',
+            'Περιμένετε να ολοκληρωθεί η Κυριακή και υπολογίστε τις επτά ημέρες.');
+    }
+    if (evidence.week !== supplied?.week || weekRows.some(row =>
+        row.ergani_pipeline.interim.calculationId !== current.ergani_pipeline.interim.calculationId))
+        throw staleReviewError();
+}
+
+async function assertInterimRestEligibility({ context, scope, session }) {
+    const { current, weekRows, employee } = context;
+    const history = await readOperationalHistory(IstorikoProslhpseonAllagonModel.find({
+        team: scope.team, company_kod: scope.company_kod, kodikos: current.kodikos
+    }).select(CANONICAL_HISTORY_SELECT_FIELDS).session(session).lean());
+    const rows = weekRows.map(row => row.is_locked === true ? row : { ...row, ...row.ergani_pipeline.interim.fields });
+    const profiles = Object.fromEntries(rows.map(row => [dateKeyUtc(row.hmeromhnia),
+        getEffectiveEmployeeForDate(row, employee, history)]));
+    const { assessWeeklyRestEvidence } = require('../../services/ergazomenoi/apasxoliseisWeeklyRestEvidenceService');
+    const date = dateKeyUtc(current.hmeromhnia);
+    const evidence = assessWeeklyRestEvidence({ rows, effectiveProfile: profiles[date],
+        effectiveProfilesByDate: profiles, expectedDateKeys: Object.keys(profiles),
+        companySettings: await loadSuspiciousShortCompanySettings({ team: scope.team, companyId: scope.company_kod, session }) });
+    if (!evidence.confirmable_dates.includes(date)) {
+        throw interimError('EMPLOYMENT_INTERIM_REST_UNPROVEN',
+            'Ο χαρακτηρισμός ΡΕΠΟ σταμάτησε επειδή τα στοιχεία της εβδομάδας δεν τον τεκμηριώνουν.',
+            'Ελέγξτε τις κάρτες και τις ημέρες ανάπαυσης του εργαζομένου.');
+    }
+}
+
+async function loadInterimWeeklyRequest(req, input, { session = null, state = null } = {}) {
+    if (!canReviewEdit(req) || !mongoose.isValidObjectId(input.interim_row_id)) throw staleReviewError();
+    const scope = await activeEmploymentReviewPeriodScope(req, input.ypokatasthma, session);
+    const query = ProdhlomenaOrariaModel.findOne({ _id: input.interim_row_id, team: scope.team,
+        company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma, kodikos: input.employee_kodikos });
+    const row = await (session ? query.session(session) : query).lean();
+    if (!row || dateKeyUtc(startOfWeekMondayUtc(row.hmeromhnia)) !== dateKeyUtc(input.week_start)) throw staleReviewError();
+    const evidence = { day: input.interim_day, week: input.interim_week };
+    const context = await loadInterimDecisionEvidence({ req: { ...req, body: { interim_evidence: evidence } },
+        scope, state: state || await getPeriodControl({ scope }), row, session });
+    requireInterimWeek(context, evidence);
+    return { scope, ...context };
+}
+
+async function interimCanonicalDecisionContext(req, input, options) {
+    const { weekRows } = await loadInterimWeeklyRequest(req, input, options);
+    return loadWeeklyCanonicalDecisionContext({ session: req.session,
+        ypokatasthma: input.ypokatasthma, employee_kodikos: input.employee_kodikos, week_start: input.week_start,
+        dbSession: options?.session,
+        interimRows: weekRows.map(row => row.is_locked === true ? row : { ...row, ...row.ergani_pipeline.interim.fields })
+    });
+}
+
+async function buildInterimRepoTransfer(req, input, options) {
+    const { scope, weekRows, weekStart } = await loadInterimWeeklyRequest(req, input, options);
+    const executionQuery = ApasxoliseisWeeklyRepoTransferExecutionModel.exists({
+        team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
+        employee_kodikos: weekRows[0].kodikos, week_start: weekStart, execution_status: 'APPLIED'
+    });
+    if (await (options?.session ? executionQuery.session(options.session) : executionQuery)) {
+        throw interimError('EMPLOYMENT_INTERIM_TRANSFER_ALREADY_APPLIED',
+            'Η μεταφορά ΡΕΠΟ σταμάτησε επειδή υπάρχει ήδη εφαρμοσμένη μεταφορά για αυτή την εβδομάδα.',
+            'Ελέγξτε την καταγεγραμμένη μεταφορά στο ιστορικό του εργαζομένου.');
+    }
+    const reconstruction = require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferDecisionReconstructionService');
+    const { buildWeeklyRepoTransferSinglePairGroupProjection, PROJECTION_STATUS } =
+        require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferSinglePairGroupProjectionService');
+    const { normalizeEmploymentType, EMPLOYMENT_TYPE } =
+        require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferSinglePairService');
+    const actorScope = { team: scope.team, company_kod: scope.company_kod, year: req.session.yearInUse };
+    const authoritative = await reconstruction.defaultContextLoader({ scope: actorScope,
+        sourceId: String(weekRows[0]._id), targetId: String(weekRows[1]._id), session: options?.session });
+    const combined = weekRows.map(row => row.is_locked === true ? row : { ...row, ...row.ergani_pipeline.interim.fields });
+    const auditCounts = new Map();
+    for (const audit of authoritative.audits) {
+        const id = String(audit.prodhlomena_oraria_id);
+        auditCounts.set(id, (auditCounts.get(id) || 0) + 1);
+    }
+    const contractVersion = normalizeEmploymentType(authoritative.employmentProfile.typos_apasxolhshs) ===
+        EMPLOYMENT_TYPE.FULL ? 'v1' : 'v2';
+    const projection = buildWeeklyRepoTransferSinglePairGroupProjection({ weekRows: combined,
+        employmentProfile: authoritative.employmentProfile, holidayByDateKey: authoritative.holidayByDateKey,
+        existingAuditCountByRowKey: auditCounts, contractVersion });
+    if (projection.projection_status !== PROJECTION_STATUS.READY || projection.groups.length !== 1)
+        throw interimError('EMPLOYMENT_INTERIM_TRANSFER_UNPROVEN',
+            'Η μεταφορά ΡΕΠΟ σταμάτησε επειδή δεν προκύπτει μία ασφαλής πρόταση από τα στοιχεία της εβδομάδας.',
+            'Ελέγξτε τις δηλωμένες ημέρες ανάπαυσης, τις κάρτες και τυχόν προηγούμενες διορθώσεις.');
+    const [group] = projection.groups;
+    const context = { ...authoritative, weekRows: combined };
+    const snapshot = reconstruction.buildCanonicalSnapshot({ scope: actorScope, context, group });
+    return { scope, weekRows, combined, group, snapshot, context, fingerprint: reconstruction.fingerprintSnapshot(snapshot) };
+}
+
+function interimMonthlyDecisionError() {
+    return interimError('EMPLOYMENT_INTERIM_APPROVAL_REVIEW_REQUIRED',
+        'Ο μηνιαίος υπολογισμός σταμάτησε επειδή υπάρχει ενδιάμεση απόφαση που χρειάζεται επανέλεγχο.',
+        'Ανοίξτε τον ενδιάμεσο έλεγχο, ελέγξτε την επισημασμένη απόφαση και εγκρίνετέ την ξανά ή αναιρέστε την.');
+}
+
+async function monthlyInterimApprovedRows(scope, session = null) {
+    const { period_start, period_end, ...identity } = scope;
+    const find = filter => {
+        const query = ProdhlomenaOrariaModel.find({ ...identity, ...filter }).sort({ hmeromhnia: 1 });
+        return (session ? query.session(session) : query).lean();
+    };
+    const approved = await find({ hmeromhnia: mongoose.trusted({ $gte: period_start, $lte: asDateOnlyUtc(period_end, true) }),
+        $or: mongoose.trusted([
+            { 'ergani_pipeline.interim_review': mongoose.trusted({ $exists: true }) },
+            { 'ergani_pipeline.interim_transfer': mongoose.trusted({ $exists: true }) }
+        ]) });
+    const inputs = approved.some(row => row.ergani_pipeline?.interim_review?.input_context)
+        ? await loadIncrementalScope({ scope, from: period_start, through: period_end,
+            loadFrozenContext: loadInterimFrozenContext, session }) : null;
+    for (const row of approved) {
+        const { interim_review: decision, interim_transfer: transfer, cards_pending: cardsPending } = row.ergani_pipeline;
+        if (cardsPending !== false || (decision && (row.is_locked !== true ||
+            needsDecisionReview(row, inputs?.weeks.get(interimWeekKey(row))?.approvalContext))))
+            throw interimMonthlyDecisionError();
+        const sources = decision?.week_sources || transfer?.week_sources;
+        if (sources) {
+            const weekRows = await find({ kodikos: row.kodikos, hmeromhnia: mongoose.trusted({
+                $gte: startOfWeekMondayUtc(row.hmeromhnia), $lte: asDateOnlyUtc(endOfWeekSundayUtc(row.hmeromhnia), true)
+            }) });
+            if (weekRows.length !== 7 || weekRows.some((day, index) =>
+                day.ergani_pipeline?.cards_pending !== false || sourceFingerprint(day) !== sources[index]))
+                throw interimMonthlyDecisionError();
+        }
+    }
+    return approved.filter(row => row.ergani_pipeline.interim_review);
+}
+
+function monthlyInterimDecisionDependencies() {
+    let hasInterimApprovals = false;
+    return {
+        async acquirePeriodCalculationOwnership(options) {
+            const ownership = await acquirePeriodCalculationOwnership(options);
+            try {
+                hasInterimApprovals = (await monthlyInterimApprovedRows(options.scope)).length > 0;
+            } catch (error) {
+                await releasePeriodCalculationOwnership({ scope: options.scope, calculationId: ownership.calculationId });
+                throw error;
+            }
+            return ownership;
+        },
+        async releasePeriodCalculationOwnership(options) {
+            if (!options.successful || (!hasInterimApprovals && !options.certifiedRevision) ||
+                (options.transactionRunner && !options.certifiedRevision)) return releasePeriodCalculationOwnership(options);
+            const complete = async session => {
+                if (hasInterimApprovals) {
+                    const approved = await monthlyInterimApprovedRows(options.scope, session);
+                    const result = await ProdhlomenaOrariaModel.updateMany({
+                        _id: mongoose.trusted({ $in: approved.map(row => row._id) }), is_locked: true
+                    }, {
+                        $set: { 'ergani_pipeline.calculation_pending': false },
+                        $unset: { 'ergani_pipeline.interim': '' }
+                    }, { session, timestamps: false });
+                    if (result.matchedCount !== approved.length) throw interimMonthlyDecisionError();
+                }
+                if (options.certifiedRevision) await require('../../models/apasxoliseisPeriodControl').updateOne({ ...options.scope,
+                    active_calculation_id: options.calculationId }, { $set: { incremental_month_revision: options.certifiedRevision,
+                    incremental_month_calculation_id: options.calculationId } }, { session });
+                return releasePeriodCalculationOwnership({ ...options, transactionRunner: work => work(session) });
+            };
+            return options.transactionRunner ? options.transactionRunner(complete) :
+                runWithPeriodCalculationWriteFence({ ...options, work: ({ session }) => complete(session) });
+        }
+    };
+}
+
+async function assertIncrementalMonthlyRevision(scope, control, session) {
+    if (!control?.incremental_month_revision || control.status === 'FINALIZED' ||
+        control.incremental_month_calculation_id !== control.last_successful_calculation_id) return;
+    const inputs = await loadIncrementalScope({ scope, from: scope.period_start, through: scope.period_end,
+        monthly: true, session });
+    assertMonthlyCoverage(scope, inputs);
+    if (inputs.monthlyRevision !== control.incremental_month_revision) throw sourceChangedError();
+}
+
+function assertInterimDecisionMode(req, periodAccess, row) {
+    if (!periodAccess?.state || !periodAccess.scope) return false;
+    const requiresEvidence = periodAccess.state.effective_mode === 'NORMAL' &&
+        (row.ergani_pipeline?.interim || row.ergani_pipeline?.interim_review ||
+            athensBusinessDate() <= dateKeyUtc(periodAccess.scope.period_end)) &&
+        !monthlyCalculationReady(periodAccess.scope, periodAccess.state);
+    if (requiresEvidence && !req.body?.interim_evidence) throw staleReviewError();
+    return Boolean(req.body?.interim_evidence);
+}
+
+async function loadInterimEmploymentReview(req, readInputs = loadIncrementalScope) {
+    const { apo_hmeromhnia: from, eos_hmeromhnia: through, ypokatasthma, kodikos } = req.query;
+    const scope = await activeEmploymentReviewPeriodScope(req, ypokatasthma);
+    const groupOptions = employeeReviewGroupOptions(req.query);
+    const range = validateInterimRange(groupOptions ? allowFullMonthInterim(scope) : scope, from, through, athensBusinessDate());
+    const state = await getPeriodControl({ scope });
+    if (state.stored_status !== 'OPEN' || state.effective_mode !== 'NORMAL') {
+        throw interimError('EMPLOYMENT_INTERIM_PERIOD_NOT_OPEN',
+            'Ο ενδιάμεσος Έλεγχος σταμάτησε επειδή η επιλεγμένη περίοδος δεν είναι ανοικτή.',
+            'Επιλέξτε ανοικτή περίοδο ή εκτελέστε κανονική Αναζήτηση για τον κλεισμένο μήνα.');
+    }
+    const filter = { team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
+        hmeromhnia: mongoose.trusted({ $gte: asDateOnlyUtc(range.from), $lte: asDateOnlyUtc(range.through, true) }) };
+    if (kodikos) filter.kodikos = String(kodikos).trim();
+    const group = groupOptions ? await selectLiveReviewGroup(ProdhlomenaOrariaModel, filter, groupOptions, { employeeModel: ErgazomenoiModel }) : null;
+    if (group) restrictEmployeeCodes(filter, group.codes);
+    const { employees } = await applyEmploymentDepartureScopeToFilters({ filters: [filter], team: scope.team,
+        companyId: scope.company_kod, ypokatasthma: scope.ypokatasthma, kodikos,
+        employeeCodes: group ? filter.kodikos : null });
+    const rows = await ProdhlomenaOrariaModel.find(filter).select(REVIEW_SELECT_FIELDS + INTERIM_REVIEW_SOURCE_FIELDS)
+        .sort({ kodikos: 1, hmeromhnia: 1 }).lean();
+    const inputs = await readInputs({ scope, ...range, employeeCode: kodikos || undefined,
+        employeeCodes: group?.codes, loadFrozenContext: loadInterimFrozenContext });
+    const rowsByWeek = new Map();
+    for (const row of rows) {
+        const key = interimWeekKey(row);
+        if (!rowsByWeek.has(key)) rowsByWeek.set(key, []);
+        rowsByWeek.get(key).push(row);
+    }
+    const current = row => currentProjection(row, inputs.weeks.get(interimWeekKey(row)));
+    if (!group && rows.length && !rows.some(current)) {
+        throw interimError('EMPLOYMENT_INTERIM_RESULTS_STALE',
+            'Ο ενδιάμεσος Έλεγχος σταμάτησε επειδή δεν υπάρχουν επίκαιρα αποτελέσματα για το επιλεγμένο διάστημα.',
+            'Ελέγξτε ότι επιλέξατε τις ίδιες ημερομηνίες και ότι έχει ολοκληρωθεί η λήψη Καρτών.');
+    }
+    const employeeByCode = new Map(employees.map(employee => [employee.kodikos, employee]));
+    const weeks = new Map();
+    const projectedRows = [];
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 10000);
+    const startIndex = (page - 1) * limit;
+    const endIndex = startIndex + limit;
+    const employeeCode = String(kodikos || '').trim();
+    let total = 0;
+    let staleRows = 0;
+    for (const stored of rows) {
+        if (employeeCode && stored.kodikos !== employeeCode) continue;
+        const pipeline = stored.ergani_pipeline;
+        const key = interimWeekKey(stored);
+        if (!weeks.has(key)) weeks.set(key, { kodikos: stored.kodikos, week_start: getWeekKeyMonday(stored.hmeromhnia),
+            week_end: dateKeyUtc(endOfWeekSundayUtc(stored.hmeromhnia)),
+            status: rowsByWeek.get(key).every(current) ? pipeline?.interim?.week_status : 'WEEK_EVIDENCE_INCOMPLETE' });
+        if (!current(stored)) {
+            staleRows++;
+            continue;
+        }
+        if (!pipeline.interim.available) continue;
+        const index = total++;
+        if (!group && (index < startIndex || index >= endIndex)) continue;
+        const { ergani_pipeline, ...row } = stored;
+        const employee = employeeByCode.get(row.kodikos);
+        const decisionNeedsReview = Boolean(needsDecisionReview(stored, inputs.weeks.get(key)?.approvalContext));
+        const evidence = canReviewEdit(req) && reviewEvidence({ row: stored, scope, version: state.version,
+            employeeId: employee?._id, weekRows: rowsByWeek.get(key) });
+        projectedRows.push({ ...row, ...(stored.is_locked === true ? {} : pipeline.interim.fields),
+            employee_id: employee?._id, eponymo: employee?.eponymo, onoma: employee?.onoma,
+            interim_review: true, interim_read_only: !evidence, interim_evidence: evidence || undefined,
+            interim_week_status: weeks.get(key).status, interim_decision_needs_review: decisionNeedsReview,
+            interim_can_undo_repo: Boolean(evidence && !decisionNeedsReview && stored.is_locked &&
+                stored.repo_apologistika === true && pipeline.interim_review?.repo_change &&
+                weeks.get(key).status === 'COMPLETE') });
+    }
+    return { success: true, ...(group ? { employee_group: group.metadata, coverage: {
+        state: staleRows ? 'PENDING_CALCULATION' : total < rows.length ? 'RESULTS_UNAVAILABLE' : 'INTERIM',
+        rows_current: total, rows_expected: rows.length, period_certified: false,
+        revision: [state.version, state.write_fence_version].join('|') } } : {}), interim_calculation: { ...range, weeks: [...weeks.values()], stale_rows: staleRows },
+        period_control: { success: true, scope,
+            effective_mode: 'NORMAL', allowed_actions: {} },
+        rows: attachOrphanResolutionPreviews({ rows: projectedRows }), total, page, limit,
+        totalPages: group ? 1 : Math.ceil(total / limit), pipelineComplete: false };
+}
 
 const SUSPICIOUS_SHORT_COMPANY_SELECT_FIELDS =
     'apoysies_meionoyn_apodoxes xronos_epitrepomenhs_proorhs_apoxorhshs_se_lepta ' +
@@ -4908,13 +5544,13 @@ function normalizeNaturalWeek(startValue, endValue) {
 }
 
 // Shared by Search and lazy stages; transactional re-reads use fresh metadata.
-async function composeReviewAuthoritativeRows(req, rows, { session = null, tolerant = false } = {}) {
+async function composeReviewAuthoritativeRows(req, rows, { session = null, tolerant = false, employeeCodes } = {}) {
     const cache = session ? new Map() :
         (req.__authoritativeCrossPeriodReads ||= new Map());
     const result = await require('../../services/ergazomenoi/authoritativeCrossPeriodRowsService')
         .composeAuthoritativeCrossPeriodRows({ rows,
             scope: { team: req.session.userTeam, company_kod: String(req.session.companyInUse || '') },
-            cache, session, tolerant });
+            cache, session, tolerant, employeeCodes });
     req.__authoritativeFrozenProfiles ||= new Map();
     for (const row of result.rows) if (row.authoritative_source === 'FROZEN_FINALIZED')
         req.__authoritativeFrozenProfiles.set(`${row.kodikos}|${dateKeyUtc(row.hmeromhnia)}`, row.effective_profile_resolved || {});
@@ -5998,19 +6634,59 @@ async function loadStoredFinalizedReview(req, input = req.query, { deferValidati
     if (dateKeyUtc(from) < dateKeyUtc(scope.period_start) || dateKeyUtc(to) > dateKeyUtc(scope.period_end) ||
         dateKeyUtc(from) > dateKeyUtc(to)) throw frozenReadError('PERIOD_CONTROL_SCOPE_MISMATCH');
     if (!state.frozen_snapshot_id) throw frozenReadError();
-    const document = await ApasxoliseisPeriodFrozenSnapshotModel.findOne({
+    const groupOptions = input.employee_limit === undefined ? null : employeeReviewGroupOptions(input, { finalized: true });
+    const query = ApasxoliseisPeriodFrozenSnapshotModel.findOne({
         _id: state.frozen_snapshot_id, ...scope,
         ...(state.frozen_snapshot_fingerprint ? {
             frozen_snapshot_fingerprint: state.frozen_snapshot_fingerprint } : {})
-    }).lean();
-    const projection = projectStoredFrozenReview({ snapshot: document?.frozen_snapshot, scope,
-        kodikos: input.kodikos || '', from, to });
+    });
+    if (groupOptions) query.mongooseOptions({ employmentFrozenEnvelopeOnly: true });
+    const document = await query.lean();
+    let source = document?.frozen_snapshot;
+    let group, baselineRows;
+    if (groupOptions && document) {
+        const first = dateKeyUtc(from), last = dateKeyUtc(to);
+        const kodikos = String(input.kodikos || '').trim();
+        const selectGroup = identities => selectEmployeeGroup(identities, groupOptions,
+            [document.frozen_snapshot_fingerprint, first, last, kodikos]);
+        if (document.storage_manifest) {
+            const read = await timeReviewRead(req, 'review_frozen_slice', () =>
+                require('../../services/ergazomenoi/employmentFrozenSnapshotStorageService').readFrozenReviewGroup(
+                    ApasxoliseisPeriodFrozenSnapshotModel.db, document, { from: first, through: last, kodikos, selectGroup }));
+            ({ group, snapshot: source, baselineRows } = read);
+        } else {
+            if (!Array.isArray(source?.daily_results)) throw frozenReadError();
+            const codes = new Set(source.daily_results.filter(row => (!kodikos || String(row.kodikos) === kodikos) &&
+                dateKeyUtc(row.hmeromhnia) >= first && dateKeyUtc(row.hmeromhnia) <= last).map(row => String(row.kodikos)));
+            group = selectGroup([...codes].map(code => [code]));
+            const selected = new Set(group.codes);
+            const keep = row => selected.has(String(row.kodikos ?? row.employee_kodikos));
+            baselineRows = source.daily_results.filter(keep);
+            source = { ...source, daily_results: baselineRows, employees: (source.employees || []).filter(keep),
+                weekly_calculation_context: { ...source.weekly_calculation_context,
+                    rows: (source.weekly_calculation_context?.rows || source.daily_results).filter(keep),
+                    profile_history: (source.weekly_calculation_context?.profile_history || []).filter(keep) },
+                ...Object.fromEntries(['deviations', 'payroll_results', 'canonical_decisions', 'applied_repo_transfers']
+                    .map(key => [key, (source[key] || []).filter(keep)])) };
+        }
+    }
+    const projection = projectStoredFrozenReview({ snapshot: source, scope, kodikos: input.kodikos || '', from, to });
+    if (group) {
+        projection.employee_group = group.metadata;
+        projection.coverage = { state: 'FINALIZED', rows_current: projection.total,
+            rows_expected: projection.total, period_certified: true, revision: document.frozen_snapshot_fingerprint };
+        projection.rows.__employeeGroup = group.metadata;
+    }
     projection.frozen_snapshot_fingerprint = document.frozen_snapshot_fingerprint;
     projection.rows.__frozenSnapshotFingerprint = document.frozen_snapshot_fingerprint;
-    const corrective = await ApasxoliseisPeriodCorrectiveCaseModel.findOne({ ...scope,
+    const correctiveQuery = ApasxoliseisPeriodCorrectiveCaseModel.findOne({ ...scope,
         status: mongoose.trusted({ $in: ['ACTIVE', 'CLOSED'] }) })
         .select('case_id status corrected_result corrective_delta corrected_result_fingerprint requires_new_submission can_submit_correction')
-        .sort({ opened_at: -1 }).lean();
+        .sort({ opened_at: -1 });
+    if (group) correctiveQuery.mongooseOptions({ employmentCorrectiveEnvelopeOnly: true });
+    const corrective = await correctiveQuery.lean();
+    if (corrective && group) await require('../../services/ergazomenoi/employmentCorrectiveSnapshotOverlayService')
+        .projectCorrectiveReviewGroup(corrective, document, baselineRows, new Set(group.codes), from, to);
     if (corrective) corrective.payroll_postings = await ApasxoliseisCorrectivePayrollPostingModel
         .find({ ...scope, case_id: corrective.case_id }).lean();
     projection.corrective = corrective;
@@ -6043,16 +6719,30 @@ function storedStage1Payload(projection, input) {
 
 async function getReviewRowsForExport(req, { includeLifecycle = true,
     tolerateIncompleteLifecycle = false } = {}) {
-    const storedRead = await loadStoredFinalizedReview(req);
+    const groupOptions = req.query.export_scope === 'group' ? employeeGroupOptions(req.query) : null;
+    if (req.query.export_scope === 'group' && (!groupOptions || !groupOptions.expected)) {
+        throw groupError('EMPLOYMENT_EMPLOYEE_GROUP_INVALID', 'Η εξαγωγή σταμάτησε επειδή δεν επιβεβαιώθηκε η ομάδα εργαζομένων.');
+    }
+    if (groupOptions && req.query.calculation_mode === 'INTERIM') {
+        const result = await loadInterimEmploymentReview(req);
+        if (result.coverage?.rows_current !== result.coverage?.rows_expected) throw groupError(
+            'EMPLOYMENT_EMPLOYEE_EXPORT_INCOMPLETE', 'Η εξαγωγή σταμάτησε επειδή εκκρεμούν αποτελέσματα ημερών της ομάδας.');
+        result.rows.__employeeGroup = result.employee_group;
+        return result.rows;
+    }
+    const storedRead = await loadStoredFinalizedReview(req, groupOptions ? req.query : { ...req.query, employee_limit: undefined });
     if (storedRead?.projection) return storedRead.projection.rows;
     const ownershipPeriod = await activeEmploymentReviewPeriodDates(req);
-    const reviewFilter = buildProdhlomenaReviewFilter(req);
+    const reviewFilter = groupOptions ? buildEmploymentReviewSearchFilter(req) : buildProdhlomenaReviewFilter(req);
+    const group = groupOptions ? await selectLiveReviewGroup(ProdhlomenaOrariaModel, reviewFilter, groupOptions,
+        { employeeModel: ErgazomenoiModel }) : null;
+    if (group) restrictEmployeeCodes(reviewFilter, group.codes);
     const { employees: lifecycleEmployees, employmentScope } = await applyEmploymentDepartureScopeToFilters({
         filters: [reviewFilter],
         team: req.session.userTeam,
         companyId: req.session.companyInUse,
         ypokatasthma: req.query.ypokatasthma,
-        kodikos: req.query.kodikos
+        kodikos: req.query.kodikos, employeeCodes: group ? reviewFilter.kodikos : null
     });
     const lifecycleByKodikos = new Map(
         lifecycleEmployees.map((employee) => [String(employee.kodikos || ''), employee])
@@ -6544,6 +7234,7 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
     projection.rows.__stage2DailyResolutionsByDate = stage2DailyResolutionsByDate;
     projection.rows.__preparedPolicyContextRows = policyContextRows;
     projection.rows.__companySettings = companySettings;
+    if (group) projection.rows.__employeeGroup = group.metadata;
     if (includeLifecycle === false) return projection.rows;
 
     const workflowScope = {
@@ -6634,6 +7325,12 @@ async function getReviewRowsForExport(req, { includeLifecycle = true,
     return projection.rows;
 }
 
+function employmentReviewExportScopeLabel(group) {
+    if (!group) return 'Σύνολο φίλτρου';
+    const heading = group.windows > 1 ? `Τμήμα ${group.window} από ${group.windows}` : `Ομάδα ${group.page} από ${group.groups}`;
+    return `${heading} · ${group.displayed_employees} από ${group.total_employees} εργαζομένους`;
+}
+
 async function buildEmploymentReviewReportForRequest(req, { includeLifecycle = true } = {}) {
     const rows = await getReviewRowsForExport(req, { includeLifecycle });
     let periodControl = null;
@@ -6666,6 +7363,7 @@ async function buildEmploymentReviewReportForRequest(req, { includeLifecycle = t
             reconstructionStatus: periodControl?.historical_reconstruction_status || '',
             reconstructionVersion: periodControl?.historical_reconstruction_version || '',
             policyVersion: rows.__policyVersion || '',
+            exportScope: employmentReviewExportScopeLabel(rows.__employeeGroup),
             frozenFingerprint: rows.__frozenSnapshotFingerprint || '',
             generatedAt: new Date()
         }
@@ -6687,11 +7385,12 @@ async function sendEmploymentReviewPdf(req, res, { dossier = false } = {}) {
         return res.status(400).json({ success: false, message: 'Μη έγκυρο αναγνωριστικό προεπισκόπησης PDF.' });
     }
     const sourceScope = await activeEmploymentReviewPeriodScope(req, req.query.ypokatasthma);
-    const sourceRevision = await readReviewErganiSourceRevision(sourceScope);
+    const interimGroup = req.query.export_scope === 'group' && req.query.calculation_mode === 'INTERIM';
+    const sourceRevision = interimGroup ? null : await readReviewErganiSourceRevision(sourceScope);
     const report = await buildEmploymentReviewReportForRequest(req, {
         includeLifecycle: dossier
     });
-    assertErganiRevisionMatches(sourceRevision, await readReviewErganiSourceRevision(sourceScope));
+    if (!interimGroup) assertErganiRevisionMatches(sourceRevision, await readReviewErganiSourceRevision(sourceScope));
     const doc = buildEmploymentReviewPdf(report, { dossier });
     const fileNameInput = { team: report.metadata.team,
             companyCode: report.metadata.companyCode,
@@ -7736,7 +8435,7 @@ class erganhController {
                 team: selectedTeam,
                 company_kod: String(selectedCompany),
                 ypokatasthma: selectedPararthma
-            });
+            }, { importRange: req.programmataAccessScope.externalDateRange });
 
             // 7β. ✅ Αποθήκευση στο S3 ← ΜΕΤΑ με το επεξεργασμένο αρχείο
             diagnostic.storageState = 'completed';
@@ -8035,6 +8734,10 @@ class erganhController {
     static getProdhlomenaOrariaForReview = async (req, res) => {
         beginReviewReadDiagnostics(req, res);
         try {
+            if (req.query.calculation_mode === 'INTERIM') {
+                return res.json(await loadInterimEmploymentReview(req));
+            }
+            const groupOptions = employeeReviewGroupOptions(req.query);
             const periodControlRead = req.query.include_period_control === 'true'
                 ? combinedReviewPeriodControl(req).catch(() => null) : null;
             const sessionTeam = req.session.userTeam;
@@ -8045,15 +8748,17 @@ class erganhController {
                 eos_hmeromhnia,
                 ypokatasthma,
                 kodikos,
-                only_apologistiko,
-                only_nyxta,
-                only_argia,
-                only_yperergasia,
                 page = 1,
                 limit = 50
             } = req.query;
 
             const ownershipPeriod = await activeEmploymentReviewPeriodDates(req);
+            if (groupOptions) {
+                const first = dateKeyUtc(apo_hmeromhnia), last = dateKeyUtc(eos_hmeromhnia);
+                if (!first || !last || first > last || first < dateKeyUtc(ownershipPeriod.period_start) ||
+                    last > dateKeyUtc(ownershipPeriod.period_end)) throw groupError('EMPLOYMENT_EMPLOYEE_GROUP_DATES',
+                    'Η αναζήτηση ομάδας σταμάτησε επειδή οι ημερομηνίες δεν ανήκουν στην ενεργή περίοδο.');
+            }
             const pageNum = Math.max(parseInt(page, 10) || 1, 1);
             const limitNum = Math.min(Math.max(parseInt(limit, 10) || 5000, 10), 10000);
             const skip = (pageNum - 1) * limitNum;
@@ -8067,137 +8772,13 @@ class erganhController {
                 return res.json({ success: true, ...projected,
                     period_control: periodControlRead ? await periodControlRead : undefined,
                     storedStage1Payloads: projected.payloads,
-                    rows: projected.rows.slice(skip, skip + limitNum), page: pageNum, limit: limitNum,
-                    totalPages: Math.ceil(projected.total / limitNum),
+                    rows: groupOptions ? projected.rows : projected.rows.slice(skip, skip + limitNum), page: pageNum, limit: limitNum,
+                    totalPages: groupOptions ? 1 : Math.ceil(projected.total / limitNum),
                     stage2BulkPreview: null, pendingDeviationWeeks: [], legacyDeviations: [] });
             }
 
 
-            const filter = {
-                team: sessionTeam,
-                company_kod: companyId
-            };
-
-            if (apo_hmeromhnia && eos_hmeromhnia) {
-                filter.hmeromhnia = mongoose.trusted({
-                    $gte: new Date(`${apo_hmeromhnia}T00:00:00.000Z`),
-                    $lte: new Date(`${eos_hmeromhnia}T23:59:59.999Z`)
-                });
-            }
-
-            if (ypokatasthma && String(ypokatasthma).trim() !== '') {
-                filter.ypokatasthma = String(ypokatasthma).trim().padStart(4, '0');
-            }
-
-            if (kodikos && String(kodikos).trim() !== '') {
-                filter.kodikos = String(kodikos).trim();
-            }
-
-            const andFilters = [];
-
-            if (only_apologistiko === 'true') {
-                andFilters.push({ apologistiko_biblio: true });
-            }
-
-            if (only_nyxta === 'true') {
-                andFilters.push({
-                    $or: [
-                        { ores_nyxtas_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        { ores_yperergasias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        {
-                            ores_nominhs_yperorias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 })
-                        },
-                        {
-                            ores_paranomhs_yperorias_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        }
-                    ]
-                });
-            }
-
-            if (only_argia === 'true') {
-                andFilters.push({
-                    $or: [
-                        { argia: true },
-                        { kyriakes_apologistika: true },
-                        { ores_argion_prosayxhsh_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        { ores_argion_ergasia_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        { ores_yperergasias_argion_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        {
-                            ores_yperergasias_argion_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        {
-                            ores_nominhs_yperorias_argion_apologistika: mongoose.trusted({ $gt: 0 })
-                        },
-                        {
-                            ores_nominhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        {
-                            ores_paranomhs_yperorias_argion_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        {
-                            ores_paranomhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        }
-                    ]
-                });
-            }
-
-            if (only_yperergasia === 'true') {
-                andFilters.push({
-                    $or: [
-                        { ores_prostheths_ergasias_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        { ores_yperergasias_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        { ores_yperergasias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        { ores_yperergasias_argion_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        {
-                            ores_yperergasias_argion_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        { ores_nominhs_yperorias_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        {
-                            ores_nominhs_yperorias_nyxtas_apologistika: mongoose.trusted({ $gt: 0 })
-                        },
-                        {
-                            ores_nominhs_yperorias_argion_apologistika: mongoose.trusted({ $gt: 0 })
-                        },
-                        {
-                            ores_nominhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        { ores_paranomhs_yperorias_apologistika: mongoose.trusted({ $gt: 0 }) },
-                        {
-                            ores_paranomhs_yperorias_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        {
-                            ores_paranomhs_yperorias_argion_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        },
-                        {
-                            ores_paranomhs_yperorias_argion_nyxtas_apologistika: mongoose.trusted({
-                                $gt: 0
-                            })
-                        }
-                    ]
-                });
-            }
-
-            if (andFilters.length > 0) {
-                filter.$and = mongoose.trusted(andFilters);
-            }
+            const filter = buildEmploymentReviewSearchFilter(req);
 
             const requestedPeriodStart = apo_hmeromhnia
                 ? clampDateStartUtc(`${apo_hmeromhnia}T00:00:00.000Z`)
@@ -8224,13 +8805,19 @@ class erganhController {
                 deviationContextFilter.kodikos = String(kodikos).trim();
             }
 
-            const { employees: lifecycleEmployees, employmentScope } =
+            const group = groupOptions ? await timeReviewRead(req, 'review_group', () =>
+                selectLiveReviewGroup(ProdhlomenaOrariaModel, filter, groupOptions, { employeeModel: ErgazomenoiModel })) : null;
+            if (group) {
+                restrictEmployeeCodes(filter, group.codes);
+                deviationContextFilter.kodikos = filter.kodikos;
+            }
+            const { employees: lifecycleEmployees, employmentScope, descriptors: lifecycleDescriptors } =
                 await applyEmploymentDepartureScopeToFilters({
                 filters: [filter, deviationContextFilter],
                 team: sessionTeam,
                 companyId,
                 ypokatasthma,
-                kodikos
+                kodikos, employeeCodes: group ? filter.kodikos : null
             });
             const lifecycleByKodikos = new Map(
                 lifecycleEmployees.map((employee) => [
@@ -8240,10 +8827,17 @@ class erganhController {
             );
 
             await timeReviewRead(req, 'review_freshness', () => assertErganiScopeCurrent(ProdhlomenaOrariaModel, filter, null, { employmentScope }));
+            const compactStage1 = group && req.query.compact_stage1 === 'true';
+            // Same authenticated group, predicates and validated freshness within this request.
+            const searchPolicyRead = compactStage1 && req.query.include_period_control === 'true' &&
+                !filter.$and && !req.query.policy_code && !req.query.mode
+                ? readSearchPolicyPresentation(req, storedRead.stateRead || presentationPeriodState,
+                    { group, codeFilter: filter.kodikos, employmentScope, lifecycleDescriptors }) : null;
+            searchPolicyRead?.catch(() => {});
             // The boundary reader uses only the authorized scope and requested dates.
             // Start after freshness succeeds; join it at the original final barrier.
             const loadReviewBoundaryContext = (start, end) => timeReviewRead(req, 'review_boundary', () => readPresentationBoundaryContext(req, {
-                batchReads: true,
+                batchReads: true, employeeCodes: group?.codes,
                 scope: { team: sessionTeam, company_kod: companyId,
                     ypokatasthma: String(ypokatasthma || '').padStart(4, '0'),
                     period_start: start, period_end: end }, session: req.session
@@ -8253,47 +8847,49 @@ class erganhController {
             // An earlier unrelated read may fail before the final join is reached.
             // Keep the original rejection for that join without an unhandled promise.
             earlyReviewBoundaryContext?.catch(() => {});
-            const [rows, total, deviationContextRows] = await timeReviewRead(req, 'review_daily_reads', () => Promise.all([
-                ProdhlomenaOrariaModel.find(filter)
-                    .select(
-                        'ypokatasthma kodikos hmeromhnia ergani_pipeline kathestos_apasxolhshs_hmeras hmeres_apoysias_apologistika ores_adeias_pistomenes_apologistika kathgoria_ergasias kathgoria_ergasias_apologistika ' +
-                            'apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 ' +
-                            'dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ' +
-                            'cards_apo_ora_01 cards_eos_ora_01 cards_apo_ora_02 cards_eos_ora_02 cards_apo_ora_03 cards_eos_ora_03 ' +
-                            'orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution ' +
-                            'apo_ora_01_apologistika eos_ora_01_apologistika apo_ora_02_apologistika eos_ora_02_apologistika apo_ora_03_apologistika eos_ora_03_apologistika ' +
-                            'repo adeia kathgoria_adeias ores_apoysias hr_declared_leave ' +
-                            'argia argia_apologistika perigrafh_argias apologistiko_biblio kyriakes_apologistika ' +
-                            'ores_ergasias cards_ores_ergasias ores_apoysias_apologistika ores_nyxtas_apologistika ores_argion_prosayxhsh_apologistika ores_argion_ergasia_apologistika ' +
-                            'ores_prostheths_ergasias_apologistika ' +
-                            'ores_yperergasias_apologistika ores_yperergasias_nyxtas_apologistika ores_yperergasias_argion_apologistika ores_yperergasias_argion_nyxtas_apologistika ' +
-                            'ores_nominhs_yperorias_apologistika ores_nominhs_yperorias_nyxtas_apologistika ores_nominhs_yperorias_argion_apologistika ores_nominhs_yperorias_argion_nyxtas_apologistika ' +
-                            'ores_paranomhs_yperorias_apologistika ores_paranomhs_yperorias_nyxtas_apologistika ores_paranomhs_yperorias_argion_apologistika ores_paranomhs_yperorias_argion_nyxtas_apologistika ' +
-                            'repo_apologistika adeia_apologistika kathgoria_adeias_apologistika ' +
-                            'astheneia astheneia_apologistika apousia_apologistika ' +
-                            'ores_ergasias_apologistika ores_pragmatikhs_ergasias_apologistika ' +
-                            'ores_adeias_pistomenes_apologistika ores_argias_pistomenes_apologistika ' +
-                            'egkekrimenh_anaplhrosh_apologistika compensation_breakdown_apologistika egkekrimenh_oroadeia_apologistika explicit_hourly_leave_hours egkekrimena_diastimata_oroadeias_apologistika apo_ora_egkekrimenhs_oroadeias_apologistika eos_ora_egkekrimenhs_oroadeias_apologistika ' +
-                            'ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika ' +
-                            'ores_argion_prosayxhsh_apologistika ores_argion_ergasia_apologistika ' +
-                            'is_locked locked_by locked_at unlocked_by unlocked_at'
-                    )
+            const dailySelection =
+            'ypokatasthma kodikos hmeromhnia ergani_pipeline kathestos_apasxolhshs_hmeras hmeres_apoysias_apologistika ores_adeias_pistomenes_apologistika kathgoria_ergasias kathgoria_ergasias_apologistika ' +
+                'apo_ora_01 eos_ora_01 apo_ora_02 eos_ora_02 apo_ora_03 eos_ora_03 ' +
+                'dialleima_apo_ora_01 dialleima_eos_ora_01 dialleima_apo_ora_02 dialleima_eos_ora_02 dialleima_apo_ora_03 dialleima_eos_ora_03 ' +
+                'cards_apo_ora_01 cards_eos_ora_01 cards_apo_ora_02 cards_eos_ora_02 cards_apo_ora_03 cards_eos_ora_03 ' +
+                'orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution ' +
+                'apo_ora_01_apologistika eos_ora_01_apologistika apo_ora_02_apologistika eos_ora_02_apologistika apo_ora_03_apologistika eos_ora_03_apologistika ' +
+                'repo adeia kathgoria_adeias ores_apoysias hr_declared_leave ' +
+                'argia argia_apologistika perigrafh_argias apologistiko_biblio kyriakes_apologistika ' +
+                'ores_ergasias cards_ores_ergasias ores_apoysias_apologistika ores_nyxtas_apologistika ores_argion_prosayxhsh_apologistika ores_argion_ergasia_apologistika ' +
+                'ores_prostheths_ergasias_apologistika ' +
+                'ores_yperergasias_apologistika ores_yperergasias_nyxtas_apologistika ores_yperergasias_argion_apologistika ores_yperergasias_argion_nyxtas_apologistika ' +
+                'ores_nominhs_yperorias_apologistika ores_nominhs_yperorias_nyxtas_apologistika ores_nominhs_yperorias_argion_apologistika ores_nominhs_yperorias_argion_nyxtas_apologistika ' +
+                'ores_paranomhs_yperorias_apologistika ores_paranomhs_yperorias_nyxtas_apologistika ores_paranomhs_yperorias_argion_apologistika ores_paranomhs_yperorias_argion_nyxtas_apologistika ' +
+                'repo_apologistika adeia_apologistika kathgoria_adeias_apologistika ' +
+                'astheneia astheneia_apologistika apousia_apologistika ' +
+                'ores_ergasias_apologistika ores_pragmatikhs_ergasias_apologistika ' +
+                'ores_adeias_pistomenes_apologistika ores_argias_pistomenes_apologistika ' +
+                'egkekrimenh_anaplhrosh_apologistika compensation_breakdown_apologistika egkekrimenh_oroadeia_apologistika explicit_hourly_leave_hours egkekrimena_diastimata_oroadeias_apologistika apo_ora_egkekrimenhs_oroadeias_apologistika eos_ora_egkekrimenhs_oroadeias_apologistika ' +
+                'ektakth_oroadeia_apologistika ektakta_diastimata_oroadeias_apologistika ores_ektakths_oroadeias_apologistika ' +
+                'ores_argion_prosayxhsh_apologistika ores_argion_ergasia_apologistika ' +
+                'is_locked locked_by locked_at unlocked_by unlocked_at';
+            // With the ordinary date/employee filters, the visible dates are a
+            // projection of the same authorized natural-week rows.
+            const reuseDailyRows = compactStage1 && !filter.$and && requestedPeriodStart && requestedPeriodEnd;
+            const [visibleRows, total, deviationContextRows] = await timeReviewRead(req, 'review_daily_reads', () => Promise.all([
+                reuseDailyRows ? null : ProdhlomenaOrariaModel.find(filter)
+                    .select(dailySelection)
                     .sort({ ypokatasthma: 1, kodikos: 1, hmeromhnia: 1 })
-                    .skip(skip)
-                    .limit(limitNum)
+                    .skip(group ? 0 : skip)
+                    .limit(group ? 0 : limitNum)
                     .lean(),
-                ProdhlomenaOrariaModel.countDocuments(filter),
+                group ? null : ProdhlomenaOrariaModel.countDocuments(filter),
                 requestedPeriodStart && requestedPeriodEnd
                     ? ProdhlomenaOrariaModel.find(deviationContextFilter)
-                          // This natural-week set is the authoritative lifecycle input.
-                          // Keep complete documents, exactly as the Stage-1 detail loader
-                          // does, so Search and lazy detail cannot derive different states
-                          // from different row projections.
-                          .sort({ ypokatasthma: 1, kodikos: 1, hmeromhnia: 1 })
-                          .lean()
+                        .sort({ ypokatasthma: 1, kodikos: 1, hmeromhnia: 1 }).lean()
                     : []
             ]));
-            await composeReviewAuthoritativeRows(req, deviationContextRows, { tolerant: true });
+            const displayFields = new Set(['_id', ...dailySelection.split(/\s+/)]);
+            const rows = visibleRows || deviationContextRows
+                .filter(row => row.hmeromhnia >= requestedPeriodStart && row.hmeromhnia <= requestedPeriodEnd)
+                .map(row => Object.fromEntries(Object.entries(row).filter(([field]) => displayFields.has(field))));
+            await composeReviewAuthoritativeRows(req, deviationContextRows, { tolerant: true, employeeCodes: group?.codes });
             assertErganiResultsCurrent(rows);
 
             const kodikoiRows = [
@@ -8429,6 +9025,7 @@ class erganhController {
                 team: sessionTeam, employees: ergazomenoi
             });
             const readWarnings = [];
+            const resolvedProfiles = group ? new Map() : null;
             const resolveReviewProfile = (reviewDate, employee, history) => {
                 const frozenProfile = req.__authoritativeFrozenProfiles?.get(`${employee.kodikos}|${dateKeyUtc(reviewDate)}`);
                 if (frozenProfile) return frozenProfile;
@@ -8440,10 +9037,13 @@ class erganhController {
                 // employment cycles. Their history cannot downgrade the owned
                 // days to stored-only presentation or suppress Stage 2 checks.
                 const lifecycleEmployee = lifecycleByKodikos.get(String(employee.kodikos || ''));
-                return lifecycleEmployee && !isDateWithinEmploymentPeriod(reviewDate, lifecycleEmployee)
-                    ? resolve()
-                    : resolveProfileForStoredRead(resolve,
-                        { employeeKodikos: employee.kodikos, warnings: readWarnings });
+                const owned = lifecycleEmployee && !isDateWithinEmploymentPeriod(reviewDate, lifecycleEmployee);
+                const key = employee.kodikos && `${employee.kodikos}|${dateKeyUtc(reviewDate)}|${Boolean(owned)}`;
+                if (key && resolvedProfiles?.has(key)) return resolvedProfiles.get(key);
+                const profile = owned ? resolve() : resolveProfileForStoredRead(resolve,
+                    { employeeKodikos: employee.kodikos, warnings: readWarnings });
+                if (key) resolvedProfiles?.set(key, profile);
+                return profile;
             };
 
             const deviationsFilter = {
@@ -8467,6 +9067,7 @@ class erganhController {
                 deviationsFilter.kodikos = String(kodikos).trim();
             }
 
+            if (group) restrictEmployeeCodes(deviationsFilter, group.codes);
             const deviations = await ProdhlomenaOrariaDeviationsModel.find(deviationsFilter)
                 .sort({ ypokatasthma: 1, kodikos: 1, week_apo: 1 })
                 .lean();
@@ -8580,6 +9181,7 @@ class erganhController {
                               team: sessionTeam,
                               company_kod: companyId,
                               execution_status: 'APPLIED',
+                              ...(group ? restrictEmployeeCodes({}, group.codes, 'employee_kodikos') : {}),
                               ...(String(ypokatasthma || '').trim()
                                   ? {
                                         ypokatasthma: String(ypokatasthma)
@@ -8605,6 +9207,7 @@ class erganhController {
                 weeklyCanonicalDecisions
             );
 
+            const breakByDay = group ? new Map() : null;
             const enrichLoadedReviewRow = (r) => {
                 if (r.authoritative_source === 'FROZEN_FINALIZED') return { ...r,
                     employeeName: `${ergByKodikos.get(r.kodikos)?.eponymo || ''} ${ergByKodikos.get(r.kodikos)?.onoma || ''}`.trim() };
@@ -8616,9 +9219,10 @@ class erganhController {
                 const effectiveProfile = resolveWeeklyHrSearchDailyProfile({ row: r,
                     employee: erg || {}, istorikoRows: istorikoRowsForEmployee,
                     resolveProfileForDate });
-                const breakConfiguration = resolveBreakConfigurationForDate(
-                    r.hmeromhnia, istorikoRowsForEmployee, erg || {}
-                );
+                const key = String(r._id);
+                const breakConfiguration = breakByDay?.get(key) || resolveBreakConfigurationForDate(
+                    r.hmeromhnia, istorikoRowsForEmployee, erg || {});
+                breakByDay?.set(key, breakConfiguration);
                 const reviewPhaseCode = getReviewPhaseCodeForRow(r, phaseContextByKodikos);
                 const preparedRow = effectiveProfile.resolution_blocked ? { ...r,
                     effective_profile_resolution_blocked: true,
@@ -8659,6 +9263,7 @@ class erganhController {
             const boundaryDecisions = await ApasxoliseisWeeklyRepoTransferDecisionModel.find({
                 team: sessionTeam, company_kod: companyId,
                 ypokatasthma: String(ypokatasthma || '').padStart(4, '0'),
+                ...(group ? restrictEmployeeCodes({}, group.codes, 'employee_kodikos') : {}),
                 resolution_kind: 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION', resolution_status: 'RESOLVED',
                 week_start: mongoose.trusted({ $lte: reviewPeriodEnd }),
                 week_end: mongoose.trusted({ $gte: reviewPeriodStart })
@@ -9036,11 +9641,14 @@ class erganhController {
             const stage1IndexState = await stage1IndexStateRead;
             const storedStage1Payloads = reconstructionRequiredReadOnly ? undefined : canonicalLifecycleProjections.map(entry => {
                 const key = `${String(entry.scope.employee_kodikos || '')}|${dateKeyUtc(entry.scope.week_start)}`;
-                return preparedSearchStage1Payload({ entry,
+                const stageEntry = compactStage1 ? { scope: entry.scope, lifecycle_projection: entry.lifecycle_projection } : entry;
+                const payload = preparedSearchStage1Payload({ entry: stageEntry,
                     weekRows: preparedLifecycleContext.rowsByEmployeeWeek.get(key) || [],
                     state: preparedLifecycleContext.workflowByEmployeeWeek.get(key) || {},
                     companySettings: preparedLifecycleContext.companySettings, indexState: stage1IndexState,
                     readWarnings });
+                if (compactStage1) delete payload.lifecycle_projection;
+                return payload;
             });
             for (const issue of req.__authoritativeBlockedWeeks || []) {
                 const blocked = require('../../services/ergazomenoi/authoritativeCrossPeriodRowsService')
@@ -9052,12 +9660,18 @@ class erganhController {
             }
             return res.json({
                 storedStage1Payloads,
+                ...(compactStage1 ? { compactStage1: true } : {}),
+                search_policy_preview: searchPolicyRead ? await searchPolicyRead : undefined,
                 period_control: periodControlRead ? await periodControlRead : undefined,
                 success: true,
                 page: pageNum,
                 limit: limitNum,
-                total,
-                totalPages: Math.ceil(total / limitNum),
+                total: group ? reviewRows.length : total,
+                totalPages: group ? 1 : Math.ceil(total / limitNum),
+                ...(group ? { employee_group: group.metadata, coverage: {
+                    state: 'STORED', rows_current: reviewRows.length, rows_expected: rows.length, period_certified: false,
+                    revision: [presentationPeriodState?.version, presentationPeriodState?.write_fence_version].join('|')
+                } } : {}),
                 rows: reviewRows,
                 read_warnings: readWarnings,
                 deviations: appendStage4BlockedDeviationRows({ deviations: enrichedDeviations,
@@ -9091,6 +9705,9 @@ class erganhController {
         }
     };
 
+    static employmentLoanTransferDependencies = { loadFrozenContext: loadInterimFrozenContext,
+        verifyMonthly: assertIncrementalMonthlyRevision };
+
     static getProdhlomenaOrariaOrphanQualityCheck = async (req, res) => {
         try {
             const { apo_hmeromhnia, eos_hmeromhnia, ypokatasthma, kodikos } = req.query;
@@ -9115,12 +9732,14 @@ class erganhController {
             };
             if (employeeCode) filter.kodikos = employeeCode;
 
+            const group = req.query.employee_limit === undefined ? null : await loadEmploymentReviewEmployeeGroup(req);
+            if (group) restrictEmployeeCodes(filter, group.codes);
             await applyEmploymentDepartureScopeToFilters({
                 filters: [filter],
                 team: req.session.userTeam,
                 companyId: req.session.companyInUse,
                 ypokatasthma: branch,
-                kodikos: employeeCode
+                kodikos: employeeCode, employeeCodes: group ? filter.kodikos : null
             });
 
             const rows = await ProdhlomenaOrariaModel.find(filter)
@@ -9255,16 +9874,17 @@ class erganhController {
                 filter.kodikos = String(kodikos).trim();
             }
 
-            const { descriptors: lifecycleDescriptors, employmentScope } =
-                await applyEmploymentDepartureScopeToFilters({
-                    filters: [filter],
-                    team: sessionTeam,
-                    companyId,
-                    ypokatasthma,
-                    kodikos
-                });
-
-            await assertErganiScopeCurrent(ProdhlomenaOrariaModel, filter, null, { employmentScope });
+            const prepared = req[preparedPolicySearch];
+            const group = prepared?.group || (req.query.employee_limit === undefined ? null : await loadEmploymentReviewEmployeeGroup(req));
+            if (prepared) filter.kodikos = prepared.codeFilter;
+            else if (group) restrictEmployeeCodes(filter, group.codes);
+            const { descriptors: lifecycleDescriptors, employmentScope } = prepared
+                ? { descriptors: prepared.lifecycleDescriptors, employmentScope: prepared.employmentScope }
+                : await applyEmploymentDepartureScopeToFilters({ filters: [filter], team: sessionTeam, companyId,
+                    ypokatasthma, kodikos, employeeCodes: group ? filter.kodikos : null });
+            if (prepared) require('../../services/ergazomenoi/employmentReviewLifecycleScopeService')
+                .applyEmploymentReviewLifecycleScope(filter, employmentScope);
+            else await assertErganiScopeCurrent(ProdhlomenaOrariaModel, filter, null, { employmentScope });
             const [rows, total] = await Promise.all([
                 ProdhlomenaOrariaModel.find(filter)
                     .select(
@@ -9279,10 +9899,10 @@ class erganhController {
                             'is_locked locked_by locked_at'
                     )
                     .sort({ ypokatasthma: 1, kodikos: 1, hmeromhnia: 1 })
-                    .skip(skip)
-                    .limit(limitNum)
+                    .skip(group ? 0 : skip)
+                    .limit(group ? 0 : limitNum)
                     .lean(),
-                ProdhlomenaOrariaModel.countDocuments(filter)
+                group ? null : ProdhlomenaOrariaModel.countDocuments(filter)
             ]);
             assertErganiResultsCurrent(rows);
 
@@ -9314,10 +9934,10 @@ class erganhController {
                 });
             }
 
-            const rowStartDates = rows
+            const rowStartDates = requestedPeriodStart ? [] : rows
                 .map((row) => clampDateStartUtc(row.hmeromhnia))
                 .filter(Boolean);
-            const rowEndDates = rows
+            const rowEndDates = requestedPeriodEnd ? [] : rows
                 .map((row) => clampDateEndUtc(row.hmeromhnia))
                 .filter(Boolean);
             const periodStart =
@@ -9441,18 +10061,23 @@ class erganhController {
                 reusableApprovals: reusableDecisionRules
             });
 
+            const responseRows = prepared ? [...new Map(previewRows.filter(row => row.prodhlomena_oraria_id &&
+                (!row.preview_id || String(row.preview_id) === String(row.prodhlomena_oraria_id)))
+                .map(row => [String(row.prodhlomena_oraria_id), row])).values()]
+                .filter(row => row.policyResult)
+                .map(({ prodhlomena_oraria_id, policyResult }) => ({ prodhlomena_oraria_id, policyResult })) : previewRows;
             return res.json(
                 composePolicyPreviewResponse({
                     baseResponse: {
                         success: true,
                         page: pageNum,
                         limit: limitNum,
-                        total,
-                        totalPages: Math.ceil(total / limitNum),
+                        total: group ? rows.length : total,
+                        totalPages: group ? 1 : Math.ceil(total / limitNum),
                         count: previewRows.length,
                         summary,
                         grouping,
-                        rows: previewRows
+                        rows: responseRows
                     },
                     atomicGroupProjection
                 })
@@ -9695,7 +10320,9 @@ class erganhController {
 
     static getWeeklyCanonicalDecisionCurrent = async (req, res) => {
         try {
-            const context = await loadWeeklyCanonicalDecisionContext({
+            const context = req.query?.interim_row_id
+                ? await interimCanonicalDecisionContext(req, req.query)
+                : await loadWeeklyCanonicalDecisionContext({
                 session: req.session,
                 ypokatasthma: req.query?.ypokatasthma,
                 employee_kodikos: req.query?.employee_kodikos,
@@ -9728,10 +10355,11 @@ class erganhController {
             // The persisted FINALIZED flag determines the existing live/frozen
             // branch. Live boundary reads do not depend on fingerprint CPU or
             // index readiness, so overlap them without omitting either check.
+            const groupPresentation = req.path === '/api/prodhlomena-oraria/review' && req.query.employee_limit !== undefined;
             const finalizedRead = recordRead
                 ? recordRead.then(record => record?.status === 'FINALIZED')
                 : stateRead.then(state => state.stored_status === 'FINALIZED');
-            const earlyBoundary = finalizedRead.then(async finalized => finalized ? { skipped: true } :
+            const earlyBoundary = finalizedRead.then(async finalized => finalized || groupPresentation ? { skipped: true } :
                 { value: await timeReviewRead(req, 'current_boundary', () => assertWtoDailyBoundaryReady({ scope, session: req.session },
                     options => readPresentationBoundaryContext(req, options))) })
                 .catch(error => ({ error }));
@@ -9740,16 +10368,15 @@ class erganhController {
                 getPeriodControlIndexState(),
                 ApasxoliseisPeriodCorrectiveCaseModel.findOne({ ...scope }).sort({ opened_at: -1 })
                     .select('case_id status opened_at reason corrective_delta corrected_result_fingerprint').lean(),
-                getPeriodLifecycleIndexState({ parallel: true }),
-                getWtoDailySubmissionIndexState()
+                groupPresentation ? { ready: false } : getPeriodLifecycleIndexState({ parallel: true }),
+                groupPresentation ? { ready: false } : getWtoDailySubmissionIndexState()
             ]);
             const submittedDocument = await resolveFinalWtoDailySubmittedDocument({ scope,
                 periodControlResolver: async () => state });
-            const finalSnapshot = state.stored_status === 'FINALIZED' && state.frozen_snapshot_id
+            const finalSnapshot = !groupPresentation && state.stored_status === 'FINALIZED' && state.frozen_snapshot_id
                 ? await ApasxoliseisPeriodFrozenSnapshotModel.findOne({ _id: state.frozen_snapshot_id,
                     ...scope, frozen_snapshot_fingerprint: state.frozen_snapshot_fingerprint })
                     .select('frozen_snapshot').lean() : null;
-            const finalRows = finalSnapshot?.frozen_snapshot?.daily_results || [];
             let finalProjection = null;
             let finalProjectionError = null;
             let deferredBoundaryReadiness = { status: 'READY', unresolved_deferred_week_ids: [] };
@@ -9770,7 +10397,7 @@ class erganhController {
                     }
                 }
             }
-            if (!finalSnapshot?.frozen_snapshot && state.stored_status !== 'FINALIZED') {
+            if (!groupPresentation && !finalSnapshot?.frozen_snapshot && state.stored_status !== 'FINALIZED') {
                 try {
                     const boundary = await earlyBoundary;
                     if (boundary.error) throw boundary.error;
@@ -9790,6 +10417,8 @@ class erganhController {
                     .select('employee_kodikos typos_apodoxon corrective_aa_misthodosias gross_corrective_delta offset_applied withholding_amount payable_now carry_forward_created posting_status').lean() : [];
             return res.json({
                 success: true,
+                group_presentation: groupPresentation,
+                scope,
                 status: state.stored_status,
                 effective_mode: state.effective_mode,
                 deadline: state.deadline,
@@ -9835,9 +10464,10 @@ class erganhController {
                     historical_reconstruct: state.can_historical_reconstruct,
                     historical_reassess: state.can_historical_reassess,
                     historical_calculate: state.can_historical_calculate,
-                    lock_period: ['NORMAL', 'HISTORICAL_RECONSTRUCTED'].includes(state.effective_mode),
+                    lock_period: ['NORMAL', 'HISTORICAL_RECONSTRUCTED'].includes(state.effective_mode) &&
+                        monthlyCalculationReady(scope, state),
                     unlock_period: state.can_unlock_period,
-                    finalize_period: state.can_finalize && lifecycleIndexReadiness.ready && deferredBoundaryReadiness.status === 'READY',
+                    finalize_period: !groupPresentation && state.can_finalize && lifecycleIndexReadiness.ready && deferredBoundaryReadiness.status === 'READY',
                     submit_final_wtodailya: !submittedDocument.found && canSubmitFinalWtoDaily({ state,
                         frozenSnapshot: finalSnapshot?.frozen_snapshot,
                         lifecycleIndexesReady: lifecycleIndexReadiness.ready,
@@ -9981,20 +10611,31 @@ class erganhController {
     static finalizeEmploymentReviewPeriod = async (req, res) => {
         try {
             const scope = await activeEmploymentReviewPeriodScope(req, req.body?.ypokatasthma);
-            const snapshotInput = await loadEmploymentPeriodFrozenSnapshotInput(req, scope);
-            await assertWtoDailyBoundaryReady({ scope, session: req.session,
-                frozenSnapshot: { scope, daily_results: snapshotInput.dailyResults, employees: snapshotInput.employees } });
             const result = await finalizeEmploymentPeriod({ session: req.session, scope,
-                reason: req.body?.reason, requestId: req.body?.request_id, snapshotInput,
-                loadFreshSnapshotInput: ({ session }) => loadEmploymentPeriodFrozenSnapshotInput(req, scope, session),
-                claimSnapshotInputs: (input, session) => claimEmploymentPeriodFrozenSnapshotInputs(input, session),
+                reason: req.body?.reason, requestId: req.body?.request_id,
+                requireMonthlyCalculation: true, scalableStorage: {},
+                loadSnapshotInput: async ({ control }) => {
+                    await assertIncrementalMonthlyRevision(scope, control, null);
+                    return loadEmploymentPeriodFrozenSnapshotInput(req, scope, null, { segmented: true });
+                },
+                verifyFinalizationBoundary: input => assertWtoDailyBoundaryReady({ scope, session: req.session,
+                    batchReads: true,
+                    frozenSnapshot: { scope, employees: input.employees, daily_results: input.dailyResults
+                        .filter(row => dateKeyUtc(row.hmeromhnia) <= dateKeyUtc(endOfWeekSundayUtc(scope.period_start))) } }),
+                loadFreshSnapshotInput: async ({ session, control, verificationOnly }) => {
+                    await assertIncrementalMonthlyRevision(scope, control, session);
+                    return loadEmploymentPeriodFrozenSnapshotInput(req, scope, session, { segmented: true, verificationOnly });
+                },
+                claimSnapshotInputs: claimEmploymentPeriodFrozenSnapshotInputs,
                 indexGuard: assertPeriodLifecycleIndexesReady });
             return res.status(result.idempotent ? 200 : 201).json({ success: true,
                 idempotent: result.idempotent, status: 'FINALIZED',
                 message: 'Η περίοδος οριστικοποιήθηκε και το ιστορικό αποτέλεσμα πάγωσε.',
                 frozen_snapshot_fingerprint: result.snapshot.frozen_snapshot_fingerprint });
         } catch (error) { return res.status(error.statusCode || 500).json({ success: false,
-            code: error.code, message: error.statusCode ? error.message : 'Η οριστικοποίηση περιόδου απέτυχε.' }); }
+            code: error.code, message: error.statusCode ? error.message : 'Η οριστικοποίηση περιόδου απέτυχε.',
+            ...(error.code === 'EMPLOYMENT_FROZEN_SNAPSHOT_TOO_LARGE'
+                ? { snapshot_bytes: error.snapshotBytes, snapshot_bytes_is_minimum: error.snapshotBytesIsMinimum } : {}) }); }
     };
 
     static previewWtoDailySubmissionRevision = async (req, res) => {
@@ -10040,7 +10681,8 @@ class erganhController {
                     if (!readiness.ready || state.stored_status !== 'FINALIZED' || state.past_deadline) {
                         throw Object.assign(new Error('Η περίοδος δεν επιτρέπει ασφαλή εμπρόθεσμη υποβολή.'), { code: 'WTODAILY_REVISION_PERIOD_NOT_READY', statusCode: 409 });
                     }
-                    const snapshot = JSON.parse(JSON.stringify(document.frozen_snapshot));
+                    const snapshot = { ...document.frozen_snapshot,
+                        daily_results: document.frozen_snapshot.daily_results.map(row => ({ ...row })) };
                     for (const correction of revision.corrections) {
                         const row = snapshot.daily_results.find(item => String(item._id) === correction.row_id);
                         Object.assign(row, correction.after);
@@ -10438,7 +11080,22 @@ class erganhController {
                 reason: req.body?.reason,
                 requestId: req.body?.request_id,
                 expectedVersion: req.body?.expected_version,
-                indexGuard: assertPeriodControlIndexesReady
+                indexGuard: assertPeriodControlIndexesReady,
+                verifyMonthlyLock: async ({ scope, control, now, session }) => {
+                    if (!monthlyCalculationReady(scope, control, now)) {
+                        const code = 'EMPLOYMENT_MONTH_CALCULATION_REQUIRED';
+                        throw Object.assign(new Error('Το κλείδωμα σταμάτησε επειδή δεν έχει ολοκληρωθεί ο πλήρης υπολογισμός του μήνα. '
+                            + '1. Μετά τη λήξη του μήνα εκτελέστε Υπολογισμό Απασχολήσεων για όλη την περίοδο. '
+                            + '2. Ελέγξτε τα αποτελέσματα και επαναλάβετε το κλείδωμα. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: ' + code),
+                        { code, statusCode: 409 });
+                    }
+                    await assertIncrementalMonthlyRevision(scope, control, session);
+                    await assertErganiScopeCurrent(ProdhlomenaOrariaModel, {
+                        team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
+                        hmeromhnia: mongoose.trusted({ $gte: asDateOnlyUtc(scope.period_start),
+                            $lte: asDateOnlyUtc(scope.period_end, true) })
+                    }, session);
+                }
             });
             return res.status(result.idempotent ? 200 : 201).json({
                 success: true,
@@ -10451,6 +11108,8 @@ class erganhController {
                     ? 'Η περίοδος κλειδώθηκε.' : 'Η περίοδος ξεκλειδώθηκε.'
             });
         } catch (error) {
+            const pending = pendingResultResponse(error);
+            if (pending) return res.status(409).json(pending);
             const status = error.code === 'PERIOD_CONTROL_INDEXES_NOT_READY' ? 503 : error.statusCode || 500;
             return res.status(status).json({ success: false, code: error.code,
                 message: status < 500 || status === 503 ? error.message : 'Η μεταβολή κατάστασης περιόδου απέτυχε.' });
@@ -10459,7 +11118,9 @@ class erganhController {
 
     static getWeeklyCanonicalDecisions = async (req, res) => {
         try {
-            const context = await loadWeeklyCanonicalDecisionContext({
+            const context = req.query?.interim_row_id
+                ? await interimCanonicalDecisionContext(req, req.query)
+                : await loadWeeklyCanonicalDecisionContext({
                 session: req.session,
                 ypokatasthma: req.query?.ypokatasthma,
                 employee_kodikos: req.query?.employee_kodikos,
@@ -10488,8 +11149,10 @@ class erganhController {
 
     static createWeeklyCanonicalDecision = async (req, res) => {
         try {
-            const body = req.body || {};
-            const context = await loadWeeklyCanonicalDecisionContext({
+            const { interim_row_id, interim_day, interim_week, interim_snapshot, ...body } = req.body || {};
+            const interimInput = { ...body, interim_row_id, interim_day, interim_week };
+            const context = interim_row_id ? await interimCanonicalDecisionContext(req, interimInput)
+                : await loadWeeklyCanonicalDecisionContext({
                 session: req.session,
                 ypokatasthma: body.ypokatasthma,
                 employee_kodikos: body.employee_kodikos,
@@ -10500,6 +11163,8 @@ class erganhController {
                 end: context.scope.week_end,
                 kind: 'WEEKLY_CONTEXT'
             });
+            if (interim_row_id && (!interim_snapshot || context.snapshot?.fingerprint !== interim_snapshot))
+                throw staleReviewError();
             const command = validateCommandForCurrentContext({ session: req.session, body, context });
             const result = await recordWeeklyCanonicalDecision({
                 session: req.session,
@@ -10509,7 +11174,14 @@ class erganhController {
                     const fenced = await runWithPeriodWriteFence({
                         scope: periodAccess.scope,
                         expectedToken: periodAccess.token,
-                        work: ({ session }) => write(session)
+                        work: async ({ session, state }) => {
+                            if (interim_row_id) {
+                                const fresh = await interimCanonicalDecisionContext(req, interimInput, { session, state });
+                                if (fresh.snapshot?.fingerprint !== interim_snapshot) throw staleReviewError();
+                                validateCommandForCurrentContext({ session: req.session, body, context: fresh });
+                            }
+                            return write(session);
+                        }
                     });
                     return fenced.result;
                 }
@@ -10581,9 +11253,10 @@ class erganhController {
 
     static getWeeklyRepoTransferDecisions = async (req, res) => {
         try {
+            const group = req.query.employee_limit === undefined ? null : await loadEmploymentReviewEmployeeGroup(req);
             const records = await listWeeklyRepoTransferDecisions({
                 session: req.session,
-                filters: req.query
+                filters: req.query, employeeCodes: group?.codes
             });
             return res.json({ success: true, records });
         } catch (error) {
@@ -10598,6 +11271,96 @@ class erganhController {
                     ? error.message
                     : 'Δεν ήταν δυνατή η ανάκτηση των αποφάσεων.'
             });
+        }
+    };
+
+    static interimWeeklyRepoTransfer = async (req, res) => {
+        try {
+            assertCriticalEmploymentDecisionRole(req.session);
+            const input = req.body || {};
+            const runtime = getWeeklyRepoTransferApplyRuntimeState();
+            if (!runtime.enabled) throw interimError(runtime.code,
+                'Η μεταφορά ΡΕΠΟ σταμάτησε επειδή η εφαρμογή εγκεκριμένων μεταφορών είναι απενεργοποιημένη.',
+                'Ζητήστε από τον διαχειριστή να ελέγξει τη διαθεσιμότητα της ενέργειας.');
+            const access = await assertActiveEmploymentReviewPeriodNormal(req, input.ypokatasthma);
+            if (input.approve !== true) {
+                const { snapshot, fingerprint } = await buildInterimRepoTransfer(req, input);
+                return res.json({ success: true, fingerprint,
+                    source: snapshot.source.hmeromhnia, target: snapshot.target.hmeromhnia });
+            }
+            const request = String(input.request_id || '');
+            const reason = String(input.reason || '').trim();
+            if (!reason || !/^[A-Za-z0-9._:-]{16,80}$/.test(request)) throw interimError(
+                'EMPLOYMENT_INTERIM_TRANSFER_APPROVAL_REQUIRED',
+                'Η μεταφορά ΡΕΠΟ σταμάτησε επειδή δεν επιβεβαιώθηκε η έγκριση με αιτιολογία.',
+                'Ελέγξτε τις δύο ημέρες και συμπληρώστε την αιτιολογία της μεταφοράς.');
+            await assertWeeklyRepoTransferApplyIndexesReady();
+            const result = await runWithPeriodWriteFence({ ...access, expectedToken: access.token,
+                work: async ({ session, state }) => {
+                    const identity = { team: access.scope.team, company_kod: access.scope.company_kod,
+                        ypokatasthma: access.scope.ypokatasthma };
+                    const oldExecution = await ApasxoliseisWeeklyRepoTransferExecutionModel.findOne({
+                        ...identity, request_id: request, employee_kodikos: input.employee_kodikos,
+                        week_start: asDateOnlyUtc(input.week_start)
+                    }).session(session).lean();
+                    if (oldExecution) {
+                        if (oldExecution.decision_fingerprint !== input.fingerprint ||
+                            String(oldExecution.created_by_user_id) !== String(req.session.userId) ||
+                            oldExecution.authorization_metadata?.authority !== 'INTERIM_HR_APPROVAL') throw staleReviewError();
+                        const recorded = await ApasxoliseisWeeklyRepoTransferDecisionModel.findOne({
+                            ...identity, _id: oldExecution.decision_id
+                        }).select('notes').session(session).lean();
+                        if (recorded?.notes !== reason) throw staleReviewError();
+                        return { idempotent: true };
+                    }
+                    const prepared = await buildInterimRepoTransfer(req, input, { session, state });
+                    const { snapshot, weekRows } = prepared;
+                    if (prepared.fingerprint !== input.fingerprint) throw staleReviewError();
+                    const command = {
+                        proposal_id: snapshot.proposal_id, expected_source_id: snapshot.source.prodhlomena_oraria_id,
+                        expected_target_id: snapshot.target.prodhlomena_oraria_id, expected_proposal_version: snapshot.proposal_version,
+                        expected_choice_code: snapshot.choice_code, decision_code: 'APPROVE_PROPOSAL', notes: reason,
+                        request_id: request
+                    };
+                    const approval = await createWeeklyRepoTransferDecision({ session: req.session, payload: command,
+                        dbSession: session, reconstruct: () => prepared, revalidateInTransaction: true,
+                        claimReconstructedInputs: true });
+                    const decision = await ApasxoliseisWeeklyRepoTransferDecisionModel.findOne({
+                        ...identity, _id: approval.decision.id
+                    }).session(session).lean();
+                    const { pick, pickCurrentGuardValues, preflightWeeklyRepoTransferApplyPrepared } =
+                        require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferApplyPreflightService');
+                    const { plan } = preflightWeeklyRepoTransferApplyPrepared({
+                        session: req.session, payload: { decision_id: approval.decision.id, request_id: request },
+                        decision, rebuilt: prepared });
+                    const pair = [plan.source.id, plan.target.id];
+                    // The preview uses the interim calculated values. The atomic writer
+                    // must compare against and audit the actual persisted values.
+                    const storedById = new Map(weekRows.map(row => [String(row._id), row]));
+                    const forWrite = member => {
+                        const row = storedById.get(member.id);
+                        if (!row || row.is_locked !== false) throw staleReviewError();
+                        return { ...member, before: pick(row), expected_current: pickCurrentGuardValues(row) };
+                    };
+                    const execution = await require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferAtomicWriterService')
+                        .writeWeeklyRepoTransferAtomically({ plan: { ...plan, source: forWrite(plan.source),
+                            target: forWrite(plan.target), authorization_metadata: {
+                                authority: 'INTERIM_HR_APPROVAL', original_approval_id: approval.decision.id
+                            } }, dbSession: session });
+                    const updated = await ProdhlomenaOrariaModel.updateMany({ ...identity,
+                        _id: mongoose.trusted({ $in: pair }) }, {
+                        $unset: { 'ergani_pipeline.interim': '' },
+                        $set: { 'ergani_pipeline.interim_transfer': { execution_id: String(execution._id),
+                            week_sources: weekRows.map(sourceFingerprint) } }
+                    }, { session, timestamps: false });
+                    if (updated.matchedCount !== pair.length) throw staleReviewError();
+                    return { idempotent: false };
+                } });
+            return res.json({ success: true, ...result.result, message: 'Η εγκεκριμένη μεταφορά ΡΕΠΟ αποθηκεύτηκε και στις δύο ημέρες.' });
+        } catch (error) {
+            console.error('[interimWeeklyRepoTransfer]', error.code || error.name);
+            const response = buildEmploymentReviewUpdateErrorResponse(error);
+            return res.status(error.statusCode || response.status).json(response.body);
         }
     };
 
@@ -12291,13 +13054,13 @@ class erganhController {
         }
     };
 
-    static employmentPeriodCalculationDependencies = () => require('../../utils/employmentReviewPerformance').instrumentFunctions({
+    static employmentPeriodCalculationDependencies = ({ interim = false, regularRequest = false } = {}) => require('../../utils/employmentReviewPerformance').instrumentFunctions({
             ATOMIC_REPO_TRANSFER_ROW_FIELDS,
             AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS,
             ErgazomenoiModel,
             IstorikoProslhpseonAllagonModel,
             Models_A,
-            ProdhlomenaOrariaModel,
+            ProdhlomenaOrariaModel: interim ? interimCalculationRowModel(ProdhlomenaOrariaModel) : ProdhlomenaOrariaModel,
             acquirePeriodCalculationOwnership,
             approvedLeaveCalculationRow,
             asDateOnlyUtc,
@@ -12325,7 +13088,7 @@ class erganhController {
             getWeeklyRepoTransferApplyRuntimeState,
             getWorkTimeRules,
             isDateInsideRange,
-            isDateWithinEmploymentPeriod,
+            isDateWithinEmploymentPeriod: regularRequest ? isDateWithinEmploymentReviewPeriod : isDateWithinEmploymentPeriod,
             isRegularWorkingDayForOverwork,
             listActiveReusablePolicyDecisionRecords,
             loadAppliedRepoTransferProtectionContext,
@@ -12336,19 +13099,97 @@ class erganhController {
             readOperationalHistory,
             releasePeriodCalculationOwnership,
             runPossibleLeaveRepoAutoRuntime,
-            runWeeklyRepoPostCheck,
+            runWeeklyRepoPostCheck: args => runWeeklyRepoPostCheck({ ...args, respectLoanOwnership: regularRequest }),
             runWithPeriodCalculationWriteFence,
             scheduledWorkingDay,
             startOfWeekMondayUtc,
             temporalProfile,
-            validateApplySession
+            validateApplySession,
+            loadInterimFrozenContext,
+            ...(regularRequest ? { loadIncrementalScope: input => loadIncrementalScope({ ...input,
+                loadFrozenContext: loadInterimFrozenContext }), claimIncrementalInputs: ({ scope, session }) =>
+                require('../../services/ergazomenoi/employeeHistoryPeriodSerializationService')
+                    .claimCompanyPeriodSerialization({ connection: mongoose.connection, scope, session }) } : {}),
+            ...(regularRequest && !interim ? monthlyInterimDecisionDependencies() : {})
     });
 
+    static calculateEmploymentEmployeeBatch = async (req, res) => {
+        let attempted = false;
+        try {
+            const input = req.body;
+            const options = employeeGroupOptions(input, { fullGroup: true });
+            if (!options || input.historical_reconstruction_request_id || !req.programmataAccessScope?.ypokatasthma) {
+                throw groupError('EMPLOYMENT_EMPLOYEE_BATCH_INVALID', 'Ο υπολογισμός σταμάτησε επειδή δεν προσδιορίστηκε έγκυρο παράρτημα και ομάδα.');
+            }
+            const scope = allowFullMonthInterim(await activeEmploymentReviewPeriodScope(req, req.programmataAccessScope.ypokatasthma));
+            const range = validateInterimRange(scope, input.apo_hmeromhnia, input.eos_hmeromhnia, athensBusinessDate());
+            const { state } = await assertNormalPeriod({ scope });
+            if (state.stored_status !== 'OPEN' || state.effective_mode !== 'NORMAL') {
+                throw groupError('EMPLOYMENT_EMPLOYEE_BATCH_PERIOD', 'Ο υπολογισμός ομάδας απαιτεί ανοικτή περίοδο.');
+            }
+            const filter = { team: scope.team, company_kod: scope.company_kod, ypokatasthma: scope.ypokatasthma,
+                hmeromhnia: mongoose.trusted({ $gte: asDateOnlyUtc(range.from), $lte: asDateOnlyUtc(range.through, true) }) };
+            if (input.kodikos && typeof input.kodikos === 'string') filter.kodikos = input.kodikos.trim();
+            const readGroup = (session = null) => selectLiveReviewGroup(ProdhlomenaOrariaModel, filter, options,
+                { employeeModel: ErgazomenoiModel, session });
+            const group = await readGroup();
+            if (!group.codes.length || group.codes.some(code => group.identities.get(code)?.length !== 1)) {
+                throw groupError('EMPLOYMENT_EMPLOYEE_BATCH_IDENTITY', 'Ο υπολογισμός σταμάτησε επειδή δεν επιβεβαιώθηκε μία μοναδική ενεργή εγγραφή για κάθε εργαζόμενο της ομάδας.');
+            }
+            options.expected = group.metadata.population;
+            const confirmation = interimFrozenRevision([scope, range, req.session.userId, state.version || 1,
+                group.metadata, input.proorh_proseleysh || '', input.proorhApoxorhsh_stathera || '']);
+            const chunks = Math.ceil(group.codes.length / workerBatchSize);
+            if (input.employee_batch === 'preview') return res.json({ success: true, range,
+                employee_group: group.metadata, confirmation, chunks });
+            const chunk = Number(input.employee_batch_index);
+            if (input.employee_batch !== 'apply' || input.employee_batch_confirmation !== confirmation ||
+                !Number.isSafeInteger(chunk) || chunk < 0 || chunk >= chunks) {
+                throw groupError('EMPLOYMENT_EMPLOYEE_BATCH_CONFIRMATION', 'Ο υπολογισμός σταμάτησε επειδή δεν επιβεβαιώθηκε το εύρος εγγραφής.');
+            }
+            const employeeCodes = group.codes.slice(chunk * workerBatchSize, (chunk + 1) * workerBatchSize);
+            const { createEmploymentPeriodCalculationService } = require('../../services/ergazomenoi/employmentPeriodCalculationService');
+            const dependencies = erganhController.employmentPeriodCalculationDependencies({ interim: true, regularRequest: true });
+            const acquire = dependencies.acquirePeriodCalculationOwnership;
+            dependencies.acquirePeriodCalculationOwnership = args => acquire({ ...args, employeeBatch: true });
+            const load = dependencies.loadIncrementalScope;
+            const claim = dependencies.claimIncrementalInputs;
+            dependencies.loadIncrementalScope = async args => {
+                const result = await load({ ...args, employeeCodes });
+                assertMonthlyCoverage({ ...scope, period_start: asDateOnlyUtc(range.from), period_end: asDateOnlyUtc(range.through) }, result);
+                return result;
+            };
+            dependencies.claimIncrementalInputs = async args => {
+                await claim(args);
+                await readGroup(args.session);
+            };
+            attempted = true;
+            const outcome = await createEmploymentPeriodCalculationService(dependencies)({
+                input: { ...input, calculation_mode: 'INTERIM' }, accessScope: req.programmataAccessScope,
+                actorSession: req.session, enforceBusinessDate: true, resolvePeriodScope: () => scope });
+            return res.status(outcome.statusCode).json({ ...outcome.result, employee_group: group.metadata,
+                batch_index: chunk, batch_count: chunks, next_batch: outcome.result.success && chunk + 1 < chunks ? chunk + 1 : null });
+        } catch (error) {
+            if (error.statusCode && error.code) return res.status(error.statusCode).json({ success: false,
+                code: error.code, message: error.message });
+            console.error('[calculateEmploymentEmployeeBatch]', error);
+            const failure = interimError('EMPLOYMENT_EMPLOYEE_BATCH_FAILED',
+                'Ο υπολογισμός σταμάτησε πριν επιβεβαιωθεί η ομάδα εργαζομένων.',
+                'Ελέγξτε την ομάδα και ζητήστε νέα προεπισκόπηση.', { uncertain: attempted });
+            return res.status(500).json({ success: false, code: failure.code, message: failure.message });
+        }
+    };
+
     static calcApasxolhseisPeriodoy = async (req, res) => {
+        if (req.body?.employee_batch !== undefined) return erganhController.calculateEmploymentEmployeeBatch(req, res);
         const { createEmploymentPeriodCalculationService } = require('../../services/ergazomenoi/employmentPeriodCalculationService');
-        const calculate = createEmploymentPeriodCalculationService(erganhController.employmentPeriodCalculationDependencies());
+        const calculate = createEmploymentPeriodCalculationService(erganhController.employmentPeriodCalculationDependencies({
+            interim: req.body?.calculation_mode === 'INTERIM',
+            regularRequest: !req.body?.historical_reconstruction_request_id
+        }));
         const outcome = await calculate({ input: req.body,
             accessScope: req.programmataAccessScope, actorSession: req.session,
+            enforceBusinessDate: true,
             resolvePeriodScope: branch => activeEmploymentReviewPeriodScope(req, branch) });
         return res.status(outcome.statusCode).json(outcome.result);
     };
@@ -13922,9 +14763,9 @@ class erganhController {
                 _id: id, team: req.session.userTeam, company_kod: req.session.companyInUse
             }).select(REVIEW_SELECT_FIELDS).lean();
             if (!row) return res.status(404).json({ success: false, message: 'Δεν βρέθηκε η εγγραφή.' });
-            await assertActiveEmploymentReviewOrphanResolutionPeriod(
-                req, row.ypokatasthma, row.hmeromhnia
-            );
+            const access = await assertActiveEmploymentReviewOrphanResolutionPeriod(req, row.ypokatasthma, row.hmeromhnia);
+            if (assertInterimDecisionMode(req, access, row))
+                await loadInterimDecisionEvidence({ req, ...access, row });
             const contextRows = await ProdhlomenaOrariaModel.find({
                 team: req.session.userTeam, company_kod: req.session.companyInUse,
                 ypokatasthma: row.ypokatasthma, kodikos: row.kodikos
@@ -14009,10 +14850,12 @@ class erganhController {
                 company_kod: req.session.companyInUse }).select(REVIEW_SELECT_FIELDS).lean();
             if (!row) return res.status(404).json({ success: false,
                 message: 'Δεν βρέθηκε η εγγραφή.' });
-            await assertActiveEmploymentReviewCardEvidenceResolutionPeriod(
+            const access = await assertActiveEmploymentReviewCardEvidenceResolutionPeriod(
                 req, row.ypokatasthma, row.hmeromhnia,
                 'ημερήσιας πραγματικής εργασίας',
                 'PERIOD_CONTROL_DAILY_ACTUAL_WORK_RESOLUTION_NOT_ALLOWED');
+            if (assertInterimDecisionMode(req, access, row))
+                await loadInterimDecisionEvidence({ req, ...access, row });
             const emergencyIntervals = command?.emergency_hourly_leave_intervals;
             if (Array.isArray(emergencyIntervals) && emergencyIntervals.length > 0) {
                 const category = await Models_A.KathgoriesAdeiasModel.findOne({
@@ -14146,6 +14989,9 @@ class erganhController {
             if (zeroLengthResolutionCommand || dailyResolutionCommand) cleanUpdates = {};
             if (orphanResolutionCommand?.work_intervals !== undefined) cleanUpdates = {};
 
+            if (req.body.interim_evidence && cleanUpdates.kathgoria_adeias_apologistika === 'POSSIBLE_LEAVE' &&
+                cleanUpdates.adeia_apologistika !== true && cleanUpdates.astheneia_apologistika !== true)
+                delete cleanUpdates.kathgoria_adeias_apologistika;
             if (Object.prototype.hasOwnProperty.call(
                 cleanUpdates, 'kathgoria_adeias_apologistika'
             )) {
@@ -14177,6 +15023,32 @@ class erganhController {
             await (boundaryOverrides.assertEmploymentDate || assertReviewRowEmploymentDate)({
                 req, row: oldRecord
             });
+            const interimCommand = Boolean(req.body.interim_evidence);
+            const interimRequest = String(req.body.interim_request_id || '');
+            let interimAccess, interimContext;
+            const interimCommandFingerprint = interimCommand && interimFrozenRevision([
+                changedBy, updates, reason, orphanResolutionCommand, zeroLengthResolutionCommand, dailyResolutionCommand
+            ]);
+            if (interimCommand) {
+                if (!/^[A-Za-z0-9._:-]{16,128}$/.test(interimRequest)) throw staleReviewError();
+                interimAccess = await assertActiveEmploymentReviewPeriodNormal(req, oldRecord.ypokatasthma,
+                    null, { start: oldRecord.hmeromhnia });
+                const approval = oldRecord.ergani_pipeline?.interim_review;
+                if (approval?.request === interimRequest) {
+                    const replay = await runWithPeriodWriteFence({ scope: interimAccess.scope,
+                        expectedToken: interimAccess.token, work: async ({ session, state }) => {
+                            const fresh = await ProdhlomenaOrariaModel.findOne({ _id: oldRecord._id,
+                                team: sessionTeam, company_kod: companyId }).session(session).lean();
+                            const witness = fresh?.ergani_pipeline?.interim_review;
+                            if (state.effective_mode !== 'NORMAL' || !fresh?.is_locked || needsDecisionReview(fresh) ||
+                                witness?.request !== interimRequest || witness?.command !== interimCommandFingerprint)
+                                throw staleReviewError();
+                            return { success: true, idempotent: true, message: 'Η ίδια απόφαση έχει ήδη αποθηκευτεί.' };
+                        } });
+                    return res.json(replay.result);
+                }
+                interimContext = await loadInterimDecisionEvidence({ req, ...interimAccess, row: oldRecord });
+            }
             const lockedOrphanApprovalReplayCandidate = oldRecord.is_locked === true &&
                 orphanResolutionCommand?.approve === true;
             const lockedZeroLengthReplayCandidate = oldRecord.is_locked === true &&
@@ -14190,6 +15062,43 @@ class erganhController {
                     code: 'EMPLOYMENT_REVIEW_RECORD_LOCKED',
                     message: 'Η εγγραφή είναι κλειδωμένη. Ξεκλειδώστε την πριν από νέα επεξεργασία.'
                 });
+            }
+
+            const projectedRecord = interimContext && oldRecord.is_locked !== true
+                ? { ...oldRecord, ...oldRecord.ergani_pipeline.interim.fields } : oldRecord;
+            const interimRepoChanged = interimCommand && typeof cleanUpdates.repo_apologistika === 'boolean' &&
+                cleanUpdates.repo_apologistika !== (projectedRecord.repo_apologistika === true);
+            if (interimContext) {
+                if (needsDecisionReview(oldRecord)) throw staleReviewError();
+                if (interimRepoChanged) requireInterimWeek(interimContext, req.body.interim_evidence);
+                if (interimRepoChanged && cleanUpdates.repo_apologistika === true) {
+                    Object.assign(cleanUpdates, require('../../services/ergazomenoi/apasxoliseisCanonicalDailyClassificationWriterService')
+                        .planCanonicalDailyClassification({ row: projectedRecord, classification: 'REST_REPO' }));
+                }
+                if (!orphanResolutionCommand && !zeroLengthResolutionCommand && !dailyResolutionCommand) {
+                    if (require('../../services/ergazomenoi/apasxoliseisOrphanCardResolutionService')
+                        .actualOrphanPairs(resolveCardPairVerification(oldRecord)).length &&
+                        !oldRecord.orphan_card_resolution) throw interimError('EMPLOYMENT_INTERIM_ORPHAN_REQUIRED',
+                        'Η αποθήκευση σταμάτησε επειδή η ημέρα έχει ανεπίλυτο ορφανό χτύπημα.',
+                        'Ανοίξτε την επίλυση ορφανού χτυπήματος και εγκρίνετε το τεκμηριωμένο διάστημα.');
+                    for (const n of [1, 2, 3]) {
+                        const start = cleanUpdates['apo_ora_0' + n + '_apologistika'];
+                        const end = cleanUpdates['eos_ora_0' + n + '_apologistika'];
+                        if ((start || end) && ![start, end].every(value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)))
+                            throw interimError('EMPLOYMENT_INTERIM_INVALID_INTERVAL',
+                                'Η διόρθωση σταμάτησε επειδή ένα απολογιστικό διάστημα είναι ελλιπές ή μη έγκυρο.',
+                                'Συμπληρώστε έγκυρη ώρα έναρξης και λήξης για κάθε διάστημα.');
+                    }
+                    if (cleanUpdates.adeia_apologistika === true || cleanUpdates.astheneia_apologistika === true) {
+                        const category = await Models_A.KathgoriesAdeiasModel.findOne({
+                            kodikos: cleanUpdates.kathgoria_adeias_apologistika,
+                            ...buildHrSelectableLeaveCategoryQuery()
+                        }).select('_id').lean();
+                        if (!category || reviewHasCardEvidence(oldRecord)) throw interimError('EMPLOYMENT_INTERIM_LEAVE_UNPROVEN',
+                            'Ο χαρακτηρισμός άδειας σταμάτησε επειδή λείπει έγκυρη κατηγορία ή υπάρχουν χτυπήματα κάρτας.',
+                            'Ελέγξτε την κατηγορία και χρησιμοποιήστε επίλυση ημερήσιας εργασίας για τμηματική ωροάδεια.');
+                    }
+                }
             }
 
             if (cleanUpdates.argia === true) {
@@ -14468,7 +15377,7 @@ class erganhController {
                 });
             }
 
-            const periodAccess = boundaryOverrides.getPeriodAccess
+            const periodAccess = interimAccess || (boundaryOverrides.getPeriodAccess
                 ? await boundaryOverrides.getPeriodAccess({ req, oldRecord,
                     orphanResolutionCommand, zeroLengthResolutionCommand,
                     dailyResolutionCommand })
@@ -14486,7 +15395,8 @@ class erganhController {
                         'ημερήσιας πραγματικής εργασίας',
                         'PERIOD_CONTROL_DAILY_ACTUAL_WORK_RESOLUTION_NOT_ALLOWED')
                     : await assertActiveEmploymentReviewPeriodNormal(
-                    req, oldRecord.ypokatasthma, null, { start: oldRecord.hmeromhnia });
+                    req, oldRecord.ypokatasthma, null, { start: oldRecord.hmeromhnia }));
+            assertInterimDecisionMode(req, periodAccess, oldRecord);
             if (dailyResolutionCommand &&
                 periodAccess.state?.effective_mode === 'HISTORICAL_RECONSTRUCTION_STALE') {
                 throw Object.assign(new Error('Η περίοδος έχει μεταβληθεί και απαιτεί νέα ιστορική ανακατασκευή.'),
@@ -14519,8 +15429,9 @@ class erganhController {
                 });
             }
             const permittedUpdates = applyCanonicalAbsenceMetrics(
-                oldRecord,
-                protectedManualUpdate.sanitizedUpdate
+                projectedRecord,
+                { ...(interimContext && oldRecord.is_locked !== true ? oldRecord.ergani_pipeline.interim.fields : {}),
+                    ...protectedManualUpdate.sanitizedUpdate }
             );
             if (dailyResolutionCommand) {
                 for (const field of ['ores_apoysias_apologistika',
@@ -14557,7 +15468,7 @@ class erganhController {
             }
 
             if (Object.keys(newValues).length === 0 && !orphanResolutionCommand &&
-                !zeroLengthResolutionCommand && !dailyResolutionCommand) {
+                !zeroLengthResolutionCommand && !dailyResolutionCommand && !interimContext) {
                 return res.json({
                     success: true,
                     message: 'Δεν υπήρχαν αλλαγές για αποθήκευση.'
@@ -14568,7 +15479,42 @@ class erganhController {
             await periodFence({
                 scope: periodAccess.scope,
                 expectedToken: periodAccess.token,
-                work: async ({ session }) => {
+                work: async ({ session, state }) => {
+                    let freshInterim;
+                    if (interimCommand) {
+                        const scope = await activeEmploymentReviewPeriodScope(req, oldRecord.ypokatasthma, session);
+                        freshInterim = await loadInterimDecisionEvidence({ req, scope, state, row: oldRecord, session });
+                        if (interimRepoChanged) {
+                            requireInterimWeek(freshInterim, req.body.interim_evidence);
+                            if (cleanUpdates.repo_apologistika === true)
+                                await assertInterimRestEligibility({ context: freshInterim, scope, session });
+                        }
+                        if (orphanResolutionCommand && freshInterim.evidence.week !== interimContext.evidence.week)
+                            throw staleReviewError();
+                    }
+                    const persistInterimDecision = async () => {
+                        if (!freshInterim || persistenceResult?.idempotent) return;
+                        const written = await ProdhlomenaOrariaModel.updateOne({ _id: oldRecord._id,
+                            team: sessionTeam, company_kod: companyId, is_locked: true }, { $set: {
+                                'ergani_pipeline.interim_review': {
+                                    source: sourceFingerprint(freshInterim.current), request: interimRequest,
+                                    input_context: freshInterim.inputContext,
+                                    command: interimCommandFingerprint, repo_change: interimRepoChanged,
+                                    ...(interimRepoChanged ? {
+                                        week_sources: freshInterim.weekRows.map(sourceFingerprint),
+                                        prior_classification: Object.fromEntries([
+                                            'kathgoria_ergasias_apologistika', 'repo_apologistika', 'apologistiko_biblio',
+                                            'adeia_apologistika', 'kathgoria_adeias_apologistika', 'astheneia_apologistika',
+                                            'apousia_apologistika', 'ores_ergasias_apologistika',
+                                            'ores_apoysias_apologistika', 'ores_apoysias_base_apologistika',
+                                            'hmeres_apoysias_apologistika'
+                                        ].filter(field => Object.hasOwn(projectedRecord, field))
+                                            .map(field => [field, projectedRecord[field]]))
+                                    } : {})
+                                }
+                            } }, { session, timestamps: false });
+                        if (written.matchedCount !== 1) throw staleReviewError();
+                    };
                     if (orphanResolutionCommand) {
                         const persist = boundaryOverrides.persistOrphanResolutionWrite ||
                             persistOrphanResolutionWrite;
@@ -14589,6 +15535,7 @@ class erganhController {
                                     dbSession
                                 }) : null
                         });
+                        await persistInterimDecision();
                         return;
                     }
                     if (zeroLengthResolutionCommand) {
@@ -14603,6 +15550,7 @@ class erganhController {
                             rowModel: ProdhlomenaOrariaModel,
                             auditModel: ProdhlomenaOrariaAuditModel, session
                         });
+                        await persistInterimDecision();
                         return;
                     }
                     if (dailyResolutionCommand) {
@@ -14617,6 +15565,7 @@ class erganhController {
                             rowModel: ProdhlomenaOrariaModel,
                             auditModel: ProdhlomenaOrariaAuditModel, session
                         });
+                        await persistInterimDecision();
                         return;
                     }
                     const finalUpdates = { ...permittedUpdates, is_locked: true,
@@ -14637,6 +15586,7 @@ class erganhController {
                         ypokatasthma: oldRecord.ypokatasthma, hmeromhnia: oldRecord.hmeromhnia,
                         changedBy, reason: String(reason).trim(), oldValues, newValues
                     }], { session });
+                    await persistInterimDecision();
                 }
             });
 
@@ -14709,6 +15659,8 @@ class erganhController {
 
             const periodAccess = await assertActiveEmploymentReviewPeriodNormal(req, oldRecord.ypokatasthma, null, { start: oldRecord.hmeromhnia });
 
+            const interim = assertInterimDecisionMode(req, periodAccess, oldRecord);
+            const undoRepo = interim && req.body.interim_undo_repo === true;
             if (oldRecord.is_locked !== true) {
                 return res.json({
                     success: true,
@@ -14719,27 +15671,56 @@ class erganhController {
             await runWithPeriodWriteFence({
                 scope: periodAccess.scope,
                 expectedToken: periodAccess.token,
-                work: async ({ session }) => {
-                    await ProdhlomenaOrariaModel.updateOne(
+                work: async ({ session, state }) => {
+                    let restored = {};
+                    const unset = { locked_by: '', locked_at: '' };
+                    const auditBefore = { is_locked: true, locked_by: oldRecord.locked_by || '', locked_at: oldRecord.locked_at || '' };
+                    if (interim) {
+                        const scope = await activeEmploymentReviewPeriodScope(req, oldRecord.ypokatasthma, session);
+                        const context = await loadInterimDecisionEvidence({ req, scope, state, row: oldRecord, session });
+                        const approval = context.current.ergani_pipeline?.interim_review;
+                        if (!approval || context.current.is_locked !== true) throw staleReviewError();
+                        if (undoRepo) {
+                            requireInterimWeek(context, req.body.interim_evidence);
+                            if (needsDecisionReview(context.current) || !approval.repo_change ||
+                                context.current.repo_apologistika !== true || approval.prior_classification?.repo_apologistika === true)
+                                throw staleReviewError();
+                            restored = approval.prior_classification || {};
+                            const protectionContext = await loadAppliedRepoTransferProtectionContext({
+                                scopes: [{ team: scope.team, company_kod: scope.company_kod,
+                                    ypokatasthma: scope.ypokatasthma, loadedRowIds: [oldRecord._id] }], session
+                            });
+                            if (blocksInteractiveAppliedIdentityChange(sanitizeAppliedRepoTransferUpdate({
+                                rowId: oldRecord._id, currentRow: context.current, update: restored, protectionContext
+                            }))) throw staleReviewError();
+                            for (const field of Object.keys(restored)) auditBefore[field] = context.current[field];
+                            unset['ergani_pipeline.interim_review'] = '';
+                            unset['ergani_pipeline.interim'] = '';
+                        } else {
+                            restored['ergani_pipeline.interim_review.requires_review'] = true;
+                        }
+                    }
+                    const written = await ProdhlomenaOrariaModel.updateOne(
                         { _id: id, team: sessionTeam, company_kod: companyId },
-                        { $set: { is_locked: false, unlocked_by: changedBy, unlocked_at: new Date() },
-                            $unset: { locked_by: '', locked_at: '' } },
+                        { $set: { ...restored, is_locked: false, unlocked_by: changedBy, unlocked_at: new Date() },
+                            $unset: unset },
                         { session }
                     );
+                    if (interim && written.matchedCount !== 1) throw staleReviewError();
                     await ProdhlomenaOrariaAuditModel.create([{
                         team: sessionTeam, company_kod: companyId,
                         prodhlomena_oraria_id: oldRecord._id, kodikos: oldRecord.kodikos,
                         ypokatasthma: oldRecord.ypokatasthma, hmeromhnia: oldRecord.hmeromhnia,
                         changedBy, reason: String(reason).trim(),
-                        oldValues: { is_locked: true, locked_by: oldRecord.locked_by || '', locked_at: oldRecord.locked_at || '' },
-                        newValues: { is_locked: false, unlocked_by: changedBy }
+                        oldValues: auditBefore,
+                        newValues: { ...restored, is_locked: false, unlocked_by: changedBy }
                     }], { session });
                 }
             });
 
             return res.json({
                 success: true,
-                message: 'Η εγγραφή ξεκλειδώθηκε επιτυχώς.'
+                message: undoRepo ? 'Ο χαρακτηρισμός ΡΕΠΟ αναιρέθηκε.' : 'Η εγγραφή ξεκλειδώθηκε επιτυχώς.'
             });
         } catch (error) {
             console.error('[unlockProdhlomenaOrariaReviewRecord] ❌', error);
@@ -19219,10 +20200,12 @@ function normalizeYpokatasthma(value) {
 
 const { runErganiPrimaryDataWrite, primaryDataWriteError: workWriteError } = require('../../services/ergazomenoi/erganiPrimaryDataWriteService');
 const { declaredPipelineState, cardsPipelineState, assertCardsReceivedForCalculation, completeCalculationPipeline } = require('../../services/ergazomenoi/erganiDataPipelineService');
+const { isDeepStrictEqual } = require('node:util');
 
 function assertErganiImportApplied(result) {
-    if (!result || !result.bulkOps?.length || result.diagnostics?.length ||
-        result.matchedCount + (result.upsertedCount || 0) !== result.bulkOps.length) {
+    const confirmed = (result?.bulkOps?.length || 0) + (result?.unchangedCount || 0);
+    if (!confirmed || result.diagnostics?.length ||
+        result.matchedCount + (result.upsertedCount || 0) !== confirmed) {
         throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
     }
     return result;
@@ -19295,6 +20278,7 @@ async function saveTelikoToProdhlomena(sheetTeliko, sessionYearInUse, authorized
     const preparedRecords = [];
     const diagnostics = [];
     const employeeIdentities = new Map();
+    const { importRange } = dependencies;
     let i = 0;
 
     while (i < rows.length) {
@@ -19309,6 +20293,11 @@ async function saveTelikoToProdhlomena(sheetTeliko, sessionYearInUse, authorized
         if (!hmeromhnia) {
             diagnostics.push({ code: 'ERGANI_IMPORT_INVALID_DATE', rowNumber: current.rowNumber });
             console.warn('[saveTelikoToProdhlomena] ERGANI_IMPORT_INVALID_DATE');
+            i++;
+            continue;
+        }
+        if (importRange && !isDateInsideRange(hmeromhnia, importRange.startDate, importRange.endDate)) {
+            diagnostics.push({ code: 'ERGANI_IMPORT_DATE_OUTSIDE_REQUESTED_RANGE', rowNumber: current.rowNumber });
             i++;
             continue;
         }
@@ -19424,20 +20413,34 @@ async function saveTelikoToProdhlomena(sheetTeliko, sessionYearInUse, authorized
             const existingRows = await prodhlomenaModel.find({
                 $or: mongoose.trusted(preparedRecords.map(({ filter }) => filter))
             }).session(session).lean();
-            if (existingRows.some(row => row.is_locked === true)) throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
+            if (existingRows.some(row => row.is_locked === true && !row.ergani_pipeline?.interim_review))
+                throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
             const key = row => [row.team, row.company_kod, row.ypokatasthma, row.kodikos,
                 new Date(row.hmeromhnia).toISOString()].join('|');
             const existing = new Map(existingRows.map(row => [key(row), row]));
             if (existing.size !== existingRows.length) throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
-            const bulkOps = preparedRecords.map(({ filter, record }) => {
-                const current = existing.get(key(record));
+            const keys = new Set();
+            const bulkOps = [];
+            let unchangedCount = 0;
+            for (const { filter, record } of preparedRecords) {
+                const rowKey = key(record);
+                if (keys.has(rowKey)) throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
+                keys.add(rowKey);
+                const current = existing.get(rowKey);
                 const ergani_pipeline = declaredPipelineState(current, record);
-                return { updateOne: current ? {
-                    filter: { _id: current._id, ...filter, is_locked: mongoose.trusted({ $ne: true }) },
+                if (current && ergani_pipeline === current.ergani_pipeline &&
+                    Object.entries(record).every(([field, value]) => Object.hasOwn(filter, field) || Object.is(current[field], value))) {
+                    unchangedCount++;
+                    continue;
+                }
+                bulkOps.push({ updateOne: current ? {
+                    filter: { _id: current._id, ...filter, ...(current.is_locked === true
+                        ? { is_locked: true, 'ergani_pipeline.interim_review.request': current.ergani_pipeline.interim_review.request }
+                        : { is_locked: mongoose.trusted({ $ne: true }) }) },
                     update: { $set: { ...record, ergani_pipeline } }, upsert: false
-                } : { filter, update: { $setOnInsert: { ...record, ergani_pipeline } }, upsert: true } };
-            });
-            const totals = { matchedCount: 0, modifiedCount: 0, upsertedCount: 0 };
+                } : { filter, update: { $setOnInsert: { ...record, ergani_pipeline } }, upsert: true } });
+            }
+            const totals = { unchangedCount, matchedCount: unchangedCount, modifiedCount: 0, upsertedCount: 0 };
             for (let offset = 0; offset < bulkOps.length; offset += CHUNK_SIZE) {
                 const chunk = bulkOps.slice(offset, offset + CHUNK_SIZE);
                 const result = await prodhlomenaModel.bulkWrite(chunk, { ordered: false, session });
@@ -19978,10 +20981,15 @@ async function saveKartesPayloadToMongo(rows, dependencies = {}) {
     const { loadScopedErganiEmployees, assertEmployeeWriteScope, employeeIsEligibleForProdhlomenaOraria,
         OUTSIDE_SCOPE_CODE, AMBIGUOUS_SCOPE_CODE } = require('../../services/ergazomenoi/erganiImportedEmployeeScopeService');
     const diagnostics = [], groups = new Map();
+    const range = dependencies.importRange;
     for (const row of rows) {
         if (!row.afm) continue;
         const hmeromhnia = parseGRDate(row.hmeromhnia_raw);
         if (!hmeromhnia) { diagnostics.push({ code: 'ERGANI_IMPORT_INVALID_DATE' }); continue; }
+        if (range && !isDateInsideRange(hmeromhnia, range.startDate, range.endDate)) {
+            diagnostics.push({ code: 'ERGANI_IMPORT_DATE_OUTSIDE_REQUESTED_RANGE' });
+            continue;
+        }
         const key = [row.afm, row.ypokatasthma, hmeromhnia.toISOString()].join('|');
         if (!groups.has(key)) groups.set(key, { ...row, hmeromhnia, pairs: [], lastH: '' });
         const group = groups.get(key);
@@ -20008,7 +21016,6 @@ async function saveKartesPayloadToMongo(rows, dependencies = {}) {
     }
     // A complete period download also confirms days without card punches.
     // Keep their primary evidence; only their pending-stage metadata changes.
-    const range = dependencies.importRange;
     if (range?.startDate && range?.endDate) {
         const coverage = await prodhlomenaModel.find({ ...resolution.scope,
             hmeromhnia: mongoose.trusted({ $gte: range.startDate, $lte: range.endDate }) })
@@ -20043,17 +21050,29 @@ async function saveKartesPayloadToMongo(rows, dependencies = {}) {
                 $or: mongoose.trusted([...intents.values()].map(item => item.filter))
             }).session(session).lean();
             const current = new Map(currentRows.map(row => [key(row), row]));
-            if (current.size !== currentRows.length || current.size !== intents.size || currentRows.some(row => row.is_locked)) {
+            if (current.size !== currentRows.length || current.size !== intents.size || currentRows.some(row => row.is_locked && !row.ergani_pipeline?.interim_review)) {
                 throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
             }
-            const bulkOps = [...intents].map(([identity, { filter, cards }]) => {
+            const bulkOps = [];
+            let unchangedCount = 0;
+            for (const [identity, { filter, cards }] of intents) {
                 const row = current.get(identity);
-                return { updateOne: { filter: { _id: row._id, ...filter, is_locked: mongoose.trusted({ $ne: true }) },
-                    update: { $set: { ...(cards || {}), ergani_pipeline: cardsPipelineState(row, cards || row) } }, upsert: false } };
-            });
-            const written = await prodhlomenaModel.bulkWrite(bulkOps, { ordered: false, session });
+                const ergani_pipeline = cardsPipelineState(row, cards || row);
+                if (isDeepStrictEqual(row.ergani_pipeline, ergani_pipeline) &&
+                    Object.entries(cards || {}).every(([field, value]) => Object.is(row[field], value))) {
+                    unchangedCount++;
+                    continue;
+                }
+                bulkOps.push({ updateOne: { filter: { _id: row._id, ...filter, ...(row.is_locked === true
+                    ? { is_locked: true, 'ergani_pipeline.interim_review.request': row.ergani_pipeline.interim_review.request }
+                    : { is_locked: mongoose.trusted({ $ne: true }) }) },
+                    update: { $set: { ...(cards || {}), ergani_pipeline } }, upsert: false } });
+            }
+            const written = bulkOps.length ? await prodhlomenaModel.bulkWrite(bulkOps, { ordered: false, session })
+                : { matchedCount: 0 };
             if (written.matchedCount !== bulkOps.length) throw workWriteError('EMPLOYEE_WORK_WRITE_NOT_APPLIED');
-            return { bulkOps, diagnostics, matchedCount: written.matchedCount, modifiedCount: written.modifiedCount || 0 };
+            return { bulkOps, diagnostics, unchangedCount, matchedCount: written.matchedCount + unchangedCount,
+                modifiedCount: written.modifiedCount || 0 };
         }
     });
 }
@@ -20337,6 +21356,10 @@ Object.defineProperty(erganhController, '__bulkSafePairTransferTestHooks', {
 
 Object.defineProperty(erganhController, '__periodFinalizationTestHooks', {
     value: Object.freeze({ loadEmploymentPeriodFrozenSnapshotInput }), enumerable: false
+});
+
+Object.defineProperty(erganhController, '__interimCalculationTestHooks', {
+    value: Object.freeze({ loadInterimFrozenContext, loadInterimEmploymentReview }), enumerable: false
 });
 
 module.exports = require('../../utils/employmentReviewPerformance').instrumentController(erganhController);

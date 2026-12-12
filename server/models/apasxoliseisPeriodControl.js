@@ -21,6 +21,8 @@ const schema = new Schema({
     active_calculation_id: { type: String, trim: true, default: '' },
     active_calculation_started_at: { type: Date, default: null },
     successful_calculation_version: { type: Number, min: 0, default: 0 },
+    incremental_month_revision: { type: String },
+    incremental_month_calculation_id: { type: String },
     last_successful_calculation_id: { type: String, trim: true, default: '' },
     last_successful_calculation_at: { type: Date, default: null },
     historical_reconstruction_status: {
