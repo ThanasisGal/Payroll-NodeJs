@@ -899,6 +899,7 @@ declare -a ergazomenoi=(
     "public/js/ergazomenoi/programmata/updateBorrowedDeclaredSchedules.js"
     "public/js/ergazomenoi/programmata/updateBorrowedDigitalCards.js"
     "public/js/ergazomenoi/programmata/calcApasxolhseisPeriodoy.js"
+    "public/js/ergazomenoi/programmata/employmentLoanTransfer.js"
     "public/js/ergazomenoi/programmata/employmentReviewGuidance.js"
     "public/js/ergazomenoi/programmata/employmentReviewGuidanceUi.js"
     "public/js/ergazomenoi/programmata/employmentReviewPerformance.js"
