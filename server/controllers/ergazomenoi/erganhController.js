@@ -1873,11 +1873,9 @@ async function loadEmploymentPeriodFrozenSnapshotInput(req, scope, dbSession = n
 // restoring the existing version and its BSON type in this same transaction.
 async function claimEmploymentPeriodFrozenSnapshotInputs(input, session, { segmented = false } = {}) {
     if (segmented) {
-        // Daily writers hold the locked period's write fence. Keep write intent
-        // on the calendar, terms and other reference data independently of it.
+        // Claim daily rows and reference inputs inside the publication transaction.
         const groups = new Map();
         for (const [model, rows] of input.writeDependencies) {
-            if (model === ProdhlomenaOrariaModel) continue;
             if (!groups.has(model)) groups.set(model, new Map());
             for (const row of rows) groups.get(model).set(String(row._id), row._id);
         }

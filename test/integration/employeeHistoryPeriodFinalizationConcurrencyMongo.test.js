@@ -195,7 +195,9 @@ test('Gate 2 real period finalization and NORMAL Settlement', { skip: !uri, time
             if(change==='history'){const state=await c.db.state();await M.IstorikoProslhpseonAllagonModel.collection.updateOne({_id:state.history.at(-1)._id},{$set:{pragmatikoOromisthio:99}});}
         }finally{barrier.close();}
         const result=await pending;assert.equal(result.statusCode,409,JSON.stringify(result.body));assert.ok(conflicts.length>start);
-        assert.ok(commands.slice(commandStart).filter(e=>e.commandName==='find'&&e.command.find===M.ProdhlomenaOrariaModel.collection.name&&e.command.autocommit===false).length>=4);
+        const dailyReads = commands.slice(commandStart).filter(e => e.commandName === 'find' &&
+            e.command.find === M.ProdhlomenaOrariaModel.collection.name && e.command.autocommit === false);
+        assert.ok(new Set(dailyReads.map(e => String(e.command.txnNumber))).size >= 2);
         assert.equal((await c.snapshots()).length,0);assert.equal((await c.audits()).length,0);
     });
     for(const copies of [1,2,8])await t.test('finalization first versus Settlement with '+copies+' references per History',async()=>{
