@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
+const { Types: { ObjectId } } = require('mongoose');
 const {
     HISTORY_REFERENCE_FENCE_FIELD,
     employeeHistoryReferenceTargets,
@@ -20,14 +21,14 @@ const first = '507f1f77bcf86cd799439201';
 const second = '507f1f77bcf86cd799439202';
 const base = { team: 'TEAM', company_kod: 'company', kodikos: '0069' };
 
-function canonicalBuilderDocument() {
+function canonicalBuilderDocument(historyIds = [first, second]) {
     const { snapshot } = buildCanonicalWeeklyDecisionSnapshot({
         team: base.team, company_kod: base.company_kod, ypokatasthma: '0001',
         employee_kodikos: base.kodikos, employee_id: 'employee-0069',
         week_start: '2026-06-01', week_end: '2026-06-07', weekly_rows: [],
         current_repo_identities: [], actual_work_facts: {},
-        effective_profile: { istorikoId: first },
-        profile_history: [{ _id: first }, { _id: second }],
+        effective_profile: { istorikoId: historyIds[0] },
+        profile_history: historyIds.map(_id => ({ _id })),
         canonical_status: 'NEEDS_HR_DECISION', canonical_reasons: ['PROFILE_CHANGED'],
         policy_version: 'test:v1', source_version: 'test:v1'
     });
@@ -101,6 +102,13 @@ function deferredBuilderDocument() {
     return { team: base.team, company_kod: base.company_kod,
         employee_kodikos: base.kodikos, canonical_snapshot: decision.canonical_snapshot };
 }
+
+test('canonical decisions preserve the actual history IDs returned by MongoDB', () => {
+    const document = canonicalBuilderDocument([new ObjectId(first), new ObjectId(second)]);
+    assert.deepEqual(document, canonicalBuilderDocument());
+    const targets = employeeHistoryReferenceTargets('Apasxoliseis_Weekly_Canonical_Decisions', [document]);
+    assert.deepEqual(targets.map(target => target.historyId.toHexString()), [first, second]);
+});
 
 test('real builders expose every current reference shape through the shared extractor', t => {
     const canonical = employeeHistoryReferenceTargets(

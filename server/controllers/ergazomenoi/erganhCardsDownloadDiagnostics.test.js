@@ -252,7 +252,7 @@ test('database failure occurs only after one successful storage and returns stab
     assert.deepEqual(calls, ['storage', 'db']);
 });
 
-test('retry persistence produces deterministic idempotent update filters without inserts', async () => {
+test('retry persistence verifies the original scoped write without rewriting or inserting rows', async () => {
     const source = await sourceWorkbookBuffer();
     const prepared = await prepareKartesXlsx(source, '01/06/2026');
     const writes = [];
@@ -263,8 +263,14 @@ test('retry persistence produces deterministic idempotent update filters without
         writes.push(ops); return bulkWrite(ops, options);
     };
     await saveKartesPayloadToMongo(prepared.persistencePayload, dependencies);
-    await saveKartesPayloadToMongo(prepared.persistencePayload, dependencies);
-    assert.deepEqual(writes[0], writes[1]);
+    const saved = h.rows();
+    const retried = await saveKartesPayloadToMongo(prepared.persistencePayload, dependencies);
+    assert.equal(writes.length, 1);
+    assert.equal(retried.matchedCount, 1);
+    assert.equal(retried.unchangedCount, 1);
+    assert.equal(retried.modifiedCount, 0);
+    assert.deepEqual(retried.bulkOps, []);
+    assert.deepEqual(h.rows(), saved);
     assert.equal(writes[0][0].updateOne.upsert, false);
     assert.deepEqual(Object.keys(writes[0][0].updateOne.filter).sort(), ['_id', 'company_kod', 'hmeromhnia', 'is_locked', 'kodikos', 'team', 'ypokatasthma']);
     assert.ok(writes[0][0].updateOne.filter._id);

@@ -1565,6 +1565,27 @@ router.get(
     erganhController.mainElegxosApasxolhseonPeriodoyForm
 );
 
+const employmentLoanTransfer = require('../controllers/ergazomenoi/employmentLoanTransferController')
+    .createEmploymentLoanTransferController(erganhController.employmentLoanTransferDependencies);
+const requireLoanTransferRead = requireUserPrivilegeAction('EmploymentLoanTransfer', 'read');
+router.get('/ergazomenoi/programmata/employment-loan-transfer', checkAuth, requireLoanTransferRead,
+    authorizeProgrammataSessionCompany, employmentLoanTransfer.form);
+router.get('/api/employment-loan-transfer/agreements', checkAuth, requireLoanTransferRead,
+    authorizeProgrammataSessionCompany, employmentLoanTransfer.list);
+router.get('/api/employment-loan-transfer/preview', checkAuth, requireLoanTransferRead,
+    authorizeProgrammataSessionCompany, employmentLoanTransfer.preview);
+router.get('/api/employment-loan-transfer/received', checkAuth, requireLoanTransferRead,
+    requireEmploymentReviewAccess, authorizeProgrammataSessionCompany, employmentLoanTransfer.received);
+router.get('/api/employment-loan-transfer/corrective-preview', checkAuth, requireLoanTransferRead,
+    requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
+    authorizeProgrammataSessionCompany, employmentLoanTransfer.correctivePreview);
+router.post('/api/employment-loan-transfer/receive-corrective', checkAuth,
+    requireUserPrivilegeAction('EmploymentLoanTransfer', 'update'), requireEmploymentReviewAccess,
+    requireCriticalEmploymentDecisionRole, authorizeProgrammataSessionCompany, employmentLoanTransfer.receiveCorrective);
+router.post('/api/employment-loan-transfer/:command', checkAuth,
+    requireUserPrivilegeAction('EmploymentLoanTransfer', 'update'), requireCriticalEmploymentDecisionRole,
+    authorizeProgrammataSessionCompany, employmentLoanTransfer.command);
+
 router.get(
     '/api/prodhlomena-oraria/review/employees',
     checkAuth,
@@ -1742,6 +1763,14 @@ router.post(
     requireEmploymentReviewAccess,
     requireCriticalEmploymentDecisionRole,
     erganhController.createWeeklyRepoTransferDecision
+);
+
+router.post(
+    '/api/prodhlomena-oraria/review/interim-repo-transfer',
+    checkAuth,
+    requireEmploymentReviewAccess,
+    requireCriticalEmploymentDecisionRole,
+    erganhController.interimWeeklyRepoTransfer
 );
 
 router.post(

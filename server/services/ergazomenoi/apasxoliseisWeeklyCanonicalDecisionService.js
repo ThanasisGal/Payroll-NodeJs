@@ -53,6 +53,7 @@ function dateKey(value, label = 'date') {
 }
 function stable(value) {
     if (value instanceof Date) return value.toISOString();
+    if (value instanceof mongoose.Types.ObjectId) return value.toHexString();
     if (Array.isArray(value)) return value.map(stable);
     if (!value || typeof value !== 'object') return value;
     return Object.keys(value).sort().reduce((result, key) => {

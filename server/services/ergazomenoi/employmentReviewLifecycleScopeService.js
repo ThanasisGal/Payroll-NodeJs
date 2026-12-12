@@ -13,16 +13,18 @@ const end = key => new Date(`${key}T23:59:59.999Z`);
 
 // Only this database reader issues a capability. Neither request $nor clauses
 // nor a serialized/caller-created object can authorize an exclusion.
-async function loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthma = '', kodikos = '' }, dependencies = {}) {
+async function loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthma = '', kodikos = '', employeeCodes = null, session = null }, dependencies = {}) {
     const models = require('../../models/ergazomenoi');
     const employeeModel = dependencies.employeeModel || models.ErgazomenoiModel;
     const historyModel = dependencies.historyModel || models.IstorikoProslhpseonAllagonModel;
     const identity = { team, company_kod: companyId };
     if (ypokatasthma) identity.ypokatasthma = String(ypokatasthma).trim().padStart(4, '0');
-    if (kodikos) identity.kodikos = String(kodikos).trim();
-    const employees = await employeeModel.find(finalizedEmployeeFilter(identity)).select(fields).lean();
+    if (employeeCodes) identity.kodikos = employeeCodes;
+    else if (kodikos) identity.kodikos = String(kodikos).trim();
+    const employeeQuery = employeeModel.find(finalizedEmployeeFilter(identity)).select(fields);
+    const employees = await (session ? employeeQuery.session(session) : employeeQuery).lean();
     const lifecycleEmployees = await preloadEmployeeEmploymentCycleContexts({ team, company_kod: companyId,
-        employees, historyModel, includeAllHistory: true });
+        employees, historyModel, includeAllHistory: true, session });
     const counts = new Map();
     for (const employee of lifecycleEmployees) counts.set(employee.kodikos, (counts.get(employee.kodikos) || 0) + 1);
     const exclusions = [], descriptors = [];

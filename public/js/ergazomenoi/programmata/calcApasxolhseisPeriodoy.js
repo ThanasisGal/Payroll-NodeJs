@@ -14,8 +14,12 @@ const calcApasxolhseisNoticeOptions = () => ({
 });
 
 document.getElementById('calcApasxolhseonButton')?.addEventListener('click', async () => {
-    const apo_hmeromhnia = document.getElementById('apo_hmeromhnia')?.value;
-    const eos_hmeromhnia = document.getElementById('eos_hmeromhnia')?.value;
+    const from = document.getElementById('apo_hmeromhnia');
+    const through = document.getElementById('eos_hmeromhnia');
+    const apo_hmeromhnia = from?.value;
+    const eos_hmeromhnia = through?.value;
+    const interim = Boolean(apo_hmeromhnia && eos_hmeromhnia &&
+        (apo_hmeromhnia !== from.defaultValue || eos_hmeromhnia !== through.defaultValue));
 
     const ypokatasthmata_stathera = document.getElementById('ypokatasthmata_stathera')?.value || '';
 
@@ -33,6 +37,7 @@ document.getElementById('calcApasxolhseonButton')?.addEventListener('click', asy
             body: JSON.stringify({
                 apo_hmeromhnia,
                 eos_hmeromhnia,
+                ...(interim ? { calculation_mode: 'INTERIM' } : {}),
                 ypokatasthmata_stathera,
                 proorh_proseleysh,
                 proorhApoxorhsh_stathera
@@ -56,7 +61,10 @@ document.getElementById('calcApasxolhseonButton')?.addEventListener('click', asy
             ...calcApasxolhseisNoticeOptions(),
             icon: 'success',
             title: 'Υπολογισμός Απασχολήσεων',
-            text: `Βρέθηκαν ${payload.employeesCount} εργαζόμενοι.`
+            text: payload.interim_calculation
+                ? `Ενδιάμεσος υπολογισμός έως ${payload.interim_calculation.through.split('-').reverse().join('/')}. `
+                    + 'Στον Έλεγχο Απασχολήσεων επιλέξτε το ίδιο διάστημα.'
+                : `Βρέθηκαν ${payload.employeesCount} εργαζόμενοι.`
         });
     } catch (error) {
         console.error(error);

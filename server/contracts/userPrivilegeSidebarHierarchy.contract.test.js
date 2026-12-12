@@ -74,8 +74,8 @@ const nonNavigationCatalogForms = visibleCatalog
     .map((entry) => entry.form)
     .filter((form) => !sidebarFormNames.includes(form));
 
-assert.strictEqual(sidebarForms.length, 28);
-assert.strictEqual(sortedHierarchy.length, 28);
+assert.strictEqual(sidebarForms.length, 29);
+assert.strictEqual(sortedHierarchy.length, 29);
 const expectedNonNavigationForms = [
     'ErgazomenoiApodoxes',
     'ErgazomenoiKrathseis',
@@ -124,14 +124,11 @@ assert.strictEqual(new Set(sortedHierarchy.map((entry) => entry.sidebarNodeId)).
 assert.ok(visibleCatalog.every((entry) => entry.sidebarOrder >= 1000));
 
 const employmentReviewIndex = sidebarFormNames.indexOf('ElegxosApasxolhseonPeriodoy');
-assert.strictEqual(
-    sidebarFormNames[employmentReviewIndex + 1],
-    'KatastashElegxouApologistikouPinaka'
-);
-assert.strictEqual(
-    sidebarFormNames[employmentReviewIndex + 2],
+assert.deepStrictEqual(sidebarFormNames.slice(employmentReviewIndex + 1, employmentReviewIndex + 4), [
+    'EmploymentLoanTransfer',
+    'KatastashElegxouApologistikouPinaka',
     'EktyposhOristikouApologistikouPinaka'
-);
+]);
 for (const form of ['ApologistikosPinakasYperorion', 'YpobolhAdeion']) {
     assert.deepStrictEqual(
         sortedHierarchy.find((entry) => entry.form === form).ancestors.map(({ label }) => label),

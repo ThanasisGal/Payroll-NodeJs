@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
+const { canonicalize, hashCanonical } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { startOfWeekMondayUtc, addDaysUtc, dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { deriveDeferredWeekScope, isDeferredWeekPending } = require('./apasxoliseisEmploymentPeriodScopeService');
 
@@ -148,8 +148,7 @@ function recalculateFrozenCorrectiveWeeks({ baselineSnapshot, commands, runAutho
             weekly_settlements: weeklySettlements } : {}),
         corrected_deviations: deviations });
     return Object.freeze({ correctedRows, correctedDeviations: deviations, correctedContext,
-        resultFingerprint: crypto.createHash('sha256').update(JSON.stringify(canonicalize({ correctedRows,
-            deviations, correctedContext }))).digest('hex') });
+        resultFingerprint: hashCanonical({ correctedRows, deviations, correctedContext }) });
 }
 
 module.exports = { patchHistoricalCardFacts, recalculateFrozenCorrectiveWeeks };

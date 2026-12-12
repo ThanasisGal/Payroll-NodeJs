@@ -8,13 +8,15 @@ const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 function declaredPipelineState(current, declared) {
     if (current?.ergani_pipeline && same(buildDeclaredScheduleUpdate(current, { sourceOnly: true }),
         buildDeclaredScheduleUpdate(declared, { sourceOnly: true }))) return current.ergani_pipeline;
-    return { ...current?.ergani_pipeline, cards_pending: true, calculation_pending: true };
+    const { interim, ...pipeline } = current?.ergani_pipeline || {};
+    return { ...pipeline, cards_pending: true, calculation_pending: true };
 }
 
 function cardsPipelineState(current, cards) {
     const changed = !current?.ergani_pipeline || current.ergani_pipeline.cards_pending ||
         !same(buildDigitalCardsUpdate(current), buildDigitalCardsUpdate(cards));
-    return { ...current?.ergani_pipeline, cards_pending: false,
+    const { interim, ...pipeline } = current?.ergani_pipeline || {};
+    return { ...pipeline, ...(!changed && interim ? { interim } : {}), cards_pending: false,
         calculation_pending: changed || current.ergani_pipeline.calculation_pending === true };
 }
 
@@ -35,7 +37,9 @@ function assertCardsReceivedForCalculation(rows = []) {
 }
 
 function calculatedPipelineState(row) {
-    return row.ergani_pipeline ? { ...row.ergani_pipeline, calculation_pending: false } : undefined;
+    if (!row.ergani_pipeline) return undefined;
+    const { interim, ...pipeline } = row.ergani_pipeline;
+    return { ...pipeline, calculation_pending: false };
 }
 
 // Called only after daily, weekly and automatic calculations have all succeeded.

@@ -10,6 +10,7 @@ const REFERENCE_DEFINITIONS = Object.freeze({
         'previous_profile_istoriko_id'
     ]),
     Apasxoliseis_Period_Frozen_Snapshots: Object.freeze([
+        'storage_manifest.historyRefs[].historyId',
         'frozen_snapshot.daily_results[].effective_profile_istoriko_id',
         'frozen_snapshot.deviations[].effective_profile_istoriko_id',
         'frozen_snapshot.weekly_calculation_context.profile_history[]._id',

@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "historical_manifests": {
+    "issue15-protected-sha256.json": "8485dcf4a78965453340d3e09f5c4b5b9ce7f5bb33a0f9c213bb1d1191e55adf",
+    "issue15-protected-sha256-interim-employment.json": "58794a84a64a8747e1e805c45176bd6d84fef1447218650cd4b04736294a0cd3"
+  },
+  "approved_transition": {
+    "path": "server/services/ergazomenoi/employmentPeriodCalculationService.js",
+    "before": "94a25a75777c3581f80cf66760c5e09a234f29ed3f21527a3120dba8362fef72",
+    "after": "2c88ed92d61b917511404f4401e22a3074ef03173c62eb4b25b376d45de6baf9",
+    "approval": "FINAL SHA-256 APPROVAL & VALIDATION",
+    "scope": "Σωρευτικές μεταβολές των Φάσεων 1–4 στον συντονισμό του υπολογισμού, την επικαιρότητα, το εύρος εγγραφής, την κατοχή εκτέλεσης και τον χειρισμό φυσικών εβδομάδων.",
+    "review": "employment-employee-pagination-phase4.md#φάση-5--συνολική-πιστοποίηση"
+  }
+}

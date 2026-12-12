@@ -103,7 +103,7 @@ test('Gate 2 real period finalization and NORMAL Settlement', { skip: !uri, time
         const periodScope = { team: db.scope.team, company_kod: db.scope.company_kod, ypokatasthma: '0001',
             period_start: new Date(Date.UTC(2026,month,1)), period_end: new Date(Date.UTC(2026,month+1,0)) };
         await Period.create({ ...periodScope, deadline: new Date('2026-12-31'), status: 'LOCKED',
-            successful_calculation_version: 1, last_successful_calculation_at: new Date('2026-11-03T10:00:00Z') });
+            successful_calculation_version: 1, last_successful_calculation_at: new Date(Date.UTC(2026, month + 1, 1, 10)) });
         const state = await db.state();
         for (const [i, history] of state.history.entries()) for (let copy=0;copy<referenceCopies;copy++) {
             await Frozen.create({ ...periodScope, ypokatasthma:'0009', period_start:new Date('2026-10-01'),period_end:new Date('2026-10-31'),
@@ -181,7 +181,11 @@ test('Gate 2 real period finalization and NORMAL Settlement', { skip: !uri, time
     });
     function pauseRead(model,matches){const original=model.findOne;let used=false,reached,release;
         const ready=new Promise(r=>{reached=r;}),wait=new Promise(r=>{release=r;});model.findOne=function(...args){const query=original.apply(this,args);
-            if(!used&&matches(args[0])){used=true;const lean=query.lean.bind(query);query.lean=async(...options)=>{const value=await lean(...options);reached();await wait;return value;};}return query;};
+            if(matches(args[0])){const lean=query.lean.bind(query);query.lean=async(...options)=>{
+                const value=await lean(...options);
+                if(!used&&query.getOptions().session?.inTransaction()){used=true;reached();await wait;}
+                return value;
+            };}return query;};
         return{reached:ready,close(){release();model.findOne=original;}};}
     for(const change of ['daily','payroll','history'])await t.test('snapshot race '+change+' produces real conflict and fresh callback retry',async()=>{
         const c=await setup(),start=conflicts.length,commandStart=commands.length,barrier=pauseRead(Period,f=>f.company_kod===c.db.scope.company_kod),pending=c.invoke();
@@ -191,7 +195,9 @@ test('Gate 2 real period finalization and NORMAL Settlement', { skip: !uri, time
             if(change==='history'){const state=await c.db.state();await M.IstorikoProslhpseonAllagonModel.collection.updateOne({_id:state.history.at(-1)._id},{$set:{pragmatikoOromisthio:99}});}
         }finally{barrier.close();}
         const result=await pending;assert.equal(result.statusCode,409,JSON.stringify(result.body));assert.ok(conflicts.length>start);
-        assert.ok(commands.slice(commandStart).filter(e=>e.commandName==='find'&&e.command.find===M.ProdhlomenaOrariaModel.collection.name&&e.command.autocommit===false).length>=4);
+        const dailyReads = commands.slice(commandStart).filter(e => e.commandName === 'find' &&
+            e.command.find === M.ProdhlomenaOrariaModel.collection.name && e.command.autocommit === false);
+        assert.ok(new Set(dailyReads.map(e => String(e.command.txnNumber))).size >= 2);
         assert.equal((await c.snapshots()).length,0);assert.equal((await c.audits()).length,0);
     });
     for(const copies of [1,2,8])await t.test('finalization first versus Settlement with '+copies+' references per History',async()=>{

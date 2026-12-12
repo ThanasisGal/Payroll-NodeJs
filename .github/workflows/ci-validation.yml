@@ -40,6 +40,8 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: package-lock.json
+      - name: Verify protected employment calculation SHA-256
+        run: node test/helpers/verifyEmploymentProtectedSha256.js
       - name: Install dependencies without lifecycle scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate two-phase deployment safety contract

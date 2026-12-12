@@ -1,0 +1,100 @@
+<link rel="stylesheet" href="/static/css/ergazomenoi/employmentLoanTransfer.css">
+<section class="card shadow-sm rounded-4 z-depth-5 bg-white employment-loan-form my-3"
+    id="employmentLoanTransferPage" data-csrf-token="<%= csrfToken %>" aria-labelledby="employmentLoanTitle">
+    <div class="card-header text-center">
+        <h1 class="h3 headers-content mb-0" id="employmentLoanTitle">Ενημέρωση από Δανειζόμενη Εταιρεία</h1>
+    </div>
+    <div class="card-body">
+        <p id="loanTransferMessage" class="mb-3" role="status" aria-live="polite"></p>
+
+        <details class="border rounded p-3 mb-3">
+            <summary>Νέα συμφωνία παραλαβής</summary>
+            <form id="loanAgreementForm" data-no-loader class="row g-2 align-items-end employment-loan-fields mt-1">
+                <label class="col form-label">Κωδικός εργαζομένου
+                    <input class="form-control" name="code" maxlength="30" required>
+                </label>
+                <label class="col form-label">Έναρξη δανεισμού
+                    <input class="form-control" type="date" name="from" required>
+                </label>
+                <label class="col form-label">Λήξη δανεισμού
+                    <input class="form-control" type="date" name="through" required>
+                </label>
+                <label class="col form-label">Αναφορά στο τεκμήριο δανεισμού
+                    <input class="form-control" name="evidence" minlength="3" maxlength="200" required>
+                </label>
+                <div class="col-12"><button class="btn btn-brown rounded-4 buttons-content" type="submit">Αίτημα κοινοποίησης</button></div>
+            </form>
+        </details>
+
+        <div class="row g-2 align-items-end employment-loan-fields">
+            <label class="col form-label">Συμφωνία
+                <select class="form-select" id="loanAgreementSelect"><option value="">Επιλογή συμφωνίας</option></select>
+            </label>
+            <div class="col d-flex flex-wrap gap-2 pb-2">
+                <button type="button" class="btn btn-outline-secondary" id="loanAgreementPrevious">Προηγούμενες συμφωνίες</button>
+                <button type="button" class="btn btn-outline-secondary" id="loanAgreementNext">Επόμενες συμφωνίες</button>
+            </div>
+        </div>
+        <p id="loanAgreementEvidence"></p>
+
+        <form id="loanApproveForm" data-no-loader class="d-none row g-2 align-items-end employment-loan-fields mb-3">
+            <label class="col form-label">Επιβεβαίωση αναφοράς τεκμηρίου
+                <input class="form-control" name="evidence" maxlength="200" required>
+            </label>
+            <div class="col pb-2"><button class="btn btn-brown rounded-4 buttons-content" type="submit">Έγκριση κοινοποίησης</button></div>
+        </form>
+
+        <form id="loanResultsForm" data-no-loader class="d-none row g-2 align-items-end employment-loan-fields">
+            <label class="col form-label">Από
+                <input class="form-control" type="date" name="from" required>
+            </label>
+            <label class="col form-label">Έως
+                <input class="form-control" type="date" name="through" required>
+            </label>
+            <label class="col form-label" id="loanPublishMode">Είδος αποτελέσματος
+                <select class="form-select" name="mode">
+                    <option value="APPROVED">Ελεγμένο ή οριστικοποιημένο</option>
+                    <option value="INTERIM">Ενδιάμεσο</option>
+                </select>
+            </label>
+            <div class="col pb-2"><button class="btn btn-brown rounded-4 buttons-content" type="submit" id="loanPreviewOrPublish"></button></div>
+        </form>
+
+        <section id="loanPreview" class="d-none mt-3" aria-label="Προεπισκόπηση παραλαβής">
+            <p id="loanPreviewScope"></p>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle text-nowrap">
+                    <thead><tr><th>Ημερομηνία</th><th>Κατάσταση</th><th>Προέλευση αποτελέσματος</th><th>Πραγματικές ώρες</th></tr></thead>
+                    <tbody id="loanPreviewRows"></tbody>
+                </table>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-outline-secondary" id="loanPreviewPrevious">Προηγούμενες ημέρες</button>
+                <button type="button" class="btn btn-outline-secondary" id="loanPreviewNext">Επόμενες ημέρες</button>
+                <button type="button" class="btn btn-brown rounded-4 buttons-content" id="loanReceive">Έγκριση παραλαβής διαστήματος</button>
+            </div>
+        </section>
+        <section id="loanCorrectivePreview" class="d-none mt-3" aria-label="Προεπισκόπηση διορθωτικών διαφορών">
+            <p id="loanCorrectiveScope"></p>
+            <a href="/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy">Άνοιγμα Ελέγχου Απασχολήσεων και διορθωτικής υπόθεσης</a>
+            <div class="table-responsive mt-2">
+                <table class="table table-sm align-middle text-nowrap">
+                    <thead><tr><th>Ημερομηνία</th><th>Πηγή διόρθωσης</th><th>Αποτέλεσμα</th><th>Πριν</th><th>Μετά</th><th>Διαφορά</th></tr></thead>
+                    <tbody id="loanCorrectiveRows"></tbody>
+                </table>
+            </div>
+            <button type="button" class="btn btn-brown rounded-4 buttons-content" id="loanReceiveCorrective" disabled>
+                Έγκριση διορθωτικών διαφορών</button>
+        </section>
+        <button type="button" class="btn btn-outline-secondary d-none mt-3" id="loanRevoke">Ανάκληση συμφωνίας</button>
+    </div>
+    <div class="card-footer">
+        <div class="d-flex cardFooter01">
+            <a class="btn btn-brown buttons-content rounded-4" href="/mainapp">
+                <i class="bi bi-chevron-double-left" aria-hidden="true"></i> Επιστροφή
+            </a>
+        </div>
+    </div>
+</section>
+
+<script defer src="<%= script('ergazomenoi/programmata/employmentLoanTransfer') %>"></script>

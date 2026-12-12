@@ -10,6 +10,7 @@ const ExecutionModel = require('../../models/apasxoliseisWeeklyRepoTransferExecu
 const {
     startOfWeekMondayUtc,
     endOfWeekSundayUtc,
+    dateOnlyUtc,
     dateKeyUtc
 } = require('../../utils/date/mondaySundayWeek');
 const {
@@ -251,7 +252,7 @@ function resolveWeeklyCanonicalDecisionForLoadedWeek({ team, company, employee, 
 
 async function loadWeeklyCanonicalDecisionContext({
     session = {}, ypokatasthma, employee_kodikos, week_start,
-    models = {}
+    models = {}, dbSession = null, interimRows = null
 } = {}) {
     const team = text(session.userTeam, 100);
     const company = text(session.companyInUse, 100);
@@ -266,16 +267,17 @@ async function loadWeeklyCanonicalDecisionContext({
         ? Models.IstorikoProslhpseonAllagonModel : models.historyModel;
     const Execution = models.executionModel || ExecutionModel;
     const Decision = models.decisionModel || DecisionModel;
-    const employee = await queryLean(Employee.findOne(finalizedEmployeeFilter({
+    const inSession = query => dbSession ? query.session(dbSession) : query;
+    const employee = await queryLean(inSession(Employee.findOne(finalizedEmployeeFilter({
         team, company_kod: company, ypokatasthma: branch, kodikos: employeeCode
-    })));
+    }))));
     if (!employee) throw fail('Ο εργαζόμενος δεν βρέθηκε στην ενεργή εταιρεία και το επιλεγμένο υποκατάστημα.', 403, 'SCOPE_MISMATCH');
-    const rows = await sortedLean(Row.find({
+    const rows = interimRows || await sortedLean(inSession(Row.find({
         team, company_kod: company, ypokatasthma: branch, kodikos: employeeCode,
         hmeromhnia: mongoose.trusted({ $gte: week.start, $lte: week.end })
-    }), { hmeromhnia: 1 });
-    require('./erganiResultFreshnessService').assertErganiResultsCurrent(rows);
-    const histories = History ? await sortedLean(History.find({
+    })), { hmeromhnia: 1 });
+    if (!interimRows) require('./erganiResultFreshnessService').assertErganiResultsCurrent(rows);
+    const histories = History ? await sortedLean(inSession(History.find({
         team, company_kod: company, kodikos: employeeCode,
         $or: mongoose.trusted([
             {
@@ -299,18 +301,21 @@ async function loadWeeklyCanonicalDecisionContext({
                 hmeromhnia_allaghs_symbashs: mongoose.trusted({ $lte: week.end })
             }
         ])
-    }), {
+    })), {
         kodikos: 1, hmeromhnia_isxyos_oron_ergasias_apo: 1,
         hmeromhnia_allaghs_orarioy_apo: 1, hmeromhnia_allaghs_symbashs: 1, createdAt: 1
     }, null, HISTORY_SELECT_FIELDS, true) : [];
+    // Recorded decisions use a date-only Sunday. Week row reads still include
+    // the whole Sunday, and older decisions at the end of Sunday stay readable.
+    const recordedSunday = mongoose.trusted({ $gte: dateOnlyUtc(week.end), $lte: week.end });
     const executionQuery = {
         team, company_kod: company, ypokatasthma: branch,
-        employee_kodikos: employeeCode, week_start: week.start, week_end: week.end,
+        employee_kodikos: employeeCode, week_start: week.start, week_end: recordedSunday,
         execution_status: 'APPLIED'
     };
     const decisionQuery = { team, company_kod: company, ypokatasthma: branch,
         decision_status: 'RECORDED', $or: mongoose.trusted([
-            { employee_kodikos: employeeCode, week_start: week.start, week_end: week.end },
+            { employee_kodikos: employeeCode, week_start: week.start, week_end: recordedSunday },
             { reuse_scope: 'FUTURE_IDENTICAL', reuse_status: 'ACTIVE',
                 reuse_effective_from: mongoose.trusted({ $lte: week.end }),
                 $or: mongoose.trusted([
@@ -318,12 +323,12 @@ async function loadWeeklyCanonicalDecisionContext({
                     { reuse_effective_to: null }
                 ]) }
         ]) };
-    const [appliedExecutions, decisionRecords] = await Promise.all([
-        sortedLean(Execution.find(executionQuery), { applied_at: -1 }, 20),
-        sortedLean(Decision.find(decisionQuery), { created_at: -1 }, MAX_DECISION_HISTORY)
-    ]);
+    const readExecutions = () => sortedLean(inSession(Execution.find(executionQuery)), { applied_at: -1 }, 20);
+    const readDecisions = () => sortedLean(inSession(Decision.find(decisionQuery)), { created_at: -1 }, MAX_DECISION_HISTORY);
+    const [appliedExecutions, decisionRecords] = dbSession
+        ? [await readExecutions(), await readDecisions()] : await Promise.all([readExecutions(), readDecisions()]);
     const borrowedContexts = await preloadBorrowedEmploymentProfileContexts({
-        team, employees: [employee], models: {
+        team, employees: [employee], session: dbSession, models: {
             companiesModel: models.companiesModel,
             employeeModel: Employee,
             historyModel: History

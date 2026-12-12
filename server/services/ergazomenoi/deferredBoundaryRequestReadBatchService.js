@@ -2,7 +2,60 @@
 
 // Read-only request adapter. Each facet retains its original filter, projection
 // and ordering; no result survives the enclosing boundary-read request.
-function batchBoundaryReadModel(model) {
+// A single indexed lookup can serve equal-scope daily/history reads. Retain the
+// exact facet path when different predicates, projections or sort ties would
+// make partitioning the results ambiguous.
+async function readEmployeePartitions(model, work) {
+    const partitions = new Map();
+    const fallback = [];
+    for (const item of work) {
+        const field = item.one ? '_id' : 'kodikos';
+        const value = item.filter[field];
+        const sortFields = Object.keys(item.sort || {});
+        if (!(field === '_id' ? value?._bsontype === 'ObjectId' : /^\d+$/.test(value ?? '')) ||
+            !item.projection || Object.values(item.projection).some(flag => flag !== 1) ||
+            (!item.one && !sortFields.length) || sortFields.some(key => !/^\w+$/.test(key))) {
+            fallback.push(item);
+            continue;
+        }
+        const { [field]: ignored, ...scope } = item.filter;
+        const signature = JSON.stringify([field, scope, item.projection, item.sort]);
+        if (!partitions.has(signature)) partitions.set(signature, { field, scope, sortFields, items: [] });
+        partitions.get(signature).items.push({ ...item, value });
+    }
+    for (const { field, scope, sortFields, items } of partitions.values()) {
+        for (let offset = 0; offset < items.length; offset += 100) {
+            const group = items.slice(offset, offset + 100);
+            const { projection, sort, one } = group[0];
+            try {
+                const needed = [field, ...sortFields].filter(key => key !== '_id' && !projection[key]);
+                const pipeline = [{ $match: { ...scope, [field]: { $in: group.map(item => item.value) } } }];
+                if (sortFields.length) pipeline.push({ $sort: sort });
+                pipeline.push({ $project: { ...projection, ...Object.fromEntries(needed.map(key => [key, 1])) } });
+                const grouped = new Map();
+                for (const row of await model.aggregate(pipeline)) {
+                    const value = String(row[field]);
+                    if (!grouped.has(value)) grouped.set(value, []);
+                    grouped.get(value).push(row);
+                }
+                for (const item of group) {
+                    const rows = grouped.get(String(item.value)) || [];
+                    if (sortFields.length && new Set(rows.map(row => JSON.stringify(sortFields.map(key => row[key])))).size !== rows.length) {
+                        fallback.push(item);
+                        continue;
+                    }
+                    for (const row of rows) for (const key of needed) delete row[key];
+                    item.resolve(one ? rows[0] || null : rows);
+                }
+            } catch (_) {
+                fallback.push(...group);
+            }
+        }
+    }
+    return fallback;
+}
+
+function batchBoundaryReadModel(model, { employeePartitions = false } = {}) {
     const pending = [];
     const results = new Map();
     let scheduled = false;
@@ -11,7 +64,8 @@ function batchBoundaryReadModel(model) {
         if (flushing) return;
         flushing = true;
         scheduled = false;
-        const work = pending.splice(0);
+        let work = pending.splice(0);
+        if (employeePartitions) work = await readEmployeePartitions(model, work);
         for (let offset = 0; offset < work.length; offset += 32) {
             const chunk = work.slice(offset, offset + 32);
             try {

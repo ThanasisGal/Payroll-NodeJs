@@ -136,6 +136,7 @@ const userPrivilegeSidebarHierarchy = [
     entry('LhpshPshfiakonKartonMonoDaneizomenon', 'li2392', 'ΜΟΝΟ Δανειζόμενων Εργαζόμενων', 200, [files, ergani, digitalCardsDownload]),
     entry('CalcApasxolhseisPeriodoy', 'li235', 'Υπολογισμός Απασχολήσεων Βάσει των Ψηφιακών Καρτών', 400, [files, ergani]),
     entry('ElegxosApasxolhseonPeriodoy', 'li236', 'Έλεγχος Απασχολήσεων', 500, [files, ergani]),
+    entry('EmploymentLoanTransfer', 'li2361', 'Ενημέρωση από Δανειζόμενη Εταιρεία', 510, [files, ergani]),
     entry('KatastashElegxouApologistikouPinaka', 'li2374', 'Κατάσταση Ελέγχου Απολογιστικού Πίνακα', 550, [files, ergani]),
     entry('EktyposhOristikouApologistikouPinaka', 'li2375', 'Εκτύπωση Οριστικού Απολογιστικού Πίνακα', 560, [files, ergani]),
     entry('ApologistikosPinakasYperorion', 'li2372', 'Απολογιστικός Πίνακας Υπερωριών', 200, [files, ergani, submissions]),

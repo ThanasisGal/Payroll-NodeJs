@@ -11,6 +11,8 @@ const Frozen = require('../../server/models/apasxoliseisPeriodFrozenSnapshot');
 const { CompaniesModel, YpokatasthmataModel } = require('../../server/models/companies');
 const { PeriodsModel } = require('../../server/models/stathera_arxeia');
 const { assertVerifiedHistoryCoverageForDate } = require('../../server/utils/ergazomenoi/employmentHistoryCoverage');
+const { finalizedEmployeeFilter } = require('../../server/utils/ergazomenoi/finalizedEmployeeFilter');
+const { isDateWithinEmploymentReviewPeriod } = require('../../server/services/ergazomenoi/apasxoliseisEmploymentPeriodScopeService');
 const uri = process.env.PAYROLL_STORED_READ_TEST_MONGO_URI;
 const vendor = process.env.PAYROLL_PERIOD_EMPLOYEES_TOM_VENDOR_DIR;
 
@@ -18,7 +20,7 @@ test('isolated MongoDB and Chromium: frozen v1/v2/v3, tenants, draft, exports an
     skip: !uri || !vendor, timeout: 180000
 }, async t => {
     assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:27149\/payroll_period_employees_test_guidance_stored_[a-z0-9_]+\?replicaSet=payrollDraftTest$/);
-    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-30T12:00:00Z').getTime() });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-01T12:00:00Z').getTime() });
     await mongoose.connect(uri, { autoIndex: false, autoCreate: false, monitorCommands: true });
     t.after(() => mongoose.disconnect());
     const data = await createStage1CompletionFixture(uri, vendor);
@@ -189,6 +191,16 @@ test('isolated MongoDB and Chromium: frozen v1/v2/v3, tenants, draft, exports an
         } finally { tracking = false; }
         assert.equal(commands.filter(event => ['insert','update','delete','findAndModify'].includes(event.commandName)).length, 0);
         assert.equal(await snapshotDb(), before);
+        // A monthly calculation requires source rows for every in-scope day.
+        const monthRows = data.rows.filter(({ hmeromhnia }) => hmeromhnia.getUTCMonth() === 8);
+        const participants = await data.E.find(finalizedEmployeeFilter(data.base)).lean();
+        const sourceRows = participants.flatMap(person => monthRows
+            .filter(({ hmeromhnia }) => isDateWithinEmploymentReviewPeriod(hmeromhnia, person) &&
+                (person.kodikos !== employee.kodikos || +hmeromhnia !== +row.hmeromhnia))
+            .filter(() => person.kodikos !== data.employee.kodikos)
+            .map(({ _id, ...template }) => ({ ...template, _id: new mongoose.Types.ObjectId(),
+                employee_id: person._id, kodikos: person.kodikos })));
+        if (sourceRows.length) await data.D.collection.insertMany(sourceRows);
         const lockedBefore = await data.D.find({ is_locked: true }).sort({ _id: 1 }).lean();
         const historyBefore = await data.H.find().sort({ _id: 1 }).lean();
         const frozenBefore = await Frozen.find().sort({ _id: 1 }).lean();

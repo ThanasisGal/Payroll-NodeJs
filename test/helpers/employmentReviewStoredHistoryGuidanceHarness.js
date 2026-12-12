@@ -13,6 +13,10 @@ function section(from, to) {
     assert.ok(a >= 0 && b > a, from);
     return source.slice(a, b);
 }
+function searchHandlerExpression() {
+    const handler = section('static getProdhlomenaOrariaForReview =', '\n    static ');
+    return 'return (' + handler.slice(handler.indexOf('=') + 1).trim().replace(/;$/, '') + ');';
+}
 const { completeControllerDependencies } = require('../fixtures/erganhControllerSyntheticDependencies');
 const bind = (body, dependencies) => {const deps = completeControllerDependencies(body, dependencies);return Function(...Object.keys(deps), body)(...Object.values(deps));};
 function query(value) {
@@ -71,9 +75,7 @@ function configureSearch(deps) {
         'async function buildPreparedReviewLifecycleContext(') + '; return stage3AuditDecisionDatesByEmployeeWeek;', deps);
     deps.buildPreparedReviewLifecycleContext = bind(section('async function buildPreparedReviewLifecycleContext(',
         'async function loadStoredFinalizedReview(') + '; return buildPreparedReviewLifecycleContext;', deps);
-    const search = section('static getProdhlomenaOrariaForReview =', 'static getProdhlomenaOrariaOrphanQualityCheck');
-    Object.assign(deps, completeControllerDependencies(
-        'return (' + search.slice(search.indexOf('=') + 1).trim().replace(/;$/, '') + ');', deps));
+    Object.assign(deps, completeControllerDependencies(searchHandlerExpression(), deps));
     return deps;
 }
 async function storedHistorySearchResponse() {
@@ -126,8 +128,7 @@ async function storedHistorySearchResponse() {
     deps.getWeeklyHrWorkflowIndexState = () => indexGuard.getWeeklyHrWorkflowIndexState({
         stateIndexLoader: async () => indexes('state'), auditIndexLoader: async () => indexes('audit') });
     configureSearch(deps);
-    const body = section('static getProdhlomenaOrariaForReview =', 'static getProdhlomenaOrariaOrphanQualityCheck');
-    const handler = bind('return (' + body.slice(body.indexOf('=') + 1).trim().replace(/;$/, '') + ');', deps);
+    const handler = bind(searchHandlerExpression(), deps);
     let payload, status = 200;
     await handler({ session: { userTeam: scope.team, companyInUse: scope.company_kod }, query: {
         apo_hmeromhnia: scope.period_start, eos_hmeromhnia: scope.period_end, ypokatasthma: '0000', kodikos: '0015' } },

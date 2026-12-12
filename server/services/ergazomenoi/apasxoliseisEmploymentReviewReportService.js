@@ -608,6 +608,7 @@ function buildEmploymentReviewWorkbook(report) {
     ], [
         ['Εταιρεία', report.metadata.companyName], ['Παράρτημα', report.metadata.branch],
         ['Περίοδος', `${dateLabel(report.metadata.periodStart)}–${dateLabel(report.metadata.periodEnd)}`],
+        ...(report.metadata.exportScope ? [['Εύρος εξαγωγής', report.metadata.exportScope]] : []),
         ['Πλήθος εργαζομένων', report.summary.employeeCount], ['Συνολικές εκκρεμότητες', report.summary.pendingCount],
         ['Ολοκληρωμένες εβδομάδες', report.summary.completedWeeks], ['Προβληματικές εβδομάδες', report.summary.problematicWeeks],
         ['6ες ημέρες', report.summary.sixthDays], ['7ες ημέρες', report.summary.seventhDays],
@@ -923,6 +924,7 @@ function writeHeader(doc, report, fonts, title) {
     doc.moveDown(0.4).font(fonts.regular).fontSize(9).fillColor('#222222')
         .text(`Εταιρεία: ${text(report.metadata.companyName)}   Παράρτημα: ${text(report.metadata.branch)}   ` +
             `Περίοδος: ${dateLabel(report.metadata.periodStart)}–${dateLabel(report.metadata.periodEnd)}`, { align: 'center' });
+    if (report.metadata.exportScope) doc.text(`Εύρος εξαγωγής · ${report.metadata.exportScope}`, { align: 'center' });
     doc.moveDown(0.7);
 }
 const SIMPLE_PDF_FOOTER_TEXT =
@@ -1416,6 +1418,7 @@ function writeDossierCover(doc, report, fonts) {
         ['Κωδικός εταιρείας', report.metadata.companyCode],
         ['Παράρτημα', report.metadata.branch],
         ['Ομάδα', report.metadata.team],
+        ...(report.metadata.exportScope ? [['Εύρος εξαγωγής', report.metadata.exportScope]] : []),
         ['Περίοδος', `${dateLabel(report.metadata.periodStart)} έως ${dateLabel(report.metadata.periodEnd)}`],
         ['Ημερομηνία δημιουργίας', dateLabel(report.generatedAt)],
         ['Χρήστης δημιουργίας', report.metadata.generatedBy || '—']

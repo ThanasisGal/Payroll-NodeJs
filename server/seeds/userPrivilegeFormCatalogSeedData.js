@@ -23,6 +23,7 @@ const USER_PRIVILEGE_FORM_CATALOG_SEED = Object.freeze([
     { form: 'LhpshPshfiakonKartonMonoDaneizomenon', formLabel: 'ΜΟΝΟ Δανειζόμενων Εργαζόμενων', sidebarOrder: 10500, active: true, showInPrivileges: true },
     { form: 'CalcApasxolhseisPeriodoy', formLabel: 'Υπολογισμός Απασχολήσεων Βάσει των Ψηφιακών Καρτών', sidebarOrder: 11000, active: true, showInPrivileges: true },
     { form: 'ElegxosApasxolhseonPeriodoy', formLabel: 'Έλεγχος Απασχολήσεων', sidebarOrder: 12000, active: true, showInPrivileges: true },
+    { form: 'EmploymentLoanTransfer', formLabel: 'Ενημέρωση από Δανειζόμενη Εταιρεία', sidebarOrder: 12100, active: true, showInPrivileges: true },
     { form: 'ApologistikosPinakasOrarion', formLabel: 'Απολογιστικός Πίνακας Ωραρίων', sidebarOrder: 13000, active: true, showInPrivileges: true },
     { form: 'ApologistikosPinakasYperorion', formLabel: 'Απολογιστικός Πίνακας Υπερωριών', sidebarOrder: 14000, active: true, showInPrivileges: true },
     { form: 'KatastashElegxouApologistikouPinaka', formLabel: 'Κατάσταση Ελέγχου Απολογιστικού Πίνακα', sidebarOrder: 14500, active: true, showInPrivileges: true },

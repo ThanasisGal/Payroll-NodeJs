@@ -1,5 +1,4 @@
 'use strict';
-const crypto = require('node:crypto');
 const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const P = require('./employeeHistoryApprovedProposalContract');
 const F = require('./apasxoliseisPeriodFrozenSnapshotService');
@@ -7,18 +6,11 @@ const { extractEmployeeHistoryReferences } = require('./employeeHistoryReference
 const VERSIONS = Object.freeze(['employment-period-frozen:v1', 'employment-period-frozen:v2', 'employment-period-frozen:v3']);
 const keys = new Set(['snapshot_schema_version', 'source_calculation_version', 'scope', 'employees',
     'weekly_calculation_context', 'daily_results', 'payroll_results', 'deviations', 'canonical_decisions',
-    'applied_repo_transfers', 'payroll_phase_facts', 'policy_context']);
+    'applied_repo_transfers', 'payroll_phase_facts', 'policy_context', 'calculation_semantics_versions']);
 // v2/v3's original writer excludes only transfer actor/time audit noise from
 // its fingerprint. v1 also admits an exact canonical payload hash. In either
 // case the separate wire-BSON evidence binds EVERY byte, including that noise.
-function storedFrozenFingerprint(snapshot, exact = false) {
-    const value = exact ? snapshot : { ...snapshot, applied_repo_transfers: (snapshot.applied_repo_transfers || []).map(row => {
-        const projected = { ...row };
-        for (const key of ['created_by_user_id', 'created_by_user_name', 'created_by_user_role', 'applied_at', 'created_at']) delete projected[key];
-        return projected;
-    }) };
-    return crypto.createHash('sha256').update(JSON.stringify(F.canonicalize(value))).digest('hex');
-}
+const { storedFrozenFingerprint } = F;
 function verifyStoredFrozenProvenance(doc, scope, historyId) {
     const snapshot = doc?.frozen_snapshot;
     const fail = check => {

@@ -207,12 +207,13 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
 }
 
 function parseDate(value, label) { const key = text(value, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw errorWithStatus(`Μη έγκυρη τιμή για ${label}.`, 400, 'INVALID_PERIOD_SCOPE'); const date = new Date(`${key}T00:00:00.000Z`); if (Number.isNaN(date.getTime()) || date.toISOString().slice(0,10) !== key) throw errorWithStatus(`Μη έγκυρη τιμή για ${label}.`, 400, 'INVALID_PERIOD_SCOPE'); return date; }
-async function listWeeklyRepoTransferDecisions({ session, filters = {}, decisionModel = DecisionModel, reconstruct = reconstructWeeklyRepoTransferDecision }) {
+async function listWeeklyRepoTransferDecisions({ session, filters = {}, employeeCodes = null, decisionModel = DecisionModel, reconstruct = reconstructWeeklyRepoTransferDecision }) {
     const scope = scopeFromSession(session); const ypokatasthma = text(filters.ypokatasthma, 20);
     if (!ypokatasthma || ypokatasthma.toUpperCase() === 'ALL' || ypokatasthma.includes(',')) throw errorWithStatus('Επιλέξτε συγκεκριμένο υποκατάστημα.', 400, 'SPECIFIC_BRANCH_REQUIRED');
     const start = parseDate(filters.apo_hmeromhnia, 'apo_hmeromhnia'); const end = parseDate(filters.eos_hmeromhnia, 'eos_hmeromhnia');
     if (getAtomicPeriodRangeDiagnostic({ periodStart: start, periodEnd: end })) throw errorWithStatus('Το επιλεγμένο εύρος ημερομηνιών δεν υποστηρίζεται.', 400, 'INVALID_PERIOD_SCOPE');
     const query = { team: scope.team, company_kod: scope.company_kod, ypokatasthma, decision_status: 'RECORDED', week_start: mongoose.trusted({ $lte: end }), week_end: mongoose.trusted({ $gte: start }) };
+    if (employeeCodes) query.employee_kodikos = mongoose.trusted({ $in: employeeCodes });
     const proposalId = text(filters.proposal_id, 200); if (proposalId) query.proposal_id = proposalId;
     let currentFingerprint = null;
     if (proposalId) {

@@ -250,6 +250,8 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  deps.readPresentationPeriodControl=bind(section('async function readPresentationPeriodControl(','// Only live, unfiltered boundary contexts')+';return readPresentationPeriodControl;',deps);
  deps.readPresentationBoundaryContext=bind(section('async function readPresentationBoundaryContext(','async function assertActiveEmploymentReviewPeriodReadable(')+';return readPresentationBoundaryContext;',deps);
  deps.loadStoredFinalizedReview=bind(section('async function loadStoredFinalizedReview(','async function loadStoredDraftReview(')+';return loadStoredFinalizedReview;',deps);
+ // The legacy parity fixture exercises the full calculation with its injected store.
+ deps.loadIncrementalScope=null;
  completeControllerDependencies(deps,['createWeeklyCanonicalDecision','getProdhlomenaOrariaForReview']);
  const hr=handler('createWeeklyCanonicalDecision','createWeeklyRepoTransferDecision',deps);
  const calc=handler('calcApasxolhseisPeriodoy','getWeeklyHrWorkflowStage1',deps),review=handler('getProdhlomenaOrariaForReview','getProdhlomenaOrariaOrphanQualityCheck',deps);

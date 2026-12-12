@@ -19,6 +19,43 @@ const schedule = async (h, rows = [inputRow]) => controller.__scheduleDownloadTe
 const cards = async (h, rows = [inputRow]) => controller.__scheduleDownloadTestHooks.assertErganiImportApplied(
     await controller.__cardsDownloadTestHooks.saveKartesPayloadToMongo(rows, h.dependencies));
 
+test('partial imports confirm empty card days and skip source rows already verified in the fenced transaction', async () => {
+    const h = importHarness({ existing: false });
+    const tomorrow = { ...inputRow, hmeromhnia_raw: '02/06/2026' };
+    await schedule(h, [inputRow, tomorrow]);
+    const before = h.rows();
+    const writes = h.writes.length;
+    const scheduleAgain = await schedule(h, [tomorrow]);
+    assert.equal(scheduleAgain.unchangedCount, 1);
+    assert.equal(scheduleAgain.bulkOps.length, 0);
+    assert.equal(h.writes.length, writes);
+    assert.deepEqual(h.rows(), before);
+
+    const receiveFirstDay = async () => controller.__scheduleDownloadTestHooks.assertErganiImportApplied(
+        await controller.__cardsDownloadTestHooks.saveKartesPayloadToMongo([], { ...h.dependencies,
+            importRange: { startDate: new Date('2026-06-01'), endDate: new Date('2026-06-01') } }));
+    const received = await receiveFirstDay();
+    assert.equal(received.modifiedCount, 1);
+    assert.equal(h.rows()[0].ergani_pipeline.cards_pending, false);
+    assert.equal(h.rows()[1].ergani_pipeline.cards_pending, true);
+    assert.deepEqual(h.rows()[1], before[1]);
+    const again = await receiveFirstDay();
+    assert.equal(again.unchangedCount, 1);
+    assert.equal(again.modifiedCount, 0);
+    assert.equal(again.bulkOps.length, 0);
+    assert.equal(h.writes.length, writes + 1);
+    const firstDay = new Date('2026-06-01');
+    const scoped = { ...h.dependencies, importRange: { startDate: firstDay, endDate: firstDay } };
+    const outsideSchedule = await controller.__scheduleDownloadTestHooks.saveTelikoToProdhlomena(
+        scheduleSheet([inputRow, tomorrow]), '2026', h.dependencies.authorizedScope, scoped);
+    const outsideCards = await controller.__cardsDownloadTestHooks.saveKartesPayloadToMongo([inputRow, tomorrow], scoped);
+    for (const result of [outsideSchedule, outsideCards]) {
+        assert.ok(result.diagnostics.some(item => item.code === 'ERGANI_IMPORT_DATE_OUTSIDE_REQUESTED_RANGE'));
+        assert.equal(result.bulkOps.length, 0);
+    }
+    assert.equal(h.writes.length, writes + 1);
+});
+
 test('history-free imports: all declared categories and cards accept dates outside employment without touching History', async () => {
     for (const category of ['ΕΡΓ', 'ΤΗΛ', 'ΜΕ', 'ΑΝ']) {
         const h = importHarness({ kind: 'gap' }), before = h.db.state().history;

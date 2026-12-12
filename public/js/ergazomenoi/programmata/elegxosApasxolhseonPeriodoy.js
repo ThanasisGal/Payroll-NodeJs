@@ -910,7 +910,7 @@ function filterPeriodOwnedReviewRows(rows = [], period = null) {
 function getVisibleReviewRows(rows = currentReviewRows) {
     return filterGeneralReviewRows(filterPeriodOwnedReviewRows(rows, currentReviewOwnershipPeriod()), {
         selectedKodikos: document.getElementById('kodikos')?.value || '',
-        lifecycleReady: currentReviewLifecycleProjectionReady,
+        lifecycleReady: currentReviewLifecycleProjectionReady || rows.some(row => row.interim_review === true || row.interim_read_only === true),
         lifecyclePayloads: [...weeklyHrStage1Payloads.values()]
     });
 }
@@ -3025,7 +3025,7 @@ function canonicalDecisionActionOptions(context) {
 }
 
 function renderCanonicalDecisionEditor(context) {
-    if (!userCanRecordCanonicalDecision()) {
+    if (!userCanRecordCanonicalDecision() && !(context.interim && userCanReviewEdit())) {
         return '<div class="alert alert-secondary mb-0">Έχετε πρόσβαση προβολής. Η καταγραφή απόφασης απαιτεί δικαιώματα Διαχειριστή, Επόπτη ή Υπεύθυνου Ανθρώπινου Δυναμικού.</div>';
     }
     if (!context.index_readiness?.ready) {
@@ -3090,7 +3090,7 @@ function canonicalDecisionPayload(context, type) {
 }
 
 async function openCanonicalDecisionPanel(scope) {
-    if (!canRecordCanonicalEmploymentDecision()) {
+    if (!canRecordCanonicalEmploymentDecision() && !(scope.interim_row_id && userCanReviewEdit())) {
         await employmentReviewSwal({
             icon: 'info',
             title: 'Καταγραφή απόφασης',
@@ -3105,6 +3105,8 @@ async function openCanonicalDecisionPanel(scope) {
     container.innerHTML = '<div class="text-muted">Φόρτωση τρέχουσας κατάστασης…</div>';
     try {
         const params = canonicalDecisionParams(scope);
+        if (scope.interim_row_id) for (const field of ['interim_row_id', 'interim_day', 'interim_week'])
+            params.set(field, scope[field]);
         const [currentResponse, historyResponse] = await Promise.all([
             fetch(`/api/prodhlomena-oraria/review/canonical-decisions/current?${params}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
             fetch(`/api/prodhlomena-oraria/review/canonical-decisions?${params}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
@@ -3112,6 +3114,7 @@ async function openCanonicalDecisionPanel(scope) {
         const current = await currentResponse.json();
         const history = await historyResponse.json();
         if (!currentResponse.ok || !current.success) throw new Error(current.message || 'Αποτυχία φόρτωσης.');
+        current.interim = Boolean(scope.interim_row_id);
         current.reuse_effective_from_default = document.getElementById('apo_hmeromhnia')?.value ||
             currentPolicyPreviewBaseParams?.get('apo_hmeromhnia') || current.scope.week_start;
         current.identical_group_count = Number(scope.identicalGroupCount || scope.identical_group_count || 1);
@@ -3160,7 +3163,9 @@ async function openCanonicalDecisionPanel(scope) {
                     method: 'POST', credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json', Accept: 'application/json',
                         'CSRF-Token': csrfToken, 'x-csrf-token': csrfToken },
-                    body: JSON.stringify({ ypokatasthma: current.scope.ypokatasthma,
+                    body: JSON.stringify({ ...(current.interim ? { interim_row_id: scope.interim_row_id,
+                        interim_day: scope.interim_day, interim_week: scope.interim_week,
+                        interim_snapshot: current.snapshot_fingerprint } : {}), ypokatasthma: current.scope.ypokatasthma,
                         employee_kodikos: current.scope.employee_kodikos,
                         week_start: current.scope.week_start,
                         request_id: canonicalDecisionRequestId(), decision_type: type,
@@ -3176,7 +3181,7 @@ async function openCanonicalDecisionPanel(scope) {
                 if (!response.ok || !result.success) throw new Error(result.message || 'Η καταγραφή απέτυχε.');
                 feedback.className = 'small mt-2 text-success';
                 feedback.textContent = `${result.message} Η επανεκτέλεση υπολογισμού γίνεται από το υπάρχον κουμπί.`;
-                setTimeout(() => openCanonicalDecisionPanel({ ...current.scope,
+                setTimeout(() => openCanonicalDecisionPanel({ ...scope, ...current.scope,
                     identical_group_count: current.identical_group_count,
                     identical_group_key: current.identical_group_key }), 500);
             } catch (error) {
@@ -3194,7 +3199,7 @@ function appendGrandTotalsRow(tbody, totals) {
 
     tr.innerHTML = `
         <td colspan="6" class="fw-bold text-end">
-            Γενικά σύνολα φίλτρου
+            ${currentEmployeeGroup?.windows > 1 ? 'Σύνολα εμφανιζόμενου τμήματος' : currentEmployeeGroup?.groups > 1 ? 'Σύνολα τρέχουσας ομάδας' : 'Γενικά σύνολα φίλτρου'}
         </td>
         <td class="fw-bold">${renderStage4HoursValue(totals.ores_ergasias_apologistika)}</td>
         <td class="fw-bold ${hasPositiveNumber(totals.ores_apoysias_apologistika) ? 'cell-apoysia' : ''}">${renderStage4DecimalHours(totals.ores_apoysias_apologistika)}</td>
@@ -3764,10 +3769,16 @@ function resolveStage2DailyPresentation(row = {}) {
     )) || null;
 }
 
+const pendingReviewDetailRows = new WeakMap();
+
 function setEmployeeGroupExpanded(groupTr, expanded) {
     const groupId = String(groupTr?.dataset?.groupId || '');
     if (!groupId) return;
 
+    if (expanded && pendingReviewDetailRows.has(groupTr)) {
+        pendingReviewDetailRows.get(groupTr)();
+        pendingReviewDetailRows.delete(groupTr);
+    }
     groupTr.classList.toggle('collapsed', !expanded);
     groupTr.classList.toggle('expanded', expanded);
     groupTr.setAttribute('aria-expanded', String(expanded));
@@ -3839,229 +3850,238 @@ function employeeDepartureBadge(row = {}) {
 }
 
 
+function createReviewDetailRow(row, groupId, repoTransferRowStates, holidayLikeDateSet) {
+    const tr = document.createElement('tr');
+    tr.classList.add('employee-detail-row');
+    tr.classList.add('d-none');
+    tr.dataset.groupId = groupId;
+    tr.dataset.employeeKodikos = String(row.kodikos || '').trim();
+    tr.dataset.rowId = rowIdentityKey(row._id || row.id);
+    tr.dataset.date = String(row.hmeromhnia || '').slice(0, 10);
+
+    if (row.is_locked) {
+        tr.classList.add('row-locked');
+    }
+
+    // Cell-level coloring is applied below in the <td> elements.
+
+    tr.style.cursor = 'pointer';
+
+    const apologistikoText = renderIntervalCell(row, 'apo_ora', 'eos_ora', '_apologistika');
+
+    const effectiveKathgoria =
+        row.kathgoria_ergasias_apologistika &&
+        String(row.kathgoria_ergasias_apologistika).trim() !== ''
+            ? String(row.kathgoria_ergasias_apologistika).trim()
+            : String(row.kathgoria_ergasias || '').trim();
+
+    const isFullTimeProfile = resolveReviewIsFullTimePresentation(row);
+
+    const isApologistikoRepoRow =
+        row.apologistiko_biblio === true &&
+        effectiveKathgoria === 'ΑΝ' &&
+        num(row.cards_ores_ergasias) === 0 &&
+        isFullTimeProfile;
+
+    const isApologistikoNonWorkRow =
+        row.apologistiko_biblio === true &&
+        (effectiveKathgoria === 'ΜΕ' || (effectiveKathgoria === 'ΑΝ' && !isFullTimeProfile)) &&
+        num(row.cards_ores_ergasias) === 0;
+
+    const repoTransferState =
+        repoTransferRowStates.get(rowIdentityKey(row._id)) || null;
+
+    const isDeclaredRestOrNonWork =
+        row.apologistiko_biblio !== true &&
+        num(row.ores_ergasias) === 0 &&
+        num(row.cards_ores_ergasias) === 0;
+
+    const declaredText = isDeclaredRestOrNonWork
+        ? isFullTimeProfile
+            ? 'ΑΝΑΠΑΥΣΗ / ΡΕΠΟ'
+            : 'ΜΗ ΕΡΓΑΣΙΑ'
+        : renderIntervalCell(row, 'apo_ora', 'eos_ora');
+
+    const declaredClass = isDeclaredRestOrNonWork
+        ? isFullTimeProfile
+            ? 'cell-declared-repo-day'
+            : 'cell-non-work-day'
+        : '';
+    const rowPresentation = resolveReviewRowPresentation(
+        row,
+        {
+            apologistikoText,
+            isApologistikoRepoRow,
+            isApologistikoNonWorkRow,
+            declaredText,
+            declaredClass,
+            stage2AutomaticResolution: resolveStage2DailyPresentation(row)
+        },
+        repoTransferState
+    );
+
+    if (rowPresentation.isAppliedRow) {
+        tr.classList.add('row-repo-transfer-applied');
+        tr.dataset.repoTransferRole = repoTransferState.role;
+    }
+
+    const argiaHoursValue = calculateHolidayDisplayHours(row, holidayLikeDateSet);
+
+    const yperoriaTotal = sumUiYperoria(row);
+
+    tr.innerHTML = `
+        <td>${renderReviewDateCell(row)}</td>
+        <td>${row.ypokatasthma || ''}</td>
+        <td>${row.kodikos || ''}</td>
+        <td${tdClass(rowPresentation.declared.className)}>${rowPresentation.declared.text}</td>
+        <td>
+            ${renderIntervalCell(row, 'cards_apo_ora', 'cards_eos_ora')}
+            ${renderSixthDayCardsBadge(row)}
+        </td>
+        <td${tdClass(`${rowPresentation.apologistiko.className} text-center`)}>
+            ${renderStage4ClassificationPill(rowPresentation.apologistiko.text, row)}
+        </td>
+        <td${tdClass(breakSubtractedHoursValue(row) > 0 ? 'cell-break-subtracted' : '')}>
+            ${renderHoursCell(row)}
+        </td>
+        <td${tdClass(hasPositiveNumber(EmploymentReviewNumbers.dailyNumber(row, 'ores_apoysias_apologistika')) ? 'cell-apoysia' : '')}>
+            ${renderStage4DecimalHours(EmploymentReviewNumbers.dailyNumber(row, 'ores_apoysias_apologistika'))}
+        </td>
+        <td${tdClass(hasPositiveNumber(row.ores_nyxtas_apologistika) ? 'cell-nyxta' : '')}>
+            ${renderStage4DecimalHours(EmploymentReviewNumbers.dailyNumber(row, 'ores_nyxtas_apologistika'))}
+        </td>
+        <td${tdClass(hasPositiveNumber(argiaHoursValue) ? 'cell-argia' : '')}>
+            ${renderStage4DecimalHours(argiaHoursValue)}
+        </td>
+        <td${tdClass(hasPositiveNumber(row.ores_prostheths_ergasias_apologistika) ? 'cell-prostheti' : '')}>
+            ${renderStage4DecimalHours(EmploymentReviewNumbers.dailyNumber(row, 'ores_prostheths_ergasias_apologistika'))}
+        </td>
+        <td${tdClass(sumYperergasia(row) > 0 ? 'cell-yperergasia' : '')}>
+            ${renderStage4DecimalHours(sumYperergasia(row))}
+        </td>
+        <td${tdClass(yperoriaCellClass(row))}>
+            ${renderStage4DecimalHours(yperoriaTotal)}
+        </td>
+    `;
+
+    if (row.interim_read_only) tr.style.cursor = 'default';
+    else {
+        const openDetails = () => showDetailsModal(row);
+        tr.addEventListener('click', openDetails);
+        if (row.interim_review) {
+            tr.tabIndex = 0;
+            tr.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && event.target === tr) openDetails();
+            });
+        }
+    }
+    return tr;
+}
+
+function initializeReviewHoursTooltips(elements) {
+    elements.forEach(element => {
+        if (typeof createSafeTooltip === 'function') createSafeTooltip(element, element.getAttribute('title'));
+        else globalThis.bootstrap?.Tooltip.getOrCreateInstance(element, { trigger: 'hover focus', placement: 'top' });
+    });
+}
+
+function createReviewEmployeeHeader(row, groupId, employmentPayloads) {
+    const groupTr = document.createElement('tr');
+    groupTr.classList.add('table-secondary', 'employee-group-row', 'collapsed');
+    groupTr.dataset.groupId = groupId;
+    groupTr.dataset.employeeKodikos = String(row.kodikos || '').trim();
+    groupTr.dataset.ypokatasthma = String(row.ypokatasthma || '').trim();
+    groupTr.style.cursor = 'pointer';
+    groupTr.tabIndex = 0;
+    groupTr.setAttribute('role', 'button');
+    groupTr.setAttribute('aria-expanded', 'false');
+
+    const lifecycleBadge = employeeGroupLifecycleBadge(
+        row.kodikos,
+        row.ypokatasthma,
+        employmentPayloads
+    );
+    const departureBadge = employeeDepartureBadge(row);
+
+    groupTr.innerHTML = `
+        <td colspan="13" class="fw-bold">
+            <div class="employee-group-heading">
+                <span class="employee-group-branch">Παράρτημα ${escapeHtml(row.ypokatasthma || '')}</span>
+                <span class="employee-group-code">${escapeHtml(row.kodikos || '')}</span>
+                <span class="employee-group-name">${escapeHtml(row.eponymo || '')} ${escapeHtml(row.onoma || '')}</span>
+                <span class="employee-group-badges">${lifecycleBadge}${departureBadge}</span>
+            </div>
+        </td>
+    `;
+
+    groupTr.addEventListener('click', () => toggleEmployeeGroupAccordion(groupTr));
+    groupTr.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+
+        event.preventDefault();
+        toggleEmployeeGroupAccordion(groupTr);
+    });
+    return groupTr;
+}
+
 function renderReviewRows(rows = [], deviations = []) {
     ensureReviewTableStructure();
 
     const repoTransferRowStates = buildRepoTransferReviewRowStates();
     const deviationsByKodikos = buildDeviationsByKodikos(deviations);
-    const rowsByKodikos = new Map();
-    rows.forEach((row) => {
-        const key = employeeGroupKey(row);
-        if (!rowsByKodikos.has(key)) rowsByKodikos.set(key, []);
-        rowsByKodikos.get(key).push(row);
-    });
     const holidayLikeDateSet = buildHolidayLikeDateSet(rows);
+    const lifecycleByEmployee = new Map();
+    for (const payload of weeklyHrStage1Payloads.values()) {
+        const scope = payload.scope || {};
+        const key = employeeGroupKey({ kodikos: scope.employee_kodikos, ypokatasthma: scope.ypokatasthma });
+        if (!lifecycleByEmployee.has(key)) lifecycleByEmployee.set(key, []);
+        lifecycleByEmployee.get(key).push(payload);
+    }
 
     const tbody = document.querySelector('#resultsTable tbody');
     tbody.querySelectorAll('.js-payable-hours-tooltip').forEach(element => {
         globalThis.bootstrap?.Tooltip.getInstance(element)?.dispose();
     });
-    tbody.innerHTML = '';
+    if (!rows.length) {
+        tbody.replaceChildren();
+        renderReviewNoPendingEmployees(tbody);
+        return;
+    }
 
-    if (rows.length === 0 && renderReviewNoPendingEmployees(tbody)) return;
-
-    let currentGroup = '';
-    let currentGroupId = '';
-    let employeeTotals = createEmptyTotals();
-    let grandTotals = createEmptyTotals();
-    let currentGroupRows = [];
-
+    const deferDetails = currentEmployeeGroup && currentEmploymentPeriodControl?.status === 'OPEN' &&
+        !rows[0].interim_review && rows.length >= 1000;
+    const grandTotals = createEmptyTotals();
+    const tableRows = document.createDocumentFragment();
+    const groups = new Map();
     for (const row of rows) {
-        const groupKey = employeeGroupKey(row);
-
-        if (groupKey !== currentGroup) {
-            if (currentGroup !== '') {
-                appendEmployeeTotalsRow(tbody, employeeTotals, currentGroupId);
-                appendEmployeeDeviationRows(
-                    tbody,
-                    deviationsByKodikos.get(currentGroup) || [],
-                    currentGroupId
-                );
-                employeeTotals = createEmptyTotals();
-                currentGroupRows = [];
-            }
-
-            currentGroup = groupKey;
-
-            const groupId = `group-${String(groupKey).replace(/[^a-zA-Z0-9]/g, '-')}`;
-            currentGroupId = groupId;
-
-            const groupTr = document.createElement('tr');
-            groupTr.classList.add('table-secondary', 'employee-group-row', 'collapsed');
-            groupTr.dataset.groupId = groupId;
-            groupTr.dataset.employeeKodikos = String(row.kodikos || '').trim();
-            groupTr.dataset.ypokatasthma = String(row.ypokatasthma || '').trim();
-            groupTr.style.cursor = 'pointer';
-            groupTr.tabIndex = 0;
-            groupTr.setAttribute('role', 'button');
-            groupTr.setAttribute('aria-expanded', 'false');
-
-            const lifecycleBadge = employeeGroupLifecycleBadge(
-                row.kodikos,
-                row.ypokatasthma,
-                [...weeklyHrStage1Payloads.values()]
-            );
-            const departureBadge = employeeDepartureBadge(row);
-
-            groupTr.innerHTML = `
-                <td colspan="13" class="fw-bold">
-                    <div class="employee-group-heading">
-                        <span class="employee-group-branch">Παράρτημα ${escapeHtml(row.ypokatasthma || '')}</span>
-                        <span class="employee-group-code">${escapeHtml(row.kodikos || '')}</span>
-                        <span class="employee-group-name">${escapeHtml(row.eponymo || '')} ${escapeHtml(row.onoma || '')}</span>
-                        <span class="employee-group-badges">${lifecycleBadge}${departureBadge}</span>
-                    </div>
-                </td>
-            `;
-
-            groupTr.addEventListener('click', () => toggleEmployeeGroupAccordion(groupTr));
-            groupTr.addEventListener('keydown', (event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-
-                event.preventDefault();
-                toggleEmployeeGroupAccordion(groupTr);
-            });
-
-            tbody.appendChild(groupTr);
-        }
-
-        const tr = document.createElement('tr');
-        tr.classList.add('employee-detail-row');
-        tr.classList.add('d-none');
-        tr.dataset.groupId = currentGroupId;
-        tr.dataset.employeeKodikos = String(row.kodikos || '').trim();
-        tr.dataset.rowId = rowIdentityKey(row._id || row.id);
-        tr.dataset.date = String(row.hmeromhnia || '').slice(0, 10);
-
-        if (row.is_locked) {
-            tr.classList.add('row-locked');
-        }
-
-        // Cell-level coloring is applied below in the <td> elements.
-
-        tr.style.cursor = 'pointer';
-
-        const apologistikoText = renderIntervalCell(row, 'apo_ora', 'eos_ora', '_apologistika');
-
-        const effectiveKathgoria =
-            row.kathgoria_ergasias_apologistika &&
-            String(row.kathgoria_ergasias_apologistika).trim() !== ''
-                ? String(row.kathgoria_ergasias_apologistika).trim()
-                : String(row.kathgoria_ergasias || '').trim();
-
-        const isFullTimeProfile = resolveReviewIsFullTimePresentation(row);
-
-        const isApologistikoRepoRow =
-            row.apologistiko_biblio === true &&
-            effectiveKathgoria === 'ΑΝ' &&
-            num(row.cards_ores_ergasias) === 0 &&
-            isFullTimeProfile;
-
-        const isApologistikoNonWorkRow =
-            row.apologistiko_biblio === true &&
-            (effectiveKathgoria === 'ΜΕ' || (effectiveKathgoria === 'ΑΝ' && !isFullTimeProfile)) &&
-            num(row.cards_ores_ergasias) === 0;
-
-        const repoTransferState =
-            repoTransferRowStates.get(rowIdentityKey(row._id)) || null;
-
-        const isDeclaredRestOrNonWork =
-            row.apologistiko_biblio !== true &&
-            num(row.ores_ergasias) === 0 &&
-            num(row.cards_ores_ergasias) === 0;
-
-        const declaredText = isDeclaredRestOrNonWork
-            ? isFullTimeProfile
-                ? 'ΑΝΑΠΑΥΣΗ / ΡΕΠΟ'
-                : 'ΜΗ ΕΡΓΑΣΙΑ'
-            : renderIntervalCell(row, 'apo_ora', 'eos_ora');
-
-        const declaredClass = isDeclaredRestOrNonWork
-            ? isFullTimeProfile
-                ? 'cell-declared-repo-day'
-                : 'cell-non-work-day'
-            : '';
-        const rowPresentation = resolveReviewRowPresentation(
-            row,
-            {
-                apologistikoText,
-                isApologistikoRepoRow,
-                isApologistikoNonWorkRow,
-                declaredText,
-                declaredClass,
-                stage2AutomaticResolution: resolveStage2DailyPresentation(row)
-            },
-            repoTransferState
-        );
-
-        if (rowPresentation.isAppliedRow) {
-            tr.classList.add('row-repo-transfer-applied');
-            tr.dataset.repoTransferRole = repoTransferState.role;
-        }
-
-        const argiaHoursValue = calculateHolidayDisplayHours(row, holidayLikeDateSet);
-
-        const yperoriaTotal = sumUiYperoria(row);
-
-        tr.innerHTML = `
-            <td>${renderReviewDateCell(row)}</td>
-            <td>${row.ypokatasthma || ''}</td>
-            <td>${row.kodikos || ''}</td>
-            <td${tdClass(rowPresentation.declared.className)}>${rowPresentation.declared.text}</td>
-            <td>
-                ${renderIntervalCell(row, 'cards_apo_ora', 'cards_eos_ora')}
-                ${renderSixthDayCardsBadge(row)}
-            </td>
-            <td${tdClass(`${rowPresentation.apologistiko.className} text-center`)}>
-                ${renderStage4ClassificationPill(rowPresentation.apologistiko.text, row)}
-            </td>
-            <td${tdClass(breakSubtractedHoursValue(row) > 0 ? 'cell-break-subtracted' : '')}>
-                ${renderHoursCell(row)}
-            </td>
-            <td${tdClass(hasPositiveNumber(EmploymentReviewNumbers.dailyNumber(row, 'ores_apoysias_apologistika')) ? 'cell-apoysia' : '')}>
-                ${renderStage4DecimalHours(EmploymentReviewNumbers.dailyNumber(row, 'ores_apoysias_apologistika'))}
-            </td>
-            <td${tdClass(hasPositiveNumber(row.ores_nyxtas_apologistika) ? 'cell-nyxta' : '')}>
-                ${renderStage4DecimalHours(EmploymentReviewNumbers.dailyNumber(row, 'ores_nyxtas_apologistika'))}
-            </td>
-            <td${tdClass(hasPositiveNumber(argiaHoursValue) ? 'cell-argia' : '')}>
-                ${renderStage4DecimalHours(argiaHoursValue)}
-            </td>
-            <td${tdClass(hasPositiveNumber(row.ores_prostheths_ergasias_apologistika) ? 'cell-prostheti' : '')}>
-                ${renderStage4DecimalHours(EmploymentReviewNumbers.dailyNumber(row, 'ores_prostheths_ergasias_apologistika'))}
-            </td>
-            <td${tdClass(sumYperergasia(row) > 0 ? 'cell-yperergasia' : '')}>
-                ${renderStage4DecimalHours(sumYperergasia(row))}
-            </td>
-            <td${tdClass(yperoriaCellClass(row))}>
-                ${renderStage4DecimalHours(yperoriaTotal)}
-            </td>
-        `;
-
-        tr.addEventListener('click', () => {
-            showDetailsModal(row);
-        });
-
-        addRowToTotals(employeeTotals, row);
+        const key = employeeGroupKey(row);
+        if (!groups.has(key)) groups.set(key, { rows: [], totals: createEmptyTotals() });
+        const group = groups.get(key);
+        group.rows.push(row);
+        addRowToTotals(group.totals, row);
         addRowToTotals(grandTotals, row);
-        currentGroupRows.push(row);
-
-        tbody.appendChild(tr);
     }
-
-    if (currentGroup !== '') {
-        appendEmployeeTotalsRow(tbody, employeeTotals, currentGroupId);
-        appendEmployeeDeviationRows(
-            tbody,
-            deviationsByKodikos.get(currentGroup) || [],
-            currentGroupId
-        );
-        appendGrandTotalsRow(tbody, grandTotals);
+    for (const [key, group] of groups) {
+        const groupId = `group-${String(key).replace(/[^a-zA-Z0-9]/g, '-')}`;
+        const header = createReviewEmployeeHeader(group.rows[0], groupId, lifecycleByEmployee.get(key));
+        tableRows.append(header);
+        const appendGroupDetails = target => {
+            for (const row of group.rows) target.append(createReviewDetailRow(row, groupId, repoTransferRowStates, holidayLikeDateSet));
+            appendEmployeeTotalsRow(target, group.totals, groupId);
+            appendEmployeeDeviationRows(target, deviationsByKodikos.get(key) || [], groupId);
+        };
+        if (deferDetails) pendingReviewDetailRows.set(header, () => {
+            const details = document.createDocumentFragment();
+            appendGroupDetails(details);
+            const tooltips = details.querySelectorAll('.js-payable-hours-tooltip[title]');
+            header.after(details);
+            initializeReviewHoursTooltips(tooltips);
+        });
+        else appendGroupDetails(tableRows);
     }
-    tbody.querySelectorAll('.js-payable-hours-tooltip[title]').forEach(element => {
-        if (typeof createSafeTooltip === 'function') createSafeTooltip(element, element.getAttribute('title'));
-        else globalThis.bootstrap?.Tooltip.getOrCreateInstance(element, { trigger: 'hover focus', placement: 'top' });
-    });
+    appendGrandTotalsRow(tableRows, grandTotals);
+    tbody.replaceChildren(tableRows);
+    initializeReviewHoursTooltips(tbody.querySelectorAll('.js-payable-hours-tooltip[title]'));
 }
 
 function updateAuthoritativeReviewDailyRow(authoritativeRecord) {
@@ -4215,14 +4235,14 @@ function renderPolicyPreviewGroupDescription(group = {}) {
 }
 
 function buildPolicyPreviewParams(baseParams) {
-    return new URLSearchParams({
+    return copyReviewGroupParams(new URLSearchParams({
         apo_hmeromhnia: baseParams.get('apo_hmeromhnia') || '',
         eos_hmeromhnia: baseParams.get('eos_hmeromhnia') || '',
         ypokatasthma: baseParams.get('ypokatasthma') || '',
         kodikos: baseParams.get('kodikos') || '',
         page: '1',
         limit: '200'
-    });
+    }), baseParams);
 }
 
 async function fetchPolicyPreviewGrouping(baseParams) {
@@ -4233,8 +4253,10 @@ async function fetchPolicyPreviewGrouping(baseParams) {
             'CSRF-Token': csrfToken
         }
     });
-    const payload = await response.json();
+    return policyPreviewSearchPresentation(await response.json());
+}
 
+function policyPreviewSearchPresentation(payload) {
     if (!payload.success) {
         throw new Error(payload.message || 'Αποτυχία ανάκτησης ομαδοποίησης πολιτικών.');
     }
@@ -7815,7 +7837,7 @@ async function loadHrReviewQueue() {
             }
             return;
         }
-        currentPolicyPreviewBaseParams = new URLSearchParams(params);
+        currentPolicyPreviewBaseParams = new URLSearchParams(currentEmployeeGroupParams || params);
         currentRepoTransferDecisionsByProposalId = new Map();
         const result = await fetchPolicyPreviewGrouping(params);
         currentHrReviewProjection = result.atomicGroupProjection || null;
@@ -8419,6 +8441,8 @@ function syncEmploymentPeriodActionsVisibility() {
 
 function renderEmploymentPeriodControl(state) {
     currentEmploymentPeriodControl = state || null;
+    document.getElementById('recalculateInterimEmploymentBtn')?.classList.toggle(
+        'd-none', !(state?.interim_review && userCanReviewEdit()));
     const panel = document.getElementById('employmentPeriodControlPanel');
     if (!panel) return;
     panel.classList.remove('d-none');
@@ -8445,6 +8469,8 @@ function renderEmploymentPeriodControl(state) {
     document.getElementById('employmentPeriodProtocolMeta')?.classList.toggle('d-none', !protocol);
     document.getElementById('employmentPeriodProtocol').textContent = protocol;
     const actions = state?.allowed_actions || {};
+    document.getElementById('checkEmploymentPeriodActionsBtn')?.classList.toggle('d-none',
+        !(userCanReviewEdit() && state?.group_presentation && ['LOCKED', 'FINALIZED'].includes(state.status)));
     document.getElementById('lockEmploymentPeriodBtn')?.classList.toggle(
         'd-none', !(userCanReviewEdit() && actions.lock_period === true && state?.index_readiness?.ready === true)
     );
@@ -12856,8 +12882,6 @@ function updateEmploymentReviewWorkflowPresentation() {
         if (payload.lifecycle_projection) merged.set(key, { ...merged.get(key), ...payload });
     });
     const allPayloads = [...merged.values()].sort(compareWeeklyHrStage1Payloads);
-    const payloads = visibleWeeklyHrPayloads(allPayloads)
-        .sort(compareWeeklyHrStage1Payloads);
     const lifecycle = derivePeriodLifecyclePresentation(allPayloads, currentEmploymentPeriodControl,
         currentWeeklyHrStage2BulkPreview);
     currentEmploymentReviewLifecyclePresentation = lifecycle;
@@ -14323,7 +14347,202 @@ function recordEmploymentSearchTiming(started, generation, domMs, current) {
     } catch (error) { console.warn('[employmentReviewSearchTimingUnavailable]', error?.message); }
 }
 
-async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
+function presentInterimReviewTable(interim) {
+    const panel = document.getElementById('employmentReviewStage4Collapse');
+    if (!panel) return;
+    const accordion = panel.closest('#employmentReviewStagesAccordion');
+    for (const stage of ['STAGE1', 'STAGE2', 'STAGE3']) {
+        accordion?.querySelector(`[data-workflow-stage="${stage}"]`)?.classList.toggle('d-none', interim);
+    }
+    const heading = document.getElementById('employmentReviewStage4Heading');
+    heading?.querySelector('[data-workflow-stage-header]')?.classList.toggle('d-none', interim);
+    document.getElementById('employmentReviewInterimTableHeading')?.classList.toggle('d-none', !interim);
+    if (interim) {
+        const table = panel.querySelector('.results-table-wrapper');
+        if (table) table.hidden = false;
+        bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).show();
+    }
+}
+
+async function recalculateInterimReview({ refresh = true } = {}) {
+    if (currentEmployeeGroup) return runEmploymentEmployeeGroupCalculation();
+    const button = document.getElementById('recalculateInterimEmploymentBtn');
+    const scope = currentEmploymentPeriodControl?.scope;
+    if (!scope?.ypokatasthma || button?.disabled) return false;
+    const range = currentEmploymentPeriodControl.interim_range;
+    if (!range) return false;
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch('/ergazomenoi/programmata/calcApasxolhseisPeriodoy', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken },
+            body: JSON.stringify({ apo_hmeromhnia: range.from, eos_hmeromhnia: range.through,
+                ypokatasthmata_stathera: scope.ypokatasthma, calculation_mode: 'INTERIM' })
+        });
+        const payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.message);
+        return refresh ? loadResults() : true;
+    } catch (error) {
+        await employmentReviewSwal({ icon: 'warning', title: 'Επανυπολογισμός Απασχολήσεων',
+            text: error.message || 'Ο επανυπολογισμός σταμάτησε επειδή δεν επιβεβαιώθηκε το αποτέλεσμα. 1. Ελέγξτε τη σύνδεσή σας. 2. Ανανεώστε τον Έλεγχο. Οι ήδη αποθηκευμένες αποφάσεις διατηρούνται.' });
+        return false;
+    } finally { if (button) button.disabled = false; }
+}
+
+document.getElementById('recalculateInterimEmploymentBtn')?.addEventListener('click', () => recalculateInterimReview());
+
+let currentEmployeeGroup = null;
+let currentEmployeeGroupParams = null;
+
+function copyReviewGroupParams(target, source) {
+    for (const key of ['employee_limit', 'employee_page', 'employee_population', 'employee_window']) {
+        if (source?.has(key)) target.set(key, source.get(key));
+    }
+    return target;
+}
+
+function showEmploymentEmployeeGroup(payload, params) {
+    currentEmployeeGroup = payload?.employee_group || null;
+    const group = currentEmployeeGroup;
+    const autoOption = document.querySelector('#employmentEmployeeLimit option[value=auto]');
+    if (params.get('employee_limit') === 'auto' && group) {
+        params.set('employee_limit', group.limit);
+        if (autoOption) autoOption.textContent = `Αυτόματα (${group.limit})`;
+    } else if (autoOption) {
+        autoOption.textContent = 'Αυτόματα';
+    }
+    currentEmployeeGroupParams = group ? new URLSearchParams(params) : null;
+    const nav = document.getElementById('employmentEmployeeGroups');
+    nav?.classList.toggle('d-none', !group);
+    document.getElementById('employmentFilterTotalsBtn')?.classList.toggle('d-none',
+        !group || group.displayed_employees === group.total_employees);
+    const exportOption = document.querySelector('#employmentExportScope option[value=group]');
+    if (exportOption) exportOption.disabled = !group;
+    if (!group) {
+        const select = document.getElementById('employmentExportScope');
+        if (select) select.value = 'filter';
+        return;
+    }
+    currentEmployeeGroupParams.set('employee_population', group.population);
+    const previous = document.getElementById('employmentPreviousGroup');
+    const next = document.getElementById('employmentNextGroup');
+    previous.disabled = group.windows > 1 ? group.window <= 1 : group.page <= 1;
+    next.disabled = group.windows > 1 ? group.window >= group.windows : group.page >= group.groups;
+    previous.textContent = group.windows > 1 ? 'Προηγούμενο τμήμα' : 'Προηγούμενη ομάδα';
+    next.textContent = group.windows > 1 ? 'Επόμενο τμήμα' : 'Επόμενη ομάδα';
+    const coverage = payload.coverage;
+    const coverageText = {
+        PENDING_CALCULATION: 'Εκκρεμεί υπολογισμός για ημέρες της ομάδας.',
+        RESULTS_UNAVAILABLE: 'Ορισμένες ημέρες της ομάδας χρειάζονται έλεγχο.',
+        INTERIM: 'Ενδιάμεσα αποτελέσματα ομάδας.',
+        STORED: 'Αποθηκευμένα αποτελέσματα ομάδας.',
+        FINALIZED: 'Οριστικοποιημένα αποτελέσματα ομάδας.'
+    }[coverage?.state] || '';
+    const days = Number.isInteger(coverage?.rows_expected) ?
+        ` Ημέρες με διαθέσιμο αποτέλεσμα ${coverage.rows_current} από ${coverage.rows_expected}.` : '';
+    const visible = group.windows > 1 ? ` Τμήμα ${group.window} από ${group.windows} · εμφανίζονται ${group.displayed_employees} εργαζόμενοι.` : '';
+    document.getElementById('employmentEmployeeGroupStatus').textContent =
+        `Ομάδα ${group.page} από ${group.groups} · ${group.employees} εργαζόμενοι στην ομάδα · ${group.total_employees} στο φίλτρο.${visible} ${coverageText}${days}`;
+    if (exportOption) exportOption.textContent = group.windows > 1 ? 'Εμφανιζόμενο τμήμα' : 'Τρέχουσα ομάδα';
+    const canCalculate = payload.finalized !== true && userCanReviewEdit() && group.employees > 0 &&
+        (payload.interim_calculation || payload.period_control?.effective_mode === 'NORMAL');
+    document.getElementById('calculateEmploymentGroupBtn')?.classList.toggle('d-none', !canCalculate);
+}
+
+async function showEmploymentFilterTotals() {
+    if (!currentEmployeeGroupParams) return;
+    const button = document.getElementById('employmentFilterTotalsBtn');
+    const generation = currentReviewLoadGeneration;
+    const params = new URLSearchParams(currentEmployeeGroupParams);
+    params.set('employee_limit', 'all');
+    params.set('employee_page', '1');
+    params.delete('employee_population');
+    params.delete('employee_window');
+    params.delete('include_period_control');
+    const totals = createEmptyTotals();
+    let windowNumber = 1, allWindows = 1, revision, finalized = false;
+    button.disabled = true;
+    try {
+        do {
+            params.set('employee_window', windowNumber);
+            const response = await fetch(`/api/prodhlomena-oraria/review?${params}`, { headers: { 'CSRF-Token': csrfToken } });
+            const result = await response.json();
+            if (generation !== currentReviewLoadGeneration) return;
+            if (!response.ok || !result.success) throw new Error(result.message);
+            const coverage = result.coverage;
+            if (!coverage?.revision || coverage.rows_current !== coverage.rows_expected ||
+                revision !== undefined && coverage.revision !== revision) throw new Error(
+                'Τα γενικά σύνολα δεν εμφανίστηκαν επειδή λείπουν αποτελέσματα ή άλλαξε η περίοδος. ' +
+                '1. Ανανεώστε τον Έλεγχο. 2. Επαναλάβετε την προβολή των συνόλων. Δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: EMPLOYMENT_TOTALS_INCOMPLETE.');
+            revision = coverage.revision;
+            finalized = result.finalized === true;
+            params.set('employee_population', result.employee_group.population);
+            allWindows = result.employee_group.windows;
+            for (const row of result.rows) addRowToTotals(totals, row);
+        } while (++windowNumber <= allWindows);
+        const lines = [['Πληρωτέες ώρες', renderStage4HoursValue(totals.ores_ergasias_apologistika)],
+            ['Απουσίες', renderStage4DecimalHours(totals.ores_apoysias_apologistika)],
+            ['Νύχτα', renderStage4DecimalHours(totals.ores_nyxtas_apologistika)],
+            ['Αργίες', renderStage4DecimalHours(EmploymentReviewNumbers.sum([totals.ores_argion_prosayxhsh_apologistika,
+                totals.ores_argion_ergasia_apologistika]))],
+            ['Πρόσθετη εργασία', renderStage4DecimalHours(totals.ores_prostheths_ergasias_apologistika)],
+            ['Υπερεργασία', renderStage4DecimalHours(totals.yperergasia)],
+            ['Υπερωρίες', renderStage4DecimalHours(totals.uiYperoria)]];
+        await employmentReviewSwal({ title: finalized ? 'Γενικά σύνολα αρχικού αποτελέσματος' : 'Γενικά σύνολα φίλτρου',
+            html: `<dl class="mb-0">${lines.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join('')}</dl>` });
+    } catch (error) {
+        if (generation === currentReviewLoadGeneration) await employmentReviewSwal({ icon: 'warning',
+            title: 'Γενικά σύνολα φίλτρου', text: error.message });
+    } finally { button.disabled = false; }
+}
+
+async function runEmploymentEmployeeGroupCalculation() {
+    if (!currentEmployeeGroupParams || !currentEmployeeGroup) return false;
+    const button = document.getElementById('calculateEmploymentGroupBtn');
+    if (button.disabled) return false;
+    button.disabled = true;
+    let completed = 0;
+    const params = new URLSearchParams(currentEmployeeGroupParams);
+    const input = { apo_hmeromhnia: params.get('apo_hmeromhnia'), eos_hmeromhnia: params.get('eos_hmeromhnia'),
+        ypokatasthmata_stathera: params.get('ypokatasthma'), kodikos: params.get('kodikos'),
+        employee_limit: params.get('employee_limit'), employee_page: params.get('employee_page'),
+        employee_population: params.get('employee_population'), calculation_mode: 'INTERIM' };
+    const send = async payload => {
+        const response = await fetch('/ergazomenoi/programmata/calcApasxolhseisPeriodoy', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken },
+            body: JSON.stringify({ ...input, ...payload }) });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        return result;
+    };
+    try {
+        const preview = await send({ employee_batch: 'preview' });
+        const group = preview.employee_group;
+        const decision = await employmentReviewSwal({ title: 'Επιβεβαίωση υπολογισμού ομάδας',
+            text: `Παράρτημα ${input.ypokatasthmata_stathera}, από ${formatStage1DateKey(preview.range.from)} έως ${formatStage1DateKey(preview.range.through)}. ` +
+                `Ομάδα ${group.page} από ${group.groups}, ${group.employees} εργαζόμενοι, κωδικοί ${group.first_code} έως ${group.last_code}. ` +
+                'Θα αποθηκευτούν ενδιάμεσα αποτελέσματα για αυτό το εύρος. Η περίοδος παραμένει ανοικτή.',
+            showCancelButton: true, confirmButtonText: 'Υπολογισμός', cancelButtonText: 'Ακύρωση' });
+        if (!decision.isConfirmed) return false;
+        let chunk = 0;
+        while (chunk !== null) {
+            const result = await send({ employee_batch: 'apply', employee_batch_confirmation: preview.confirmation,
+                employee_batch_index: chunk });
+            completed++;
+            chunk = result.next_batch;
+            document.getElementById('employmentEmployeeGroupStatus').textContent =
+                `Ο υπολογισμός αποθηκεύτηκε σε ${completed} από ${preview.chunks} τμήματα της ομάδας.`;
+        }
+        document.getElementById('employmentInterimGroups').checked = true;
+        return loadResults({ employeePage: group.page, employeePopulation: group.population });
+    } catch (error) {
+        await employmentReviewSwal({ icon: 'warning', title: 'Ο υπολογισμός ομάδας σταμάτησε',
+            text: `${error.message || 'Η αποθήκευση του τελευταίου τμήματος δεν επιβεβαιώθηκε. 1. Ελέγξτε τη σύνδεση. 2. Επαναλάβετε την ενέργεια.'} ` +
+                `Τμήματα με επιβεβαιωμένη ολοκλήρωση σε αυτή την προσπάθεια ${completed}.` });
+        return false;
+    } finally { button.disabled = false; }
+}
+
+async function loadResults({ preserveStage2BulkDiagnostics = false, employeePage, employeePopulation, employeeWindow } = {}) {
     const searchStarted = performance.now();
     let searchDomMs = 0;
     const measureSearchDom = work => {
@@ -14364,7 +14583,74 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
             limit: 5000,
             include_period_control: 'true'
         });
+        const size = document.getElementById('employmentEmployeeLimit')?.value;
+        const fromField = document.getElementById('apo_hmeromhnia');
+        const throughField = document.getElementById('eos_hmeromhnia');
+        const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens',
+            year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        const useInterim = document.getElementById('employmentInterimGroups')?.checked ||
+            (fromField?.defaultValue <= today && today <= throughField?.defaultValue &&
+                (fromField.value !== fromField.defaultValue || throughField.value !== throughField.defaultValue));
+        if (size) {
+            params.set('employee_limit', size);
+            const sameFilters = ['apo_hmeromhnia', 'eos_hmeromhnia', 'ypokatasthma', 'kodikos']
+                .every(key => params.get(key) === currentEmployeeGroupParams?.get(key)) &&
+                (size === 'auto' || size === currentEmployeeGroupParams?.get('employee_limit')) &&
+                Boolean(useInterim) === (currentEmployeeGroupParams?.get('calculation_mode') === 'INTERIM');
+            const selectedPage = (sameFilters || employeePopulation) ? (employeePage ?? currentEmployeeGroup?.page ?? 1) : 1;
+            const population = employeePopulation ?? (sameFilters ? currentEmployeeGroup?.population : '');
+            const windowNumber = sameFilters ? (employeeWindow ?? (employeePage === undefined ? currentEmployeeGroup?.window : 1) ?? 1) : 1;
+            params.set('employee_page', selectedPage);
+            if (size === 'all' && windowNumber > 1) params.set('employee_window', windowNumber);
+            if (population && (selectedPage > 1 || windowNumber > 1)) params.set('employee_population', population);
+        }
+        if (useInterim) {
+            params.set('calculation_mode', 'INTERIM');
+            params.delete('include_period_control');
+            const response = await fetch(`/api/prodhlomena-oraria/review?${params.toString()}`, {
+                headers: { 'CSRF-Token': csrfToken } });
+            const payload = await response.json();
+            if (!isCurrent()) return false;
+            showEmploymentEmployeeGroup(payload, params);
+            setCorrectiveResults({});
+            renderEmploymentPeriodControl(payload.period_control ? { ...payload.period_control, interim_review: true,
+                interim_range: payload.interim_calculation } : null);
+            currentReviewRows = payload.rows || [];
+            currentReviewDeviations = [];
+            currentPendingDeviationWeeks = [];
+            currentLegacyDeviations = [];
+            currentCanonicalLifecyclePayloads = [];
+            weeklyHrStage1Payloads.clear();
+            currentWeeklyHrStage2BulkPreview = null;
+            currentAtomicRepoTransferProjection = null;
+            currentReviewRowsScope = '';
+            document.getElementById('policyPreviewGroupsContainer')?.replaceChildren();
+            beginBoundaryInfoSearchResult();
+            if (!currentReviewRows.length) renderReviewRows([]);
+            updateEmploymentReviewWorkflowPresentation();
+            if (!payload.success) {
+                await employmentReviewSwal({ icon: 'warning', title: 'Ενδιάμεσος Έλεγχος Απασχολήσεων', text: payload.message });
+                return false;
+            }
+            presentInterimReviewTable(true);
+            const { through, weeks, stale_rows: staleRows } = payload.interim_calculation;
+            const pending = new Map(weeks.filter(week => week.status !== 'COMPLETE')
+                .map(week => [week.week_start, week.week_end]));
+            const message = document.getElementById('employmentPeriodControlMessage');
+            if (message) {
+                message.textContent = `Ενδιάμεσος έλεγχος έως ${formatStage1DateKey(through)}`
+                    + (pending.size ? `. Εκκρεμεί εβδομαδιαία εκκαθάριση για ${[...pending]
+                        .map(([start, end]) => `${formatStage1DateKey(start)}–${formatStage1DateKey(end)}`).join(', ')}.` : '.')
+                    + (staleRows ? ` Ημέρες που χρειάζονται νέο υπολογισμό: ${staleRows}.` : '');
+                message.classList.remove('d-none');
+            }
+            if (userCanReviewEdit()) loadWeeklyHrLeaveCategories().catch(error =>
+                console.warn('[weeklyHrLeaveCategories]', error));
+            return true;
+        }
 
+        if (size) params.set('compact_stage1', 'true');
+        presentInterimReviewTable(false);
         const leaveCategoriesPromise = loadWeeklyHrLeaveCategories().catch(error =>
             console.warn('[weeklyHrLeaveCategories]', error));
         // These GETs authorize and check freshness independently. Retain their
@@ -14375,11 +14661,11 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
             if (result.error) throw result.error;
             return result.value;
         };
-        const earlyGrouping = settleEarlyRead(fetchPolicyPreviewGrouping(params));
+        const earlyGrouping = size ? null : settleEarlyRead(fetchPolicyPreviewGrouping(params));
         const decisionParams = new URLSearchParams({
             apo_hmeromhnia: params.get('apo_hmeromhnia'), eos_hmeromhnia: params.get('eos_hmeromhnia'),
             ypokatasthma: params.get('ypokatasthma'), kodikos: params.get('kodikos') });
-        const earlyDecisions = settleEarlyRead(fetchRepoTransferDecisionRecords(decisionParams));
+        const earlyDecisions = size ? null : settleEarlyRead(fetchRepoTransferDecisionRecords(decisionParams));
         if (currentCorrectiveResults) setCorrectiveResults({});
         renderEmploymentPeriodControl(null);
         const reviewResponsePromise = fetch(`/api/prodhlomena-oraria/review?${params.toString()}`, {
@@ -14391,7 +14677,7 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
         const reviewResult = await reviewResponsePromise;
         const periodControl = reviewResult.payload.period_control?.success === true
             ? reviewResult.payload.period_control
-            : await loadEmploymentPeriodControl(advancedBranch, { render: false });
+            : size && !reviewResult.payload.success ? null : await loadEmploymentPeriodControl(advancedBranch, { render: false });
         if (!isCurrent()) return false;
         const { response, payload } = reviewResult;
         renderEmploymentPeriodControl(periodControl);
@@ -14403,7 +14689,15 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
         if (hasAuthoritativeResult) renderPolicyPreviewGroups(null, { loading: true });
         else document.getElementById('policyPreviewGroupsContainer')?.replaceChildren();
 
+        showEmploymentEmployeeGroup(payload, params);
         if (!payload.success) {
+            if (size) {
+                currentReviewRows = [];
+                currentCanonicalLifecyclePayloads = [];
+                weeklyHrStage1Payloads.clear();
+                renderReviewRows([]);
+                updateEmploymentReviewWorkflowPresentation();
+            }
             renderPolicyPreviewGroups(null, {
                 error: payload.message || 'Αποτυχία ανάκτησης δεδομένων.'
             });
@@ -14442,6 +14736,11 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
             payload.canonicalLifecycleProjections
         ) ? payload.canonicalLifecycleProjections : [];
         currentReviewLifecycleProjectionReady = Array.isArray(payload.canonicalLifecycleProjections);
+        let storedStage1 = payload.storedStage1Payloads;
+        if (payload.compactStage1 && Array.isArray(storedStage1)) {
+            const canonical = new Map(currentCanonicalLifecyclePayloads.map(item => [canonicalLifecyclePayloadKey(item), item]));
+            storedStage1 = storedStage1.map(item => ({ ...canonical.get(canonicalLifecyclePayloadKey(item)), ...item }));
+        }
         const orphanQualityResponse = payload.finalized !== true && window.EmploymentReviewOrphanQualityCheck
             ? fetch(`/api/prodhlomena-oraria/review/orphan-quality-check?${params.toString()}`,
                 { method: 'GET', headers: { 'CSRF-Token': csrfToken } })
@@ -14455,10 +14754,13 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
             payload.finalized !== true && hasAuthoritativeResult;
         const policyHelperPromises = shouldLoadWritableHelpers
             ? {
-                grouping: consumeEarlyRead(earlyGrouping),
+                grouping: payload.search_policy_preview
+                    ? Promise.resolve().then(() => policyPreviewSearchPresentation(payload.search_policy_preview))
+                    : earlyGrouping ? consumeEarlyRead(earlyGrouping) : fetchPolicyPreviewGrouping(currentEmployeeGroupParams || params),
                 approvals: refreshPolicyPreviewApprovals(params, { isCurrent }),
                 dryRun: fetchPolicyPreviewApplyDryRun(params),
-                repoDecisions: refreshRepoTransferDecisions({ isCurrent, recordsPromise: consumeEarlyRead(earlyDecisions) })
+                repoDecisions: refreshRepoTransferDecisions({ isCurrent, recordsPromise: earlyDecisions ? consumeEarlyRead(earlyDecisions) :
+                    fetchRepoTransferDecisionRecords(copyReviewGroupParams(decisionParams, currentEmployeeGroupParams)) })
             }
             : null;
         let policyHelperResults = null;
@@ -14477,10 +14779,10 @@ async function loadResults({ preserveStage2BulkDiagnostics = false } = {}) {
         prepareWeeklyHrStage1LazyLoad(rows, {
             search_start: params.get('apo_hmeromhnia'),
             search_end: params.get('eos_hmeromhnia'),
-            storedPayloads: payload.storedStage1Payloads || null
+            storedPayloads: storedStage1 || null
         });
         renderEmploymentReviewReadWarnings(currentReviewReadWarnings,
-            payload.storedStage1Payloads || currentCanonicalLifecyclePayloads);
+            storedStage1 || currentCanonicalLifecyclePayloads);
         await autoOpenBoundaryInfoForSearchResult();
         if (!isCurrent()) return false;
         if (payload.finalized !== true) await window.EmploymentReviewOrphanQualityCheck?.run({
@@ -15166,7 +15468,8 @@ async function refreshOrphanResolutionPreview(row, { preserveExplicitApproval = 
             `/api/prodhlomena-oraria/review/${row._id}/orphan-resolution/preview`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken },
-                body: JSON.stringify({ apologistiko_start: start, apologistiko_end: end, pairs,
+                body: JSON.stringify({ interim_evidence: row.interim_evidence,
+                    apologistiko_start: start, apologistiko_end: end, pairs,
                     work_intervals: workIntervals,
                     reuse_scope: scope })
             }
@@ -15682,7 +15985,7 @@ function canStartManualDailyActualWorkResolution(row = {}) {
         const start = String(row[`cards_apo_ora_${pair}`] || '').trim();
         return start && start === String(row[`cards_eos_ora_${pair}`] || '').trim();
     });
-    const periodWritable = typeof currentEmploymentPeriodControl === 'undefined' ||
+    const periodWritable = Boolean(row.interim_evidence) || typeof currentEmploymentPeriodControl === 'undefined' ||
         currentEmploymentPeriodControl?.allowed_actions?.manual_edit === true;
     const currentDate = typeof isCurrentPeriodReviewDate !== 'function' ||
         isCurrentPeriodReviewDate(row);
@@ -15873,7 +16176,7 @@ function buildDailyResolutionConfirmationHtml(command, preview = {}) {
 async function requestFrozenDailyResolutionPreview(row, command, reason) {
     const response = await fetch(`/api/prodhlomena-oraria/review/${row._id}/daily-actual-work-resolution/preview`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken },
-        body: JSON.stringify({ daily_actual_work_resolution: command, reason })
+        body: JSON.stringify({ daily_actual_work_resolution: command, reason, interim_evidence: row.interim_evidence })
     });
     const payload = await response.json();
     if (!response.ok || !payload.success) {
@@ -15900,12 +16203,50 @@ async function confirmFrozenDailyResolution(command, preview) {
     return result.isConfirmed === true;
 }
 
+function interimWeeklyReviewInput(row) {
+    return { ypokatasthma: row.ypokatasthma, employee_kodikos: row.kodikos,
+        week_start: naturalWeekScopeForRow(row, row.interim_evidence.from, row.interim_evidence.through)?.week_start,
+        interim_row_id: row._id,
+        interim_day: row.interim_evidence.day, interim_week: row.interim_evidence.week };
+}
+
+async function transferInterimRepo(row, modal) {
+    const input = interimWeeklyReviewInput(row);
+    const request = async body => {
+        const response = await fetch('/api/prodhlomena-oraria/review/interim-repo-transfer', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'CSRF-Token': csrfToken },
+            body: JSON.stringify({ ...input, ...body })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message);
+        return result;
+    };
+    try {
+        const preview = await request({});
+        const approval = await employmentReviewSwal({ title: 'Μεταφορά ΡΕΠΟ',
+            text: `Από ${formatStage1DateKey(preview.source)} σε ${formatStage1DateKey(preview.target)}.`,
+            input: 'textarea', inputLabel: 'Αιτιολογία', showCancelButton: true,
+            confirmButtonText: 'Έγκριση και μεταφορά', cancelButtonText: 'Ακύρωση',
+            inputValidator: value => value.trim() ? undefined : 'Συμπληρώστε την αιτιολογία.' });
+        if (!approval.isConfirmed) return;
+        await request({ approve: true, reason: approval.value, fingerprint: preview.fingerprint,
+            request_id: crypto.randomUUID() });
+        modal.hide();
+        await recalculateInterimReview();
+    } catch (error) {
+        await employmentReviewSwal({ icon: 'warning', title: 'Μεταφορά ΡΕΠΟ', text: error.message });
+    }
+}
+
 function showDetailsModal(row, { orphanResolution = false,
     zeroLengthResolution = false, dailyActualWorkResolution = false } = {}) {
     if (!isCurrentPeriodReviewDate(row)) {
         return employmentReviewSwal({ icon: 'info', title: 'Πληροφοριακή ημέρα άλλης περιόδου',
             text: 'Η ημέρα ανήκει μόνο στο εβδομαδιαίο πλαίσιο ανάγνωσης. Δεν επιτρέπεται μεταβολή από την ενεργή περίοδο.' });
     }
+    let interimRequestId;
+    const maySaveInterim = !row.interim_review || (row.interim_evidence && row.is_locked !== true);
+    const weeklyInterimActions = row.interim_evidence && row.interim_week_status === 'COMPLETE';
     const reusableOrphanReason = row?.orphan_card_resolution_preview
         ?.automaticReusableApplied === true
         ? String(row.orphan_card_resolution_preview.reusableDecisionReason || '') : '';
@@ -15937,6 +16278,8 @@ function showDetailsModal(row, { orphanResolution = false,
             ${hasAdeiaSuggestion(row) ? '<span class="review-adeia-badge">⚠ Προτείνεται έλεγχος άδειας</span>' : ''}
         </div>
 
+        ${row.interim_decision_needs_review ? '<p class="alert alert-warning">Τα στοιχεία της ημέρας άλλαξαν. Ανοίξτε ξανά την απόφαση για έλεγχο και νέα έγκριση.</p>' : ''}
+        ${row.interim_review && row.interim_week_status !== 'COMPLETE' ? '<p class="small">Οι ενέργειες ΡΕΠΟ για αυτή την εβδομάδα είναι σε αναμονή ώσπου να υπολογιστούν και οι επτά ημέρες.</p>' : ''}
         <div class="review-modal-grid-3">
 
             <div class="review-modal-section program-section">
@@ -15986,9 +16329,15 @@ function showDetailsModal(row, { orphanResolution = false,
             <textarea id="edit_reason" class="form-control employment-review-reason-textarea" rows="4"
                 ${reusableOrphanReason ? 'readonly' : ''} ${approvedZeroLength || approvedDailyResolution ? 'disabled' : ''}>${escapeHtml(initialReason)}</textarea>
 
-            <div class="d-flex gap-2 mt-3">
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                ${weeklyInterimActions ? `
+                    <button type="button" class="btn employment-review-action-btn employment-review-action-secondary" id="interimCanonicalDecisionBtn">Εβδομαδιαία απόφαση</button>
+                    <button type="button" class="btn employment-review-action-btn employment-review-action-secondary" id="interimRepoTransferBtn">Μεταφορά ΡΕΠΟ</button>
+                ` : ''}
+                ${row.interim_can_undo_repo ? '<button type="button" class="btn employment-review-action-btn employment-review-action-warning" id="interimRepoUndoBtn">Αναίρεση ΡΕΠΟ</button>' : ''}
                 ${
-                    userCanReviewEdit()
+                    userCanReviewEdit() && (maySaveInterim || (!row.interim_decision_needs_review &&
+                        (approvedZeroLength || approvedDailyResolution)))
                         ? `
                             <button class="btn employment-review-action-btn employment-review-action-success ${approvedZeroLength || approvedDailyResolution ? 'd-none' : ''}" id="saveRecordBtn">
                                 <i class="bi bi-save"></i> Αποθήκευση
@@ -15998,7 +16347,8 @@ function showDetailsModal(row, { orphanResolution = false,
                 }
 
                 ${
-                    row.is_locked && userCanReviewEdit() && !approvedZeroLength && !approvedDailyResolution
+                    row.is_locked && userCanReviewEdit() &&
+                        ((!approvedZeroLength && !approvedDailyResolution) || row.interim_decision_needs_review)
                         ? `
                             <button class="btn employment-review-action-btn employment-review-action-warning" id="unlockRecordBtn">
                                 <i class="bi bi-unlock"></i> Ξεκλείδωμα
@@ -16026,6 +16376,10 @@ function showDetailsModal(row, { orphanResolution = false,
     `;
 
     document.getElementById('detailsContainer').innerHTML = html;
+    if (row.interim_review && row.interim_week_status !== 'COMPLETE') {
+        const repo = document.getElementById('edit_repo_apologistika');
+        if (repo) repo.disabled = true;
+    }
 
     const modal = new bootstrap.Modal(document.getElementById('detailsModal'));
     const lockBadge = document.getElementById('detailsLockBadge');
@@ -16035,6 +16389,13 @@ function showDetailsModal(row, { orphanResolution = false,
     }
 
     modal.show();
+
+    document.getElementById('interimCanonicalDecisionBtn')?.addEventListener('click', () => {
+        document.getElementById('detailsModal').addEventListener('hidden.bs.modal',
+            () => openCanonicalDecisionPanel(interimWeeklyReviewInput(row)), { once: true });
+        modal.hide();
+    });
+    document.getElementById('interimRepoTransferBtn')?.addEventListener('click', () => transferInterimRepo(row, modal));
 
     document.getElementById('loadReviewScenarioButton')?.addEventListener('click', async (event) => {
         const button = event.currentTarget;
@@ -16377,6 +16738,8 @@ function showDetailsModal(row, { orphanResolution = false,
                 body: JSON.stringify({
                     updates,
                     reason,
+                    interim_evidence: row.interim_evidence,
+                    interim_request_id: row.interim_evidence ? (interimRequestId ||= crypto.randomUUID()) : undefined,
                     orphan_resolution: orphanResolution,
                     zero_length_resolution: zeroLengthResolution,
                     daily_actual_work_resolution: dailyActualWorkCommand
@@ -16386,6 +16749,7 @@ function showDetailsModal(row, { orphanResolution = false,
             const payload = await response.json();
 
             if (!payload.success) {
+                if (payload.code !== 'EMPLOYMENT_REVIEW_UPDATE_FAILED') interimRequestId = undefined;
                 showEmploymentReviewSaveError(payload, { dailyActualWorkCommand });
 
                 return;
@@ -16406,7 +16770,7 @@ function showDetailsModal(row, { orphanResolution = false,
         }
     });
 
-    document.getElementById('unlockRecordBtn')?.addEventListener('click', async () => {
+    const reopenRecord = async (undoRepo = false) => {
         try {
             const reason = document.getElementById('edit_reason')?.value || '';
 
@@ -16427,7 +16791,8 @@ function showDetailsModal(row, { orphanResolution = false,
                     'CSRF-Token': csrfToken
                 },
                 body: JSON.stringify({
-                    reason
+                    reason, interim_evidence: row.interim_evidence,
+                    ...(undoRepo ? { interim_undo_repo: true } : {})
                 })
             });
 
@@ -16454,7 +16819,8 @@ function showDetailsModal(row, { orphanResolution = false,
 
             modalInstance?.hide();
 
-            await loadResults();
+            if (undoRepo) await recalculateInterimReview();
+            else await loadResults();
         } catch (error) {
             console.error(error);
 
@@ -16464,14 +16830,21 @@ function showDetailsModal(row, { orphanResolution = false,
                 text: error.message
             });
         }
-    });
+    };
+    document.getElementById('unlockRecordBtn')?.addEventListener('click', () => reopenRecord());
+    document.getElementById('interimRepoUndoBtn')?.addEventListener('click', () => reopenRecord(true));
 }
 
 function buildReviewExportParams() {
+    if (document.getElementById('employmentExportScope')?.value === 'group' && currentEmployeeGroupParams) {
+        const group = new URLSearchParams(currentEmployeeGroupParams);
+        group.set('export_scope', 'group');
+        return group;
+    }
     return new URLSearchParams({
         apo_hmeromhnia: document.getElementById('apo_hmeromhnia')?.value || '',
         eos_hmeromhnia: document.getElementById('eos_hmeromhnia')?.value || '',
-        ypokatasthma: document.getElementById('ypokatasthma')?.value || '',
+        ypokatasthma: currentCorrectiveBranch() || '',
         kodikos: document.getElementById('kodikos')?.value || ''
     });
 }
@@ -16874,10 +17247,25 @@ document.getElementById('postCorrectivePayrollBtn')?.addEventListener('click', (
 document.getElementById('exportExcelBtn')?.addEventListener('click', exportExcel);
 document.getElementById('exportPdfBtn')?.addEventListener('click', exportPdf);
 document.getElementById('exportAuditDossierPdfBtn')?.addEventListener('click', exportAuditDossierPdf);
+document.getElementById('employmentPreviousGroup')?.addEventListener('click', () => {
+    if (currentEmployeeGroup?.window > 1) loadResults({ employeeWindow: currentEmployeeGroup.window - 1 });
+    else if (currentEmployeeGroup?.page > 1) loadResults({ employeePage: currentEmployeeGroup.page - 1 });
+});
+document.getElementById('employmentNextGroup')?.addEventListener('click', () => {
+    if (currentEmployeeGroup?.window < currentEmployeeGroup?.windows) loadResults({ employeeWindow: currentEmployeeGroup.window + 1 });
+    else if (currentEmployeeGroup?.page < currentEmployeeGroup?.groups) loadResults({ employeePage: currentEmployeeGroup.page + 1 });
+});
+document.getElementById('employmentEmployeeLimit')?.addEventListener('change', () => {
+    if (currentEmployeeGroup) loadResults({ employeePage: 1 });
+});
+document.getElementById('employmentFilterTotalsBtn')?.addEventListener('click', showEmploymentFilterTotals);
+document.getElementById('calculateEmploymentGroupBtn')?.addEventListener('click', runEmploymentEmployeeGroupCalculation);
+document.getElementById('checkEmploymentPeriodActionsBtn')?.addEventListener('click', () =>
+    loadEmploymentPeriodControl(currentCorrectiveBranch()).catch(error => employmentReviewSwal({ icon: 'error', text: error.message })));
 document.getElementById('searchBtn')?.addEventListener('click', async () => {
     requestEmploymentReviewCurrentStageAutoOpen();
     try {
-        await loadResults();
+        await loadResults({ employeePage: 1 });
     } finally {
         cancelEmploymentReviewCurrentStageAutoOpen();
     }
