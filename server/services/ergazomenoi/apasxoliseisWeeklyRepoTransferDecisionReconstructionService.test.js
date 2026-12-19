@@ -94,7 +94,32 @@ async function run() {
     assert.strictEqual(result.snapshot.target.prodhlomena_oraria_id, targetId);
     assert.deepStrictEqual(result.snapshot.repo_resolution, group.repo_resolution);
     assert.strictEqual(result.fingerprint.length, 64);
+    assert.ok(!Object.hasOwn(result.snapshot, 'time_evidence'));
     assert.strictEqual(JSON.stringify(context.weekRows), originalRows);
+    const previousV2Flag = process.env.PAYROLL_NORMAL_EMPLOYMENT_V2_ENABLED;
+    try {
+        process.env.PAYROLL_NORMAL_EMPLOYMENT_V2_ENABLED = 'true';
+        const modernRows = context.weekRows.map((row, index) => ({
+            ...row, hmeromhnia: `2026-11-0${index + 2}`,
+            employment_time_result: { actual_seconds: 28800, provenance: { origin: 'OPEN', authority: { kind: 'OPEN' } } }
+        }));
+        const reconstruct = weekRows => reconstructWeeklyRepoTransferDecision({ scope: { team: 't', company_kod: 'c' },
+            command, contextLoader: async () => ({ ...context, weekRows, week: { start: '2026-11-02', end: '2026-11-08' } }),
+            projectionBuilder: () => ({ projection_status: 'READY', groups: [group] }) });
+        const modern = await reconstruct(modernRows);
+        assert.deepStrictEqual(modern.snapshot.time_evidence.map(([date]) => date), ['2026-11-02', '2026-11-03']);
+        assert.ok(!Object.hasOwn(modern.snapshot.source.current_values, 'employment_time_result'));
+        const changedRows = [{ ...modernRows[0], employment_time_result: {
+            ...modernRows[0].employment_time_result, actual_seconds: 28740
+        } }, modernRows[1]];
+        const changed = await reconstruct(changedRows);
+        assert.notStrictEqual(changed.fingerprint, modern.fingerprint);
+        assert.notDeepStrictEqual(changed.snapshot.time_evidence[0], modern.snapshot.time_evidence[0]);
+        assert.deepStrictEqual(changed.snapshot.time_evidence[1], modern.snapshot.time_evidence[1]);
+    } finally {
+        if (previousV2Flag === undefined) delete process.env.PAYROLL_NORMAL_EMPLOYMENT_V2_ENABLED;
+        else process.env.PAYROLL_NORMAL_EMPLOYMENT_V2_ENABLED = previousV2Flag;
+    }
     const presentationOnlyGroup = {
         ...group,
         items: [

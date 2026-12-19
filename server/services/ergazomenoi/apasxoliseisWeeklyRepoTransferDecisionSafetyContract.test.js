@@ -21,7 +21,15 @@ const frontend = fs.readFileSync(path.resolve(root, '../public/js/ergazomenoi/pr
 });
 assert.ok(routes.includes("'/api/prodhlomena-oraria/review/repo-transfer-decisions'"));
 assert.ok(routes.includes("'/api/prodhlomena-oraria/review/repo-transfer-decisions/current'"));
-assert.ok(frontend.includes("fetch('/api/prodhlomena-oraria/review/repo-transfer-decisions'"));
+const submitSource = frontend.slice(frontend.indexOf('async function submitRepoTransferDecision('),
+    frontend.indexOf('function crossPeriodRestWorkflowEnabled('));
+assert.strictEqual((submitSource.match(/\bfetchEmploymentReviewWrite\s*\(/g) || []).length, 1);
+assert.match(submitSource, /fetchEmploymentReviewWrite\('\/api\/prodhlomena-oraria\/review\/repo-transfer-decisions',\s*\{\s*method:\s*'POST'/);
+assert.match(submitSource, /'CSRF-Token':\s*token/);
+assert.doesNotMatch(submitSource, /\bfetch\s*\(/);
+const writeSource = frontend.slice(frontend.indexOf('async function fetchEmploymentReviewWrite('),
+    frontend.indexOf('const employmentPeriodModeLabels'));
+assert.match(writeSource, /if\s*\(employmentReviewSearchLoading\s*\|\|\s*!employmentReviewResultsMatchFilters\(\)\s*\|\|\s*filters\s*!==\s*loadedEmploymentReviewFilters\)\s*\{\s*throw[\s\S]*?return fetch\(url, options\)/);
 assert.ok(frontend.includes('/api/prodhlomena-oraria/review/repo-transfer-decisions/current?'));
 const refreshSource = frontend.slice(
     frontend.indexOf('async function refreshRepoTransferDecisions'),
