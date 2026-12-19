@@ -512,8 +512,9 @@ function canonicalizeEmployeeHistory({ scope, currentEmployee, historyRows = [],
                     return ambiguity('PROFILE_EVENT_AFTER_DEPARTURE', [row._id],
                         { cycleNo: cycle.cycle_no, businessDataInvalid: true });
                 }
-                const storedTermsEnd = C.calendarDate(row.hmeromhnia_isxyos_oron_ergasias_eos);
-                if (!end || end > departure || (storedTermsEnd && storedTermsEnd > departure)) {
+                const storedTermsEnd = row.hmeromhnia_isxyos_oron_ergasias_eos;
+                if (!end || end > departure || storedTermsEnd === null ||
+                    (storedTermsEnd && C.calendarDate(storedTermsEnd) > departure)) {
                     row.hmeromhnia_isxyos_oron_ergasias_eos = departure;
                 }
             }
