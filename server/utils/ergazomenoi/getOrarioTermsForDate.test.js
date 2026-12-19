@@ -244,6 +244,7 @@ function testHistoryWeeklyWorkdaysFieldLevelFallback() {
     const priorTerms = historyRecord({
         _id: 'prior-terms',
         hmeromhnia_isxyos_oron_ergasias_apo: '2026-06-01',
+        hmeromhnia_isxyos_oron_ergasias_eos: '2026-06-10',
         hmeres_ergasias_ebdomadas: 6
     });
     const laterSchedule = historyRecord({
@@ -259,6 +260,9 @@ function testHistoryWeeklyWorkdaysFieldLevelFallback() {
     );
     assert.strictEqual(layered.istorikoId, 'later-schedule');
     assert.strictEqual(layered.hmeres_ergasias_ebdomadas, 6);
+    const afterPriorTerms = getOrarioTermsForDate('2026-06-11', [priorTerms, laterSchedule], baseFive);
+    assert.strictEqual(afterPriorTerms.istorikoId, 'later-schedule');
+    assert.strictEqual(afterPriorTerms.hmeres_ergasias_ebdomadas, 5);
 }
 
 function testAprilPartialAndBoundaryWeeksKeepContractualWeeklyDays() {

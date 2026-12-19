@@ -4,6 +4,8 @@ const mongoose = require('mongoose');
 mongoose.set('autoIndex', false);
 mongoose.set('autoCreate', false);
 mongoose.connect = mongoose.createConnection = () => { throw new Error('REAL_DB_FORBIDDEN'); };
+const { ProdhlomenaOrariaModel } = require('../../../models/ergazomenoi');
+const { collections: loanCollections } = require('../employmentLoanTransferService');
 const { buildDailyCompensationBreakdown } = require('../apasxoliseisDailyCompensationBreakdownService');
 const targetId = '6a92b46e5de956f225bd3a4f';
 const scope = { team: 'THA', company_kod: '69e8e92fb198b803164b824a', ypokatasthma: '0000',
@@ -57,17 +59,19 @@ function matches(row, filter) {
     return Object.entries(filter).every(([key, value]) => {
         if (key === '$and') return value.every((part) => matches(row, part));
         if (key === '$or') return value.some((part) => matches(row, part));
-        if (value === null) return row[key] == null;
+        const stored = key.split('.').reduce((record, field) => record?.[field], row);
+        if (value === null) return stored == null;
         if (value && Object.getPrototypeOf(value) === Object.prototype) {
             return Object.entries(value).every(([op, expected]) => {
-                if (op === '$ne') return row[key] !== expected;
-                if (op === '$in') return expected.some((x) => equal(row[key], x));
-                if (op === '$gte') return row[key] >= expected;
-                if (op === '$lte') return row[key] <= expected;
+                if (op === '$exists') return (stored !== undefined) === expected;
+                if (op === '$ne') return stored !== expected;
+                if (op === '$in') return expected.some((x) => equal(stored, x));
+                if (op === '$gte') return stored >= expected;
+                if (op === '$lte') return stored <= expected;
                 throw new Error('Unsupported fake operator ' + op);
             });
         }
-        return equal(row[key], value);
+        return equal(stored, value);
     });
 }
 function harness() {
@@ -88,6 +92,20 @@ function harness() {
         find(filter) { return query(name, filter, false); },
         findOne(filter) { return query(name, filter, true); }
     }]));
+    const loanReceipts = [];
+    models.periodModel.db = { collection(name) {
+        const rows = new Map([
+            [ProdhlomenaOrariaModel.collection.name, data.rowModel],
+            [loanCollections.receipts, loanReceipts]
+        ]).get(name);
+        assert.ok(rows, `Unexpected raw collection: ${name}`);
+        return { find(filter, { session }) {
+            return { async toArray() {
+                reads.push({ name, filter, session });
+                return rows.filter(row => matches(row, filter)).map(row => ({ ...row }));
+            } };
+        } };
+    } };
     function query(name, filter, one) {
         let fields, session;
         return { select(value) { fields = value.split(/\s+/); return this; }, sort() { return this; },
@@ -107,8 +125,10 @@ function harness() {
     async function makeHistoricalCurrent() {
         const f = await require('../apasxoliseisHistoricalPeriodReconstructionService').calculateHistoricalFingerprints({
             scope: fixture.scope, prodhlomenaModel: models.rowModel, models });
-        Object.assign(data.periodModel[0], { historical_dependency_fingerprint: f.dependency_fingerprint,
-            historical_holiday_dependency_fingerprint: f.holiday_dependency_fingerprint });
+        Object.assign(data.periodModel[0], { historical_source_fingerprint: f.source_fingerprint,
+            historical_dependency_fingerprint: f.dependency_fingerprint,
+            historical_holiday_dependency_fingerprint: f.holiday_dependency_fingerprint,
+            historical_result_fingerprint: f.result_fingerprint });
         reads.length = 0;
     }
     return { ...fixture, data, models, reads, makeHistoricalCurrent, reverse() { reverse = !reverse; } };

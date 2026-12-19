@@ -194,9 +194,19 @@ test('new hire, departure and rehire keep reference dates and employment cycles 
     assert.throws(() => resolve(rehired, '2026-09-10', [old]),
         { code: 'WTOLEAVE_EMPLOYMENT_CYCLE_UNKNOWN' });
     const departed = employee({ hmeromhnia_apoxorhshs: '2026-09-01' });
-    const result = build({ employees: [departed], sourceRows: [leave()] });
+    const lastDay = build({ employees: [departed], sourceRows: [leave('2026-09-01')] });
+    assert.equal(lastDay.rows[0].entitlement_debug.segments[0].to, '2026-09-01');
+
+    const approvedLeave = leave();
+    const result = build({ employees: [departed], sourceRows: [approvedLeave] });
+    assert.deepEqual(result.blockers, []);
+    assert.ok(result.warnings.some(warning => warning.code === 'WTOLEAVE_LEAVE_AFTER_DEPARTURE'));
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.rows[0].source_record_id, approvedLeave._id);
     assert.equal(result.rows[0].date, '2026-09-16');
-    assert.equal(result.rows[0].entitlement_debug.segments[0].to, '2026-09-16');
+    assert.equal(result.rows[0].leave_type, approvedLeave.kathgoria_adeias_apologistika);
+    assert.equal(result.rows[0].entitlement_debug, null);
+    assert.equal(result.rows[0].required_days, '');
 });
 
 test('historical service credit is never borrowed from today; documented current credit is preserved', () => {
