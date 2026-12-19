@@ -301,6 +301,7 @@ function buildBaseDailyFacts({ detectorResult }) {
                 paranomiYperoriaHours: roundHours(day?.paranomiYperoriaHours),
                 sixthDayHours: roundHours(day?.sixthDayHours),
                 prosthetiErgasiaHours: roundHours(day?.prosthetiErgasiaHours),
+                ...day?.approvedPayrollHours,
                 insuranceExemptionEligible: effectiveKathestosCode === '0',
                 warnings: Array.isArray(day?.warnings) ? day.warnings : []
             };
@@ -360,13 +361,15 @@ function buildPhaseSummary({ dailyFacts, detectorResult }) {
 }
 
 function buildTotals(dailyFacts) {
-    return dailyFacts.reduce((totals, fact) => {
-        HOURS_FIELDS.forEach((field) => {
-            totals[field] = roundHours(totals[field] + fact[field]);
-        });
-
-        return totals;
-    }, buildEmptyTotals());
+    const totals = buildEmptyTotals();
+    const certifiedFields = Object.keys(dailyFacts.find(fact => Object.hasOwn(fact, 'seventhDayHours')) || {})
+        .filter(field => field.endsWith('Hours') || field.startsWith('ores_'));
+    for (const field of new Set([...HOURS_FIELDS, ...certifiedFields])) {
+        const values = dailyFacts.map(fact => fact[field]);
+        totals[field] = values.includes(null) ? null : roundHours(values.reduce((sum, value) =>
+            sum + toNumberOrZero(value), 0));
+    }
+    return totals;
 }
 
 function buildWeeklyCarryOverDifferences({
@@ -671,6 +674,7 @@ async function generateWorkFactsForEmployeePeriod({
             team: input.team,
             company_kod: input.company_kod,
             kodikos: input.kodikos,
+            ypokatasthma,
             apo: input.apo,
             eos: input.eos,
             asOfDate: asOfContext.asOfDate,
@@ -711,6 +715,25 @@ async function findWorkFactsSnapshot({ team, company_kod, kodikos, apo, eos, sco
 
     const snapshot = await ApasxolhseisPeriodFactsModel.findOne(snapshotQueryFromKey(key)).lean();
     return normalizeSnapshotForReturn(snapshot);
+}
+
+async function loadPayrollWeeklyTimeSettlements({ team, company_kod, kodikos, apo, eos, ypokatasthma }) {
+    const key = normalizeSnapshotKey({ team, company_kod, kodikos, apo, eos });
+    if (!key.isValid) return [];
+    const { settlements, frozenScopes } = await require('./payrollEmploymentHoursService').resolvePayrollEvidence({
+        team: key.team, company_kod: key.company_kod, kodikos: key.kodikos, ypokatasthma,
+        from: key.apo, through: key.eos
+    });
+    const mongoose = require('mongoose');
+    const controls = await require('../../models/apasxoliseisPeriodControl').find({
+        team: key.team, company_kod: key.company_kod, ...(ypokatasthma && { ypokatasthma }),
+        ...(frozenScopes.length && { _id: mongoose.trusted({ $nin: frozenScopes.map(control => control._id) }) }),
+        period_start: mongoose.trusted({ $lte: key.eos }), period_end: mongoose.trusted({ $gte: key.apo }),
+        'weekly_time_settlements.employeeCode': key.kodikos
+    }).select('ypokatasthma weekly_time_settlements').sort({ period_start: 1, ypokatasthma: 1 }).lean();
+    return [...settlements, ...controls.flatMap(control => control.weekly_time_settlements
+        .filter(record => record.employeeCode === key.kodikos && record.sunday >= key.apoYMD && record.sunday <= key.eosYMD)
+        .map(record => ({ ...record, ypokatasthma: control.ypokatasthma })))];
 }
 
 async function saveWorkFactsSnapshot(payload, { force = false } = {}) {
@@ -842,6 +865,7 @@ module.exports = {
     generateWorkFactsForEmployeePeriod,
     generateAndSaveWorkFactsForEmployeePeriod,
     findWorkFactsSnapshot,
+    loadPayrollWeeklyTimeSettlements,
     saveWorkFactsSnapshot,
     buildWeeklyCarryOverDifferences,
     buildReadyWorkFactsPayload,

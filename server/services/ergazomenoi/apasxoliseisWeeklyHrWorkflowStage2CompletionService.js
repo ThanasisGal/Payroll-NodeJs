@@ -193,7 +193,7 @@ function stage1AttestationForStage2(context = {}, stage1 = {}) {
 }
 
 async function completeWeeklyHrWorkflowStage2({ initialContext, actor: rawActor,
-    reason_or_notes, request_id, transactionRunner, loadFreshContext, loadPostWriteContext,
+    reason_or_notes, request_id, transactionRunner, loadFreshContext, loadPostWriteContext, afterDailyWrites,
     writeDaily = writeCanonicalDailyClassification, stateModel = StateModel,
     auditModel = AuditModel, now = () => new Date() } = {}) {
     if (!initialContext?.scope || typeof transactionRunner !== 'function' ||
@@ -240,6 +240,7 @@ async function completeWeeklyHrWorkflowStage2({ initialContext, actor: rawActor,
         for (const item of items) await writeDaily({ row: { ...item.row,
             team: fresh.scope.team, company_kod: fresh.scope.company_kod },
         classification: item.classification, reason, actor_name: actor.user_name, session });
+        await afterDailyWrites?.({ session, rows: items.map(item => item.row) });
         const post = await loadPostWriteContext({ session });
         if (stage2Items(post).length) fail('STAGE2_MATERIALIZATION_INCOMPLETE',
             'Η canonical materialization δεν έκλεισε όλες τις Stage-2 επιλύσεις.', 409);

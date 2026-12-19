@@ -53,7 +53,7 @@ function companyModelReturning(company, calls) {
         { kodikos: '0002', afm: '222222222', eponymo: 'ΒΗΤΑ', onoma: 'ΒΑΣΩ',
             afora_daneismo_ergazomenoy: true, typos_ergodoth_daneismoy: true },
         { kodikos: '0003', afm: '333333333', eponymo: 'ΓΑΜΜΑ', onoma: 'ΓΕΩΡΓΙΑ',
-            afora_daneismo_ergazomenoy: true, typos_ergodoth_daneismoy: false },
+            afora_daneismo_ergazomenoy: true, typos_ergodoth_daneismoy: false, hmnia_enarxhs_daneismoy: '2026-08-02' },
         { kodikos: '0004', afm: '444444444', eponymo: 'ΔΕΛΤΑ', onoma: 'ΔΗΜΗΤΡΑ',
             afora_daneismo_ergazomenoy: false, typos_ergodoth_daneismoy: false }
     ];
@@ -95,11 +95,11 @@ function companyModelReturning(company, calls) {
     for (const [afora, typos, included] of eligibilityCases) {
         const sourceRows = [{ ...storedRows[0], kodikos: 'CASE' }];
         const sourceEmployees = [{ ...employees[0], kodikos: 'CASE',
-            afora_daneismo_ergazomenoy: afora, typos_ergodoth_daneismoy: typos }];
+            afora_daneismo_ergazomenoy: afora, typos_ergodoth_daneismoy: typos, hmnia_enarxhs_daneismoy: '2026-08-01' }];
         const filtered = service.filterEligibleApologistikosSource({
             rows: sourceRows, employees: sourceEmployees });
         assert.strictEqual(filtered.rows.length, included ? 1 : 0);
-        assert.strictEqual(filtered.employees.length, included ? 1 : 0);
+        assert.strictEqual(filtered.employees.length, 1);
         assert.strictEqual(sourceRows.length, 1);
         assert.strictEqual(sourceEmployees.length, 1);
     }
@@ -123,9 +123,9 @@ function companyModelReturning(company, calls) {
     }
     const frozenExcluded = service.filterEligibleApologistikosSource({ rows: [frozenRow],
         employees: [frozenEmployee({ afora_daneismo_ergazomenoy: true,
-            typos_ergodoth_daneismoy: false })], requireFrozenEligibility: true });
+            typos_ergodoth_daneismoy: false, hmnia_enarxhs_daneismoy: '2026-08-01' })], requireFrozenEligibility: true });
     assert.strictEqual(frozenExcluded.rows.length, 0);
-    assert.strictEqual(frozenExcluded.employees.length, 0);
+    assert.strictEqual(frozenExcluded.employees.length, 1);
     for (const fields of [
         { afora_daneismo_ergazomenoy: true },
         { afora_daneismo_ergazomenoy: true, typos_ergodoth_daneismoy: 'false' },

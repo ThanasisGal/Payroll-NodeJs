@@ -76,7 +76,7 @@ function exportLifecycle(rows, lifecycleEmployee = employee) {
     return compile(`const lifecycleByWeek = new Map(); ${body}; return lifecycleByWeek;`, {
         ...common, req: request(), reviewWeekRows: new Map([[weekKey, rows]]),
         lifecycleByKodikos: new Map([['0099', lifecycleEmployee]]), ergByKodikos: new Map(),
-        workflowStateByWeek: new Map(), stage3AuditDatesByEmployeeWeek: new Map(),
+        workflowStateByWeek: new Map(), stage3AuditsByEmployeeWeek: new Map(),
         ownershipPeriod, companySettings: {}, companyPolicyRules: [], tolerateIncompleteLifecycle: true
     });
 }
@@ -89,7 +89,7 @@ async function preparedLifecycle(rows, lifecycleEmployee = employee) {
         ApasxoliseisWeeklyHrWorkflowAuditModel: readModel,
         ApasxoliseisCompanyPolicyRuleModel: readModel,
         CompaniesModel: { findOne: () => query({}) },
-        stage3AuditDecisionDatesByEmployeeWeek: () => new Map(),
+        stage3DecisionAuditsByEmployeeWeek: () => new Map(),
         weeklyHrStage2LifecycleProfileFromRow: () => profile
     });
     return (await build({ req: request(), policyContextRows: rows, ownershipPeriod,
@@ -112,7 +112,7 @@ async function bulkPayload(rows, lifecycle) {
         }),
         getReviewRowsForExport: async () => rows,
         ProdhlomenaOrariaAuditModel: { find: () => query([]) },
-        stage3AuditDecisionDatesByEmployeeWeek: () => new Map(),
+        stage3DecisionAuditsByEmployeeWeek: () => new Map(),
         validateApplySession() {}, getWeeklyRepoTransferApplyRuntimeState: async () => ({ enabled: false }),
         getWeeklyHrWorkflowIndexState: async () => ({ ready: true }),
         buildWeeklyRepoTransferAtomicInputForPreparedWeek,

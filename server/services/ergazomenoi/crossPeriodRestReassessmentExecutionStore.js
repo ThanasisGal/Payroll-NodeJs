@@ -313,8 +313,7 @@ function createCrossPeriodRestReassessmentExecutionStore({ model, evidenceModel,
                 async begin({ session, contexts }) {
                     const current = await read(approved._id, session);
                     if (!current || current.approval_fingerprint !== approved.approval_fingerprint) fail('EXECUTION_IDENTITY_CONFLICT');
-                    for (const employeeId of new Set(selected.map(item => item.employee_id)))
-                        if (await authorize({ plan: { ...plan, employeeId }, actorSession, session }) !== true) fail('NOT_AUTHORIZED');
+                    if (await authorize({ plan, actorSession, session }) !== true) fail('NOT_AUTHORIZED');
                     const next = await fence(executionToken, session), controls = [];
                     for (const p of [...plan.periods].sort((a,b) => date(a.scope.period_start).localeCompare(date(b.scope.period_start)))) {
                         const c = await periodControlModel.findOne(p.scope).session(session).lean();

@@ -12,6 +12,9 @@ const search = source.slice(source.indexOf('static getProdhlomenaOrariaForReview
     source.indexOf('static getEmploymentReviewPeriodControl ='));
 const mainRead = search.slice(search.indexOf('ProdhlomenaOrariaModel.find(filter)'),
     search.indexOf('ProdhlomenaOrariaModel.countDocuments(filter)'));
+const dailySelection = search.slice(search.indexOf('const dailySelection ='),
+    search.indexOf('const reuseDailyRows ='));
+assert.match(mainRead, /\.select\(dailySelection\)/);
 const weekRead = search.slice(search.indexOf('ProdhlomenaOrariaModel.find(deviationContextFilter)'),
     search.indexOf('const kodikoiRows ='));
 assert.doesNotMatch(weekRead, /\.select\(/,
@@ -20,17 +23,17 @@ assert.doesNotMatch(weekRead, /\.select\(/,
 // natural-week lifecycle read above is complete and feeds the canonical status.
 for (const field of ['kathestos_apasxolhshs_hmeras',
     'hmeres_apoysias_apologistika', 'ores_adeias_pistomenes_apologistika']) {
-    assert.ok(mainRead.includes(field), `${field} missing from visible Search selection`);
+    assert.ok(dailySelection.includes(field), `${field} missing from visible Search selection`);
 }
-assert.match(source, /stage3AuditDecisionDates: stage3AuditDatesByEmployeeWeek\.get\(/);
-assert.match(source, /stage3AuditDecisionDates: stage3Audits\.map\(/);
-assert.match(source, /stage3AuditDecisionDatesByEmployeeWeek\(rows\.__workflowAudits \|\| \[\]\)/);
+assert.match(source, /stage3DecisionAudits: stage3AuditsByEmployeeWeek\.get\(/);
+assert.match(source, /stage3DecisionAudits: stage3Audits,/);
+assert.match(source, /stage3DecisionAuditsByEmployeeWeek\(rows\.__workflowAudits \|\| \[\]\)/);
 assert.match(source, /String\(audit\.employee_id \|\| ''\).*dateKeyUtc\(audit\.week_start\)/);
 
 const scope = { team: 'THA', company_kod: 'company', ypokatasthma: '0000',
     employee_id: 'employee-0007', employee_kodikos: '0007',
     week_start: '2026-04-27', week_end: '2026-05-03' };
-const profile = { hmeres_ergasias_ebdomadas: 5, typos_apasxolhshs: '1',
+const profile = { hmeres_ergasias_ebdomadas: 5, typos_apasxolhshs: '1', typos_ebdomadas: '5',
     pososto_prosayxhshs_6hs_hmeras: 40, pragmatikoOromisthio: 10 };
 const rows = Array.from({ length: 7 }, (_, index) => {
     const date = new Date('2026-04-27T00:00:00.000Z');
@@ -88,23 +91,45 @@ assert.equal(falseMayStale.stages.stage1.business_status, 'COMPLETED');
 assert.notEqual(falseMayStale.stages.stage1.current_completion_fingerprint,
     stage1.period_slices[0].effective_fingerprint);
 
-const aprilWithNextPeriodAudits = project(rows, aprilPeriod, {
-    stage3AuditDecisionDates: ['2026-05-02', '2026-05-03'] });
+const decision = (row, stage_version, final_classification = 'ABSENCE') => ({
+    decision_date: row.hmeromhnia, prodhlomena_oraria_id: row._id, stage_version, final_classification
+});
+const nextPeriodAudits = [decision(rows[5], 1), decision(rows[6], 2)];
+const aprilWithNextPeriodAudits = project(rows.slice(0, 4), aprilPeriod, {
+    stage3DecisionAudits: nextPeriodAudits });
 assert.equal(aprilWithNextPeriodAudits.stages.stage1.business_status,
     'DEFERRED_TO_NEXT_PERIOD');
 assert.equal(aprilWithNextPeriodAudits.stages.stage1.pending_count, 0);
 assert.deepEqual(aprilWithNextPeriodAudits.stages.stage1.blockers, []);
-for (const evidence of [undefined, [], ['2026-04-29'],
-    ['2026-05-02', null], ['2026-05-02']]) {
+for (const evidence of [undefined, [], [decision(rows[2], 1)],
+    [nextPeriodAudits[0], { ...nextPeriodAudits[1], decision_date: null }], [nextPeriodAudits[0]],
+    [nextPeriodAudits[0], { ...nextPeriodAudits[1], stage_version: 1 }],
+    [nextPeriodAudits[0], { ...nextPeriodAudits[1], decision_date: '2026-05-04' }]]) {
     const blocked = project(rows, aprilPeriod, {
-        stage3AuditDecisionDates: evidence });
+        stage3DecisionAudits: evidence });
     assert.equal(blocked.stages.stage1.business_status, 'BLOCKED');
     assert.equal(blocked.stages.stage1.pending_count, 1);
     assert.ok(blocked.stages.stage1.blockers.includes(
         'EXISTING_WEEKLY_DECISION_REQUIRES_FULL_WEEK_VALIDATION'));
 }
+const rest = { ...rows[3], apologistiko_biblio: true, is_locked: true,
+    kathgoria_ergasias: 'ΑΝ', repo: true, ores_ergasias: 0, apo_ora_01: '', eos_ora_01: '',
+    kathgoria_ergasias_apologistika: 'ΑΝ', repo_apologistika: true, ores_ergasias_apologistika: 0 };
+const restRows = [...rows.slice(0, 3), rest];
+const restDecision = decision(rest, 2, 'REST_REPO');
+const stage3DecisionAudits = [restDecision, decision(rest, 1, 'ABSENCE')];
+const validRest = project(restRows, aprilPeriod, { stage3DecisionAudits });
+assert.deepEqual(validRest.stages.stage1.blockers, []);
+assert.equal(validRest.stages.stage4.business_status, 'DEFERRED_TO_NEXT_PERIOD');
+for (const changed of [{ ...rest, is_locked: false }, { ...rest, _id: 'different-row' },
+    { ...rest, repo_apologistika: false }, { ...rest, ores_ergasias_apologistika: 1 }]) {
+    const conflict = project([...rows.slice(0, 3), changed], aprilPeriod, { stage3DecisionAudits });
+    assert.ok(conflict.stages.stage1.blockers.includes('EXISTING_WEEKLY_DECISION_REQUIRES_FULL_WEEK_VALIDATION'));
+}
+const missingAprilDay = project(restRows.slice(1), aprilPeriod, { stage3DecisionAudits });
+assert.ok(missingAprilDay.stages.stage1.blockers.includes('INCOMPLETE_NATURAL_WEEK'));
 const stage2Decision = project(rows, aprilPeriod, {
-    stage3AuditDecisionDates: ['2026-05-02', '2026-05-03'],
+    stage3DecisionAudits: nextPeriodAudits,
     persistedStage2DecisionState: { status: 'APPROVED' } });
 assert.equal(stage2Decision.stages.stage1.business_status, 'BLOCKED');
 

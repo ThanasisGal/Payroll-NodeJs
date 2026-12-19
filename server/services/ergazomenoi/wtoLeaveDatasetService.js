@@ -14,6 +14,8 @@ const {
 } = require('./wtoLeaveSubmissionService');
 const T = require('../../utils/ergazomenoi/employmentProfileTemporal');
 const { resolveWtoLeaveEmploymentTerms } = require('./wtoLeaveEmploymentTermsService');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
+const { isErganiLoanDay, loadErganiLoanIntervals } = require('./employmentReviewLoanOwnershipService');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -68,7 +70,7 @@ function publicRow(row) {
         entitlement_debug: row.entitlement_debug };
 }
 
-async function loadWtoLeaveDataset({ scope, input, models = {}, requireCurrentResults = true, now = new Date() } = {}) {
+async function loadWtoLeaveDataset({ scope, input, models = {}, now = new Date() } = {}) {
     const authorized = assertScope(scope);
     const search = normalizeSearchInput(input);
     const Employee = models.ErgazomenoiModel || ErgazomenoiModel;
@@ -80,11 +82,13 @@ async function loadWtoLeaveDataset({ scope, input, models = {}, requireCurrentRe
     if (!branch) throw datasetError('WTOLEAVE_BRANCH_NOT_FOUND',
         'Το υποκατάστημα δεν ανήκει στην ενεργή εταιρεία.', 404);
 
-    const sourceRows = await Schedule.find({ team: authorized.team,
+    const storedRows = (await Schedule.find({ team: authorized.team,
         company_kod: authorized.company, ypokatasthma: search.branch,
         hmeromhnia: mongoose.trusted({ $gte: search.fromDate, $lte: search.toDate })
-    }).sort({ hmeromhnia: 1, kodikos: 1 }).lean();
-    if (requireCurrentResults) require('./erganiResultFreshnessService').assertErganiResultsCurrent(sourceRows);
+    }).sort({ hmeromhnia: 1, kodikos: 1 }).lean()).filter(row => !isReceivedLoan(row));
+    const loanIntervals = await loadErganiLoanIntervals({ scope: { team: authorized.team, company_kod: authorized.company },
+        rows: storedRows, employeeModel: Employee });
+    const sourceRows = storedRows.filter(row => !isErganiLoanDay(row, null, loanIntervals));
     const codes = [...new Set(sourceRows.map((row) => String(row.kodikos || '').trim()).filter(Boolean))];
     const employees = codes.length ? await Employee.find(finalizedEmployeeFilter({ team: authorized.team,
         company_kod: authorized.company, ypokatasthma: search.branch,
@@ -121,19 +125,18 @@ async function loadWtoLeaveDataset({ scope, input, models = {}, requireCurrentRe
         });
         const earliest = new Date(Math.min(...starts.map(Number)));
         const latest = new Date(Math.max(...relevantType2LeaveRows.map((row) => Number(new Date(row.hmeromhnia)))));
-        actualWorkRows = await Schedule.find({ team: authorized.team,
+        actualWorkRows = (await Schedule.find({ team: authorized.team,
             company_kod: authorized.company, ypokatasthma: search.branch,
             kodikos: mongoose.trusted({ $in: [...new Set(relevantType2LeaveRows.map(row => String(row.kodikos || '').trim()))] }),
             hmeromhnia: mongoose.trusted({ $gte: earliest, $lte: latest })
-        }).sort({ hmeromhnia: 1, kodikos: 1 }).lean();
+        }).sort({ hmeromhnia: 1, kodikos: 1 }).lean()).filter(row => !isReceivedLoan(row));
     }
 
-    if (requireCurrentResults) require('./erganiResultFreshnessService').assertErganiResultsCurrent(actualWorkRows);
     const canonical = buildWtoLeaveCanonicalDataset({ sourceRows, employees, actualWorkRows, historyRows });
     let payload = null;
     let parity = Object.freeze({ exact: false, valid: false,
         canonical_facts: [], payload_facts: [] });
-    if (canonical.rows.length > 0 && canonical.blockers.length === 0) {
+    if (canonical.rows.length > 0) {
         payload = buildWtoLeavePayload({ canonicalRows: canonical.rows, branch: String(branch.kodikos).trim() });
         parity = validateWtoLeaveParity(canonical.rows, payload);
         if (!parity.exact) payload = null;
@@ -159,9 +162,10 @@ async function loadWtoLeaveDataset({ scope, input, models = {}, requireCurrentRe
             .reduce((sum, row) => sum + row.intervals.length, 0),
         rows: canonical.rows.map(publicRow),
         blockers: canonical.blockers,
+        warnings: canonical.warnings,
         payload,
         parity,
-        submission_eligible: Boolean(!submissionWindow.submission_past_deadline && payload && parity.exact && canonical.blockers.length === 0)
+        submission_eligible: Boolean(!submissionWindow.submission_past_deadline && payload && parity.exact)
     };
     return Object.freeze({ response, canonicalRows: canonical.rows, branch,
         search, authorized, payload, parity });

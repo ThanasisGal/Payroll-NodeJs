@@ -1,3 +1,30 @@
+.employment-review-swal-container > .employment-review-swal-popup.employment-loan-swal {
+    background-color: var(--bs-tertiary-bg, #f7f7f5) !important;
+}
+
+.employment-loan-swal > .swal2-title {
+    order: -1;
+    color: var(--bs-success-text-emphasis, #0f5132);
+    background-color: var(--bs-success-bg-subtle, #d1e7dd);
+    border-bottom: 1px solid var(--bs-success-border-subtle, #a3cfbb);
+}
+
+.employment-loan-swal > .swal2-html-container:empty {
+    display: none !important;
+}
+
+.employment-loan-swal > .swal2-actions {
+    background-color: color-mix(in srgb, var(--bs-warning-bg-subtle, #fff3cd) 40%, var(--bs-body-bg, #fff));
+}
+
+.employment-loan-swal .swal2-loader {
+    width: 2rem;
+    height: 2rem;
+    margin: 0;
+    border-width: .2rem;
+    border-color: var(--bs-success, #198754) transparent;
+}
+
 .employment-loan-form,
 .employment-loan-form .form-control,
 .employment-loan-form .form-select {
@@ -34,12 +61,198 @@
     min-width: 0;
 }
 
+#employmentLoanTransferPage .loan-inline-field {
+    display: flex;
+    align-items: center;
+    gap: clamp(.35rem, 1cqi, .65rem);
+    font-size: clamp(.85rem, calc(.75rem + .35cqi), 1rem);
+}
+
+#employmentLoanTransferPage .loan-inline-field > span {
+    min-width: 0;
+    overflow-wrap: normal;
+}
+
+#employmentLoanTransferPage .loan-inline-field > :is(input, select) {
+    flex: 1 1 9rem;
+    width: auto;
+}
+
+#employmentLoanTransferPage .loan-inline-field:has(input[type="date"]) {
+    flex-basis: 13.5rem;
+}
+
+.loan-pending-weeks {
+    padding: .2rem .55rem;
+    border-radius: .35rem;
+    background: #edf2f5;
+    color: #394d5c;
+    font-size: .85rem;
+}
+
 .employment-loan-form .table-responsive {
     overflow-x: auto;
 }
 
 .employment-loan-form .table-responsive > table {
     min-width: max-content;
+}
+
+.employment-loan-form .loan-results-scroll {
+    max-height: clamp(12rem, 42dvh, 30rem);
+    overflow: auto;
+}
+
+.employment-loan-form .loan-results-table {
+    margin-bottom: 0;
+    font-size: clamp(0.85rem, 1cqi, 1rem);
+    user-select: none;
+}
+
+.loan-results-table > thead th,
+.loan-results-table > tfoot th,
+.loan-results-table > :is(thead, tbody, tfoot) > tr > :first-child {
+    position: sticky;
+    background-color: var(--bs-body-bg, #fff);
+}
+
+.loan-results-table > thead th {
+    top: 0;
+    z-index: 2;
+}
+
+.loan-results-table > tfoot th {
+    bottom: 0;
+    z-index: 2;
+}
+
+.loan-results-table > :is(thead, tbody, tfoot) > tr > :first-child {
+    left: 0;
+    border-right: 1px solid var(--bs-border-color, #dee2e6);
+}
+
+.loan-results-table > tbody > tr > th:first-child {
+    z-index: 1;
+}
+
+.loan-results-table > :is(thead, tfoot) > tr > :first-child {
+    z-index: 3;
+}
+
+.loan-results-table > tbody > .loan-results-gap > * {
+    background-color: var(--bs-warning-bg-subtle, #fff3cd);
+}
+
+#employmentLoanTransferPage :is(.loan-employee-navigation, .loan-receipt-actions) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: clamp(.35rem, 1cqi, .75rem);
+}
+
+#loanEmployeePosition {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+#loanPreview .loan-results-scroll {
+    container-type: inline-size;
+}
+
+#loanPreview .loan-results-table {
+    --loan-table-font: clamp(.85rem, calc(.45rem + .6cqi), 1rem);
+    --loan-header-bg: #edf1f4;
+    --loan-footer-bg: #e8edf1;
+    --loan-table-ink: #263745;
+    width: 100%;
+    min-width: 100%;
+    font-size: var(--loan-table-font);
+    line-height: 1.4;
+}
+
+#loanPreview .loan-results-table :is(th, td) {
+    padding: .4rem .25rem;
+    border-color: #e6e9ec;
+    vertical-align: middle;
+}
+
+#loanPreview .loan-results-table thead th {
+    min-width: 7.25rem;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+    background: var(--loan-header-bg);
+    color: var(--loan-table-ink);
+    border-color: #d6dfe6;
+    background-clip: padding-box;
+}
+
+#loanPreview .loan-results-table thead th:first-child {
+    min-width: 9.5rem;
+}
+
+#loanPreview .loan-results-table thead .loan-interval-heading {
+    min-width: 8rem;
+}
+
+#loanPreview .loan-results-table tbody :is(th, td) {
+    padding-block: .52rem;
+}
+
+#loanPreview .loan-results-table :is(td, tfoot th:not(:first-child)) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+#loanPreview .review-interval-line {
+    text-align: left;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+#loanPreview .loan-interval-total {
+    text-align: right;
+}
+
+#loanPreview .loan-results-table tfoot th {
+    background: var(--loan-footer-bg);
+    color: var(--loan-table-ink);
+    border-top: 2px solid #bac9d4;
+}
+
+#loanPreview .loan-results-table .loan-decimal-column {
+    --loan-column-bg: #f8fafc;
+    --loan-column-header: #eaf0f5;
+    --loan-column-footer: #e5edf4;
+}
+
+#loanPreview .loan-results-table .loan-decimal-column:nth-child(even) {
+    --loan-column-bg: #f7faf8;
+    --loan-column-header: #edf3ee;
+    --loan-column-footer: #e9f0e9;
+}
+
+#loanPreview .loan-results-table thead .loan-decimal-column {
+    background: var(--loan-column-header);
+}
+
+#loanPreview .loan-results-table tbody tr:not(.loan-results-gap) > .loan-decimal-column {
+    background: var(--loan-column-bg);
+}
+
+#loanPreview .loan-results-table tfoot .loan-decimal-column {
+    background: var(--loan-column-footer);
+}
+
+.loan-field-details pre {
+    max-width: min(22rem, 55vw);
+    max-height: 12rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    margin-bottom: 0;
 }
 
 .employment-loan-form .btn {

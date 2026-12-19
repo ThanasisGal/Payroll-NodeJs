@@ -149,7 +149,7 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  deps.erganhController=require('./erganhController');
  deps.assertErganiScopeCurrent=(model,filter,session,options)=>require('../../services/ergazomenoi/erganiResultFreshnessService').assertErganiScopeCurrent(model,filter,session,{...options,companyModel:deps.CompaniesModel});
  deps.annotateWeeklyRestUndoEvidence=bind(section('async function annotateWeeklyRestUndoEvidence(','async function loadWeeklyHrContext(')+';return annotateWeeklyRestUndoEvidence;',{...deps,ApasxoliseisWeeklyHrWorkflowAuditModel:deps.ApasxoliseisWeeklyHrWorkflowAuditModel||empty,require});
- deps.stage3UndoAvailability=bind(section('function stage3UndoAvailability(','function stage3AuditDecisionDatesByEmployeeWeek(')+';return stage3UndoAvailability;',{...deps,require});
+ deps.stage3UndoAvailability=bind(section('function stage3UndoAvailability(','function stage3DecisionAuditsByEmployeeWeek(')+';return stage3UndoAvailability;',{...deps,require});
  deps.getNumber=bind(section('function getNumber(','function buildWorkTermsFromEmployee(')+';return getNumber;',deps);
  deps.getWorkTimeRules=bind(section('function getWorkTimeRules(','function isRegularWorkingDayForOverwork(')+';return getWorkTimeRules;',deps);
  deps.isRegularWorkingDayForOverwork=bind(section('function isRegularWorkingDayForOverwork(','function normalizeEmploymentTypeForAdditionalWork(')+';return isRegularWorkingDayForOverwork;',deps);
@@ -202,7 +202,7 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
   deps.buildReviewPhaseContextByKodikos=async args=>{const out=await phase(args);f.weeklyPhaseCount=out.size;return out;};
   deps.findReviewOperationalPhaseForDate=bind(section('function findReviewOperationalPhaseForDate(','async function buildReviewPhaseContextByKodikos(')+';return findReviewOperationalPhaseForDate;',deps);
   deps.getReviewPhaseCodeForRow=bind(section('function getReviewPhaseCodeForRow(','function reviewIsFullTimeProfile(')+';return getReviewPhaseCodeForRow;',deps);
-  deps.stage3AuditDecisionDatesByEmployeeWeek=bind(section('function stage3AuditDecisionDatesByEmployeeWeek(','async function buildPreparedReviewLifecycleContext(')+';return stage3AuditDecisionDatesByEmployeeWeek;',deps);
+  deps.stage3DecisionAuditsByEmployeeWeek=bind(section('function stage3DecisionAuditsByEmployeeWeek(','async function buildPreparedReviewLifecycleContext(')+';return stage3DecisionAuditsByEmployeeWeek;',deps);
   const lifecycle=bind(section('async function buildPreparedReviewLifecycleContext(','async function loadStoredFinalizedReview(')+';return buildPreparedReviewLifecycleContext;',deps);
   deps.buildPreparedReviewLifecycleContext=async args=>{const out=await lifecycle(args);f.weeklyLifecycleCount=out.lifecycleByWeek.size;return out;};
   deps.getWeeklyRepoProfileInfo=repo.getWeeklyRepoProfileInfo;

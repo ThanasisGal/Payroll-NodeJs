@@ -2309,7 +2309,7 @@ function testEmploymentReviewScrollContainerContract() {
     const colgroupMarkup = viewSource.match(
         /<colgroup class="employment-review-results-columns">[\s\S]*?<\/colgroup>/
     )?.[0] || '';
-    assert.strictEqual((colgroupMarkup.match(/<col\b/g) || []).length, 13);
+    assert.strictEqual((colgroupMarkup.match(/<col\b/g) || []).length, 14);
     assert.ok(colgroupMarkup.includes('review-col-apologistiko'));
     assert.ok(cssSource.includes(
         '.employment-review-results-columns .review-col-apologistiko {\n    width: 13rem;'
@@ -3545,14 +3545,14 @@ function testEmploymentReviewScrollContainerContract() {
     assert.ok(/\.employment-review-scroll-container #resultsTable\s*\{[^}]*min-width:\s*89\.25rem/s.test(cssSource));
     assert.ok(/\.employment-review-scroll-container #resultsTable thead th\s*\{[^}]*position:\s*sticky/s.test(cssSource));
     const colgroupMarkup = viewSource.match(/<colgroup class="employment-review-results-columns">[\s\S]*?<\/colgroup>/)?.[0] || '';
-    assert.strictEqual((colgroupMarkup.match(/<col\b/g) || []).length, 13);
+    assert.strictEqual((colgroupMarkup.match(/<col\b/g) || []).length, 14);
     const tableHeadMarkup = (viewSource.match(/id="resultsTable"[\s\S]*?<thead[\s\S]*?<tr>([\s\S]*?)<\/tr>/)?.[1] || '')
         .replace(/<!--[\s\S]*?-->/g, '');
     const headers = Array.from(tableHeadMarkup.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g))
         .map((match) => getVisibleText(match[1]));
     assert.deepStrictEqual(headers, ['Ημ/νία', 'Παράρτημα', 'Κωδικός', 'Προδηλωμένο',
-        'Κάρτες', 'Απολογιστικό', 'Πληρωτέες ώρες', 'Απουσίες προς μείωση αποδοχών', 'Νύχτα', 'Αργία',
-        'Πρόσθ.', 'Υπερεργ.', 'Υπερωρ.']);
+        'Κάρτες', 'Απολογιστικό', 'Πραγματικές ώρες εργασίας', 'Πληρωτέες ώρες',
+        'Απουσίες προς μείωση αποδοχών', 'Νύχτα', 'Αργία', 'Ανάλυση', '6η ημέρα', '7η ημέρα']);
     assert.ok(!/createElement\(['"]th['"]\)[\s\S]{0,400}Απουσίες/.test(source));
 }
 

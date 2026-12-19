@@ -208,7 +208,7 @@ async function main() {
                     document.getElementById('apo_hmeromhnia').value = from;
                     document.getElementById('eos_hmeromhnia').value = to;
                     document.getElementById('employmentEmployeeLimit').value = limit;
-                    const workflow = document.getElementById('employmentReviewWorkflowProgress');
+                    const workflow = document.querySelector('[data-workflow-stage-header="STAGE1"]');
                     const priorProgress = workflow?.firstElementChild;
                     performance.clearResourceTimings();
                     const start = performance.now();
@@ -373,7 +373,7 @@ async function main() {
                 await page.waitForFunction(() => currentEmployeeGroup?.limit === '50');
                 await page.click('#employmentNextGroup');
                 await page.waitForFunction(() => currentEmployeeGroup?.page === 2);
-                assert.match(await page.locator('#employmentEmployeeGroupStatus').innerText(), /1 εργαζόμενοι στην ομάδα/);
+                assert.equal(await page.locator('#employmentEmployeeGroupStatus').innerText(), 'Εργαζόμενος 51 από 51');
                 await page.click('#employmentPreviousGroup');
                 await page.waitForFunction(() => currentEmployeeGroup?.page === 1);
                 await page.evaluate(() => { document.getElementById('kodikos').value = '0051'; });

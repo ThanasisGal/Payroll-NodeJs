@@ -2,9 +2,9 @@
 
 const crypto = require('crypto');
 const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
-const { employeeIsEligibleForProdhlomenaOraria } =
-    require('./erganiImportedEmployeeScopeService');
+const { isErganiLoanDay } = require('./employmentReviewLoanOwnershipService');
 const { dateKey } = require('./wtoLeaveEntitlementService');
+const { validity, historyPending } = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
 
 const LEGAL_OVERTIME_FIELDS = Object.freeze([
     'ores_nominhs_yperorias_apologistika',
@@ -18,14 +18,15 @@ const LEGAL_OVERWORK_FIELDS = Object.freeze([
     'ores_yperergasias_argion_apologistika',
     'ores_yperergasias_argion_nyxtas_apologistika'
 ]);
-const MAX_AUTOMATIC_OVERTIME_MINUTES = 180;
+const review = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+const { civilDate } = require('./employmentTimeIntervals');
+const { OVERTIME_RULE_CHANGE_DATE } = require('./employmentTimeOvertimeEvidence');
+const { exactProtocolSpan } = require('./wtoSubmissionCoverageService');
 const CANONICAL_INTERVAL_MISSING_MESSAGE =
-    'Δεν υπάρχει έγκυρο απολογιστικό διάστημα νόμιμης υπερωρίας.\n' +
-    'Εκτελέστε ξανά τον Υπολογισμό / Έλεγχο Απασχολήσεων για τη συγκεκριμένη ημέρα.';
-const CAP_WARNING = 'Η απολογιστική νόμιμη υπερωρία της ημέρας υπερβαίνει τις 3 ώρες. ' +
-    'Στην αυτόματη υποβολή θα συμπεριληθούν έως 3 ώρες. ' +
-    'Ο επιπλέον χρόνος δεν περιλαμβάνεται στην αυτόματη υποβολή και ' +
-    'απαιτεί χειροκίνητο έλεγχο/ενέργεια στο ΕΡΓΑΝΗ, εφόσον χρειάζεται.';
+    'Απαιτείται εκδοσιοποιημένο αποτέλεσμα με πιστοποιημένο διάστημα και τεκμηριωμένο τρόπο δήλωσης.';
+const localTime = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Athens', hourCycle: 'h23',
+    hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const clock = value => localTime.format(value * 1000).replace(/:00$/, '');
 
 function clean(value) { return String(value ?? '').trim(); }
 function numericHours(value) {
@@ -77,75 +78,115 @@ function validateIdentity(employee, row) {
     return null;
 }
 
-function buildWtoOvertimeCanonicalDataset({ sourceRows = [], employees = [] } = {}) {
-    const employeeByCode = new Map(employees.map((employee) => [clean(employee.kodikos), employee]));
-    const rows = [];
-    const blockers = [];
-    const warnings = [];
-    const employeeDateKeys = new Set();
-    const afmDateKeys = new Set();
-    const sortedSources = [...sourceRows].sort((left, right) =>
-        `${dateKey(left.hmeromhnia)}|${clean(left.kodikos)}`.localeCompare(
-            `${dateKey(right.hmeromhnia)}|${clean(right.kodikos)}`));
-
-    for (const source of sortedSources) {
-        const legalOvertimeMinutes = totalFieldMinutes(source, LEGAL_OVERTIME_FIELDS);
-        if (legalOvertimeMinutes <= 0) continue;
+function buildWtoOvertimeCanonicalDataset({ sourceRows = [], employees = [], loanIntervals } = {}) {
+    const employeeByCode = new Map(employees.map(employee => [clean(employee.kodikos), employee]));
+    const rows = [], targets = [], blockers = [];
+    const scopeDates = Map.groupBy(sourceRows, source => [clean(source.kodikos), dateKey(source.hmeromhnia)].join('|'));
+    const roster = Map.groupBy(employees, employee => clean(employee.afm));
+    for (const [key, sources] of scopeDates) {
+        const source = sources[0];
         const employee = employeeByCode.get(clean(source.kodikos));
-        if (!employee) {
-            blockers.push(blocker('WTOOVA_CURRENT_EMPLOYEE_NOT_FOUND',
-                'Δεν βρέθηκε σημερινή εγγραφή εργαζομένου για τη νόμιμη υπερωρία.', source));
-            continue;
+        if (isErganiLoanDay(source, employee, loanIntervals)) continue;
+        const projection = review.read(source);
+        const date = dateKey(source.hmeromhnia);
+        const legacyMinutes = totalFieldMinutes(source, LEGAL_OVERTIME_FIELDS);
+        const overtime = projection?.intervals?.filter(interval => interval.category === 'OVERTIME');
+        const legacyOvertime = review.columns.filter(column => column.kind !== 'overwork')
+            .some(column => numericHours(source[column.field]) > 0);
+        if (!projection && !legacyOvertime && !sources.some(row => totalFieldMinutes(row, LEGAL_OVERTIME_FIELDS))) continue;
+        if (projection?.intervals && !overtime.length && projection.legality === 0 && projection.classification === 0 &&
+            projection.result.overtime?.durationSeconds === 0) continue;
+        const fields = LEGAL_OVERTIME_FIELDS.map(field => validity(source, field));
+        const validityLabel = fields.includes('UNAVAILABLE') ? 'UNAVAILABLE' :
+            source.authoritative_source !== 'FROZEN_FINALIZED' && fields.includes('PROVISIONAL') ? 'PROVISIONAL' : 'DOCUMENTED';
+        const row = { key, source_record_id: clean(source._id), employee_code: clean(source.kodikos),
+            afm: clean(employee?.afm), eponymo: clean(employee?.eponymo), onoma: clean(employee?.onoma),
+            date, source: source.authoritative_source || 'STORED_DAILY',
+            sourceFingerprint: source.corrective_source_fingerprint ?? source.frozen_source_fingerprint ?? null,
+            projection, spans: [],
+            legal_overwork_minutes: projection ? (projection.grouped.overwork === null ? null : projection.grouped.overwork / 60) :
+                totalFieldMinutes(source, LEGAL_OVERWORK_FIELDS),
+            legal_overtime_minutes: projection ? (projection.grouped.general === null ? null : projection.grouped.general / 60) : legacyMinutes,
+            result_validity: validityLabel, warning: null };
+        row.legacy = !projection;
+        if (row.legacy) {
+            row.legacyRecorded = Object.fromEntries(review.columns.filter(column => column.kind !== 'overwork' &&
+                Object.hasOwn(source, column.field)).map(column => [column.field, source[column.field]]));
+            row.legacyInterval = timeToMinutes(source.apo_ora_yperories) !== null && timeToMinutes(source.eos_ora_yperories) !== null
+                ? { from: source.apo_ora_yperories, to: source.eos_ora_yperories } : null;
         }
-        if (!employeeIsEligibleForProdhlomenaOraria(employee)) continue;
-        const identityBlocker = validateIdentity(employee, source);
-        if (identityBlocker) { blockers.push(identityBlocker); continue; }
-        const employeeDateKey = `${clean(employee.kodikos)}|${dateKey(source.hmeromhnia)}`;
-        const afmDateKey = `${clean(employee.afm)}|${dateKey(source.hmeromhnia)}`;
-        if (employeeDateKeys.has(employeeDateKey) || afmDateKeys.has(afmDateKey)) {
-            blockers.push(blocker('WTOOVA_DUPLICATE_EMPLOYEE_DATE',
-                'Βρέθηκαν πολλαπλές canonical εγγραφές για τον ίδιο εργαζόμενο και ημερομηνία.', source));
-            continue;
+        let problem;
+        if (sources.length !== 1 || (employee && roster.get(clean(employee.afm))?.length !== 1))
+            problem = blocker('WTOOVA_DUPLICATE_EMPLOYEE_DATE', 'Βρέθηκαν πολλαπλές ταυτότητες για τον εργαζόμενο και την ημέρα.', source);
+        else if (!employee) problem = blocker('WTOOVA_CURRENT_EMPLOYEE_NOT_FOUND', 'Δεν βρέθηκε ταυτότητα εργαζομένου.', source);
+        else problem = validateIdentity(employee, source);
+        if (!problem && (!projection?.intervals || projection.result.date !== date))
+            problem = blocker('WTOOVA_EXACT_OVERTIME_UNAVAILABLE', CANONICAL_INTERVAL_MISSING_MESSAGE, source);
+        if (problem) {
+            row.warning = problem.code;
+            blockers.push(problem);
         }
-        employeeDateKeys.add(employeeDateKey);
-        afmDateKeys.add(afmDateKey);
-        const canonicalFrom = clean(source.apo_ora_yperories);
-        const canonicalTo = clean(source.eos_ora_yperories);
-        const canonicalFromMinutes = timeToMinutes(canonicalFrom);
-        if (canonicalFromMinutes === null || timeToMinutes(canonicalTo) === null) {
-            blockers.push(blocker('WTOOVA_CANONICAL_OVERTIME_INTERVAL_MISSING',
-                CANONICAL_INTERVAL_MISSING_MESSAGE, source));
-            continue;
-        }
-
-        const legalOverworkMinutes = totalFieldMinutes(source, LEGAL_OVERWORK_FIELDS);
-        const submittedOvertimeMinutes = Math.min(legalOvertimeMinutes,
-            MAX_AUTOMATIC_OVERTIME_MINUTES);
-        const excessMinutes = legalOvertimeMinutes - submittedOvertimeMinutes;
-        const fTo = excessMinutes > 0
-            ? minutesToTime(canonicalFromMinutes + MAX_AUTOMATIC_OVERTIME_MINUTES)
-            : canonicalTo;
-        const rowWarnings = [];
-        if (excessMinutes > 0) {
-            const capWarning = warning('WTOOVA_LEGAL_OVERTIME_CAP', CAP_WARNING, source,
-                { canonical_minutes: legalOvertimeMinutes,
-                    submitted_minutes: submittedOvertimeMinutes, excess_minutes: excessMinutes });
-            warnings.push(capWarning);
-            rowWarnings.push(capWarning);
-        }
-        rows.push(Object.freeze({
-            source_record_id: clean(source._id), employee_code: clean(employee.kodikos),
-            afm: clean(employee.afm), eponymo: clean(employee.eponymo), onoma: clean(employee.onoma),
-            date: dateKey(source.hmeromhnia), legal_overwork_minutes: legalOverworkMinutes,
-            legal_overtime_minutes: legalOvertimeMinutes,
-            result_validity: LEGAL_OVERTIME_FIELDS.some(field => require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').validity(source, field) === 'UNAVAILABLE') ? 'UNAVAILABLE' : LEGAL_OVERTIME_FIELDS.some(field => require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers').validity(source, field) === 'PROVISIONAL') ? 'PROVISIONAL' : 'DOCUMENTED',
-            submitted_overtime_minutes: submittedOvertimeMinutes, excess_minutes: excessMinutes,
-            f_type: 'ΥΠ', f_from: canonicalFrom, f_to: fTo,
-            warnings: Object.freeze(rowWarnings)
-        }));
+        rows.push(row);
+        if (problem && problem.code !== 'WTOOVA_EXACT_OVERTIME_UNAVAILABLE') continue;
+        if (!overtime || projection.result.date !== date) continue;
+        const stale = (source.authoritative_source !== 'FROZEN_FINALIZED' && historyPending(source)) ||
+            source.ergani_pipeline?.cards_pending === true ||
+            source.ergani_pipeline?.calculation_pending === true || source.interim_read_only === true;
+        for (const span of overtime) targets.push({ ...span, rowKey: key, afm: row.afm, date,
+            certifiedStart: span.start, certifiedEnd: span.end,
+            deadline: span.submissionDeadline ?? null, stale, eponymo: row.eponymo, onoma: row.onoma });
     }
-    return Object.freeze({ rows: Object.freeze(rows), blockers: Object.freeze(blockers),
-        warnings: Object.freeze(warnings) });
+    return { rows, targets, blockers };
+}
+
+function submissionState(slice, asOf) {
+    if (slice.coverage === 'UNKNOWN') return 'UNKNOWN_PROTOCOL';
+    if (slice.coverage === 'COVERED') return slice.timely ? 'SUBMITTED_TIMELY' : 'SUBMITTED';
+    if (slice.legalStatus === 'SPECIAL_APPROVAL' || slice.submissionBasis === 'SPECIAL_APPROVAL') return 'SPECIAL_SCHEMA_PENDING';
+    if (['CONFIRMED_ILLEGAL', 'BUSINESS_RULE_ILLEGAL'].includes(slice.legalStatus)) return 'CONFIRMED_VIOLATION';
+    if (slice.legalStatus === 'EXPIRED_UNVERIFIED' ||
+        (slice.declarationMode === 'RETROSPECTIVE' && Number.isSafeInteger(slice.deadline) && asOf >= slice.deadline))
+        return 'DEADLINE_EXPIRED';
+    if (slice.submissionStatus === 'ALREADY_SUBMITTED') return 'HISTORICAL_RECEIPT_UNVERIFIED';
+    if (slice.stale || slice.legalStatus !== 'AWAITING_DECLARATION' || slice.submissionStatus !== 'SUBMITTABLE' ||
+        slice.submissionBasis !== 'GENERAL' || slice.declarationMode !== 'RETROSPECTIVE' ||
+        !Number.isSafeInteger(slice.deadline) || !Number.isSafeInteger(asOf) || asOf < slice.end) return 'LEGALITY_PENDING';
+    const dailyCap = (slice.workDate < OVERTIME_RULE_CHANGE_DATE ? 180 : 240) * 60;
+    const { dailyRemainingSeconds, annualRemainingSeconds } = slice.submissionBounds ?? {};
+    const certifiedSeconds = slice.certifiedEnd - slice.certifiedStart;
+    if (slice.dailyLimitSeconds !== dailyCap || !Number.isSafeInteger(dailyRemainingSeconds) ||
+        !Number.isSafeInteger(annualRemainingSeconds) || dailyRemainingSeconds > dailyCap ||
+        annualRemainingSeconds > 150 * 3600 || certifiedSeconds > dailyRemainingSeconds ||
+        certifiedSeconds > annualRemainingSeconds) return 'GENERAL_LIMIT_UNVERIFIED';
+    if (slice.crossesMidnight === true || slice.workDate !== slice.date || civilDate(slice.end) !== slice.date)
+        return 'MIDNIGHT_SCHEMA_PENDING';
+    if (slice.start % 60 !== 0 || slice.end % 60 !== 0) return 'PRECISION_SCHEMA_PENDING';
+    const minuteSpan = exactProtocolSpan({ date: slice.date, from: clock(slice.start), to: clock(slice.end) });
+    return minuteSpan?.start === slice.start && minuteSpan?.end === slice.end ? 'SUBMITTABLE' : 'LOCAL_TIME_SCHEMA_PENDING';
+}
+
+function completeWtoOvertimeDataset(canonical, coverage, asOf) {
+    const rows = new Map(canonical.rows.map(row => [row.key, row]));
+    const eligible = [];
+    const dailyTotals = new Map();
+    for (const slice of coverage.flat()) {
+        let state = submissionState(slice, asOf);
+        const length = slice.end - slice.start;
+        if (state === 'SUBMITTABLE') {
+            const key = slice.afm + '|' + slice.workDate;
+            const next = (dailyTotals.get(key) ?? 0) + length;
+            if (next > slice.dailyLimitSeconds) state = 'GENERAL_LIMIT_UNVERIFIED';
+            else dailyTotals.set(key, next);
+        }
+        const { rowKey, start, end, premiumVariant, legalStatus, statusReason, protocols, deadline } = slice;
+        const from = clock(start), to = clock(end);
+        const row = rows.get(rowKey);
+        row.spans.push({ start, end, from, to, endDate: civilDate(end), seconds: length, premiumVariant, legalStatus,
+            statusReason, state, coverage: slice.coverage, protocols, deadline });
+        if (state === 'SUBMITTABLE') eligible.push({ date: row.date, afm: row.afm, eponymo: row.eponymo, onoma: row.onoma,
+            f_type: 'ΥΠ', f_from: from, f_to: to, seconds: length });
+    }
+    return { rows: [...rows.values()], eligible };
 }
 
 function buildWtoOvertimePayload({ canonicalRows, branch }) {
@@ -153,18 +194,17 @@ function buildWtoOvertimePayload({ canonicalRows, branch }) {
     const normalizedBranch = clean(branch);
     if (!/^\d{1,5}$/.test(normalizedBranch)) throw new Error('WTOOVA_INVALID_BRANCH');
     const sorted = [...canonicalRows].sort((left, right) =>
-        `${left.date}|${left.afm}`.localeCompare(`${right.date}|${right.afm}`));
+        `${left.date}|${left.afm}|${left.f_from}`.localeCompare(`${right.date}|${right.afm}|${right.f_from}`));
+    const grouped = Map.groupBy(sorted, row => row.date + '|' + row.afm);
     return { WTOS: { WTO: [{
         f_aa_pararthmatos: normalizedBranch,
         f_rel_protocol: '', f_rel_date: '', f_comments: '',
         f_from_date: formatDate(sorted[0].date),
         f_to_date: formatDate(sorted[sorted.length - 1].date),
-        Ergazomenoi: { ErgazomenoiWTO: sorted.map((row) => ({
+        Ergazomenoi: { ErgazomenoiWTO: [...grouped.values()].map(([row, ...more]) => ({
             f_afm: row.afm, f_eponymo: row.eponymo, f_onoma: row.onoma,
             f_date: formatDate(row.date), ErgazomenosAnalytics: {
-                ErgazomenosWTOAnalytics: [{
-                    f_type: row.f_type, f_from: row.f_from, f_to: row.f_to
-                }]
+                ErgazomenosWTOAnalytics: [row, ...more].map(item => ({ f_type: item.f_type, f_from: item.f_from, f_to: item.f_to }))
             }
         })) }
     }] } };
@@ -209,13 +249,16 @@ function validatePayloadSchema(payload) {
         if (!clean(employee.f_onoma) || clean(employee.f_onoma).length > 30) errors.push('INVALID_NAME');
         if (!/^\d{2}\/\d{2}\/\d{4}$/.test(clean(employee.f_date))) errors.push('INVALID_DATE');
         const analytics = employee?.ErgazomenosAnalytics?.ErgazomenosWTOAnalytics;
-        if (!Array.isArray(analytics) || analytics.length !== 1) {
+        if (!Array.isArray(analytics) || !analytics.length) {
             errors.push('INVALID_ANALYTICS_COUNT'); continue;
         }
-        const item = analytics[0];
-        if (item.f_type !== 'ΥΠ') errors.push('INVALID_TYPE');
-        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(clean(item.f_from))) errors.push('INVALID_FROM');
-        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(clean(item.f_to))) errors.push('INVALID_TO');
+        let last = -1;
+        for (const item of analytics) {
+            if (item.f_type !== 'ΥΠ') errors.push('INVALID_TYPE');
+            const from = timeToMinutes(item.f_from), to = timeToMinutes(item.f_to);
+            if (from === null || to === null || to <= from || from < last) errors.push('INVALID_INTERVAL');
+            last = to;
+        }
     }
     return [...new Set(errors)];
 }
@@ -241,9 +284,8 @@ function buildWtoOvertimePayloadFingerprint({ team, company, branch, payload }) 
 }
 
 module.exports = {
-    LEGAL_OVERTIME_FIELDS, LEGAL_OVERWORK_FIELDS, MAX_AUTOMATIC_OVERTIME_MINUTES,
-    CAP_WARNING, CANONICAL_INTERVAL_MISSING_MESSAGE, hoursToMinutes, totalFieldMinutes,
+    LEGAL_OVERTIME_FIELDS, LEGAL_OVERWORK_FIELDS, CANONICAL_INTERVAL_MISSING_MESSAGE, hoursToMinutes, totalFieldMinutes,
     minutesToTime, timeToMinutes, buildWtoOvertimeCanonicalDataset, buildWtoOvertimePayload,
-    flattenCanonicalFacts, flattenPayloadFacts, validatePayloadSchema,
+    flattenCanonicalFacts, flattenPayloadFacts, validatePayloadSchema, completeWtoOvertimeDataset,
     validateWtoOvertimeParity, buildWtoOvertimePayloadFingerprint, formatDate
 };

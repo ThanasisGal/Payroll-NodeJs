@@ -3,6 +3,7 @@ const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalized
 const mongoose = require('mongoose');
 const reviewNumbers = require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
 const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 
 const {
     ErgazomenoiModel,
@@ -34,6 +35,8 @@ const {
 const {
     resolveDailyRepoCalculationState
 } = require('../ergazomenoi/apasxoliseisDailyRepoCalculationStateService');
+
+const { dailyPayrollHours, resolvePayrollEvidence } = require('./payrollEmploymentHoursService');
 
 const HOURS_TOLERANCE = 0.01;
 const WEEKLY_40H_TOLERANCE = 0.1;
@@ -569,17 +572,17 @@ function buildExpectedWorkInfo(row, kartaErgasias, warnings = [], dailyProfile =
         };
     }
 
-    const repoState = resolveDailyRepoCalculationState({
-        row,
-        dailyProfile
-    });
+    const received = isReceivedLoan(row);
+    const repoState = received ? { effectiveCategory: row.kathgoria_ergasias_apologistika || '',
+        effectiveRepo: row.repo_effective_identity ?? row.repo_apologistika, diagnostics: [] } :
+        resolveDailyRepoCalculationState({ row, dailyProfile });
     warnings.push(...repoState.diagnostics);
     const effectiveKathgoria = repoState.effectiveCategory;
     const scheduledKathgoria = toTrimmedString(row.kathgoria_ergasias);
     const actualKathgoria = toTrimmedString(row.kathgoria_ergasias_apologistika);
     const scheduledHours = toNumberOrZero(row.ores_ergasias);
-    const actualHours = toNumberOrZero(row.ores_ergasias_apologistika);
-    const payHours = kartaErgasias ? actualHours : scheduledHours;
+    const actualHours = received ? row.ores_pragmatikhs_ergasias_apologistika : toNumberOrZero(row.ores_ergasias_apologistika);
+    const payHours = received ? row.ores_ergasias_apologistika : kartaErgasias ? actualHours : scheduledHours;
     const hasScheduledPattern = scheduledHours > 0 || scheduledKathgoria !== '';
     const classificationHours = hasScheduledPattern ? scheduledHours : payHours;
     const classificationSourceField = hasScheduledPattern ? 'ores_ergasias' : sourceField;
@@ -592,13 +595,13 @@ function buildExpectedWorkInfo(row, kartaErgasias, warnings = [], dailyProfile =
     const expectedWorkDay = isScheduledWorkCategory || scheduledHours > 0;
     const actualWorkedDay = isActualWorkCategory || actualHours > 0;
 
-    if (isScheduledNoWorkCategory && actualWorkedDay) {
+    if (!received && isScheduledNoWorkCategory && actualWorkedDay) {
         warnings.push(
             'Υπάρχει απολογιστική εργασία σε ημέρα που δεν ήταν προδηλωμένη ως εργασία.'
         );
     }
 
-    if (expectedWorkDay && actualHours === 0) {
+    if (!received && expectedWorkDay && actualHours === 0) {
         warnings.push(
             'Προδηλωμένη εργασία χωρίς απολογιστικές ώρες.'
         );
@@ -623,7 +626,8 @@ function buildExpectedWorkInfo(row, kartaErgasias, warnings = [], dailyProfile =
     };
 }
 
-function buildDailyFactHours(orario = null) {
+function buildDailyFactHours(orario = null, approved = null) {
+    if (approved) return dailyPayrollHours(approved);
     return {
         absenceHours: toNumberOrZero(orario?.ores_apoysias_apologistika),
         nightHours: toNumberOrZero(orario?.ores_nyxtas_apologistika),
@@ -648,13 +652,15 @@ function buildDailyFactHours(orario = null) {
     };
 }
 
-function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, kartaErgasias, warnings }) {
+function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, kartaErgasias, warnings, projected = new Map() }) {
     const rows = [];
 
     for (let current = activeFrom; current <= activeTo; current = addDays(current, 1)) {
         const date = formatDateYMD(current);
         const terms = termsByDate.get(date) || {};
         const orario = orariaByDate.get(date) || null;
+        const received = isReceivedLoan(orario);
+        const approved = projected.get(orario);
         const dayWarnings = [];
         const fullDailyHours = buildFullDailyHours({ ...terms, hmeromhnia: date }, dayWarnings);
         const expectedWorkInfo = buildExpectedWorkInfo(
@@ -665,16 +671,25 @@ function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, karta
         );
         const classification = classifyDay(expectedWorkInfo.classificationHours, fullDailyHours);
         const payable = reviewNumbers.payableResult(orario || {});
-        const payableHours = kartaErgasias && payable?.payableMinutes != null
+        const payableHours = approved ? approved.ores_ergasias_apologistika ?? null : !received && kartaErgasias && payable?.payableMinutes != null
             ? payable.payableMinutes / 60 : expectedWorkInfo.payHours;
-        const dailyFactHours = buildDailyFactHours(orario);
-        const actualWorkFacts = resolveDailyActualWorkFacts(orario || {});
+        const dailyFactHours = buildDailyFactHours(orario, approved);
+        const actualWorkFacts = received ? { actualWorkHours: orario.ores_pragmatikhs_ergasias_apologistika,
+            leaveHours: orario.ores_adeias_pistomenes_apologistika ?? null, sicknessHours: null,
+            countsAsActualWorkDay: orario.ores_pragmatikhs_ergasias_apologistika > 0, reasons: [], warnings: [] } :
+            resolveDailyActualWorkFacts(orario || {});
         dayWarnings.push(...actualWorkFacts.warnings);
 
         if (!orario) {
             dayWarnings.push(
                 'Δεν βρέθηκε προδηλωμένη γραμμή για την ημέρα. Η expected work day εκτίμηση είναι μη αποδεδειγμένη.'
             );
+        }
+
+        if (approved) {
+            actualWorkFacts.actualWorkHours = dailyFactHours.actualWorkHours;
+            actualWorkFacts.leaveHours = dailyFactHours.leaveHours;
+            actualWorkFacts.countsAsActualWorkDay = dailyFactHours.actualWorkHours > 0;
         }
 
         warnings.push(...dayWarnings.map((warning) => `${date}: ${warning}`));
@@ -722,8 +737,16 @@ function buildDailyRows({ activeFrom, activeTo, termsByDate, orariaByDate, karta
             yperergasiaHours: dailyFactHours.yperergasiaHours,
             nomimiYperoriaHours: dailyFactHours.nomimiYperoriaHours,
             paranomiYperoriaHours: dailyFactHours.paranomiYperoriaHours,
-            sixthDayHours: dailyFactHours.sixthDayHours,
+            sixthDayHours: received ? orario.sixth_day_hours ?? null : dailyFactHours.sixthDayHours,
+            ...(received && {
+                isSixthDay: orario.sixth_day_hours == null ? null : orario.sixth_day_hours > 0,
+                isSeventhDay: orario.seventh_day_hours == null ? null : orario.seventh_day_hours > 0
+            }),
             prosthetiErgasiaHours: dailyFactHours.prosthetiErgasiaHours,
+            ...(approved && { approvedPayrollHours: dailyFactHours, actualHours: dailyFactHours.actualWorkHours,
+                deductibleAbsenceHours: dailyFactHours.absenceHours, sixthDayHours: dailyFactHours.sixthDayHours,
+                isSixthDay: dailyFactHours.sixthDayHours === null ? null : dailyFactHours.sixthDayHours > 0,
+                isSeventhDay: dailyFactHours.seventhDayHours === null ? null : dailyFactHours.seventhDayHours > 0 }),
             relevantHours: expectedWorkInfo.relevantHours,
             termsSource: terms.source || '',
             kathestos_apasxolhshs:
@@ -761,6 +784,10 @@ function applyWeeklySixthSeventhDayFacts(
     byWeek.forEach((days) => {
         const range = getMondaySundayWeekRange(days[0]?.date);
         if (!range) return;
+        const localDays = days.filter(day => !day.approvedPayrollHours && !isReceivedLoan(orariaByDate?.get?.(day.date)));
+        // Received facts remain part of the daily payroll input. Locally
+        // determined weekly differences use only the days owned by this company.
+        if (!localDays.length) return;
         const expectedDateKeys = Array.from(
             { length: 7 },
             (_, index) => formatDateYMD(addDays(range.weekStart, index))
@@ -791,7 +818,7 @@ function applyWeeklySixthSeventhDayFacts(
                     : null;
 
         if (temporalStatus) {
-            days.forEach((day) => {
+            localDays.forEach((day) => {
                 day.weeklySixthSeventhPolicyVersion =
                     SIXTH_SEVENTH_POLICY_VERSION;
                 day.weeklyComplianceStatus = temporalStatus.status;
@@ -812,7 +839,7 @@ function applyWeeklySixthSeventhDayFacts(
                 reasons: temporalStatus.reasons,
                 warnings: [],
                 complete: false,
-                dailyFacts: days.map((day) => ({ ...day }))
+                dailyFacts: localDays.map((day) => ({ ...day }))
             });
             return;
         }
@@ -837,7 +864,7 @@ function applyWeeklySixthSeventhDayFacts(
                 profile_changed_inside_week: signatures.size > 1
             }
         });
-        days.forEach((day) => {
+        localDays.forEach((day) => {
             day.weeklySixthSeventhPolicyVersion = analysis.policyVersion;
             day.weeklyComplianceStatus = analysis.status;
             day.weeklyComplianceReasons = analysis.reasons;
@@ -862,7 +889,7 @@ function applyWeeklySixthSeventhDayFacts(
             premiumRateSource: analysis.premiumRateSource || null,
             sixthDay: analysis.sixthDay || null,
             seventhDay: analysis.seventhDay || null,
-            dailyFacts: days.map((day) => ({ ...day }))
+            dailyFacts: localDays.map((day) => ({ ...day }))
         });
     });
 
@@ -1070,6 +1097,7 @@ function buildPhaseFromDays(days, index, employee, kartaErgasias) {
             paranomiYperoriaHours: day.paranomiYperoriaHours,
             sixthDayHours: day.sixthDayHours,
             prosthetiErgasiaHours: day.prosthetiErgasiaHours,
+            ...(day.approvedPayrollHours && { approvedPayrollHours: day.approvedPayrollHours }),
             termsSource: day.termsSource,
             kathestos_apasxolhshs: day.kathestos_apasxolhshs,
             baseEmploymentCode: day.baseEmploymentCode,
@@ -1368,7 +1396,7 @@ async function detectPayrollPhases({
         orariaFilter.ypokatasthma = toTrimmedString(ypokatasthma);
     }
 
-    const orariaRows = preparedContext?.rows
+    const liveRows = preparedContext?.rows
         ? preparedContext.rows.filter((row) => {
             const date = normalizeDateOnly(row.hmeromhnia);
             return date && date >= analysisFrom && date <= analysisTo &&
@@ -1379,6 +1407,9 @@ async function detectPayrollPhases({
         : await ProdhlomenaOrariaModel.find(orariaFilter)
             .sort({ hmeromhnia: 1 })
             .lean();
+    const evidence = await resolvePayrollEvidence({ team, company_kod, ypokatasthma, kodikos,
+        from: analysisFrom, through: analysisTo, rows: liveRows });
+    const orariaRows = evidence.rows;
     require('../ergazomenoi/erganiResultFreshnessService').assertErganiResultsCurrent(orariaRows);
     const orariaByDate = new Map(orariaRows.map((row) => [formatDateYMD(row.hmeromhnia), row]));
 
@@ -1393,6 +1424,7 @@ async function detectPayrollPhases({
             activeTo: analysisTo,
             termsByDate,
             orariaByDate,
+            projected: evidence.projected,
             kartaErgasias,
             warnings
         }),
@@ -1449,6 +1481,7 @@ async function detectPayrollPhases({
         operationalPhasesCount: operationalPhases.length,
         hasOperationalSplit: operationalPhases.length > 1,
         weeklyAnalyses,
+        weeklyTimeSettlements: evidence.settlements,
         asOfDate: resolvedAsOfDate,
         asOfDateSource: resolvedAsOfDateSource,
         warnings

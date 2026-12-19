@@ -71,8 +71,8 @@ function configureSearch(deps) {
     });
     deps.weeklyHrStage2LifecycleProfileFromRow = bind(section('function weeklyHrStage2LifecycleProfileFromRow(',
         'function resolveWeeklyHrSearchDailyProfile(') + '; return weeklyHrStage2LifecycleProfileFromRow;', deps);
-    deps.stage3AuditDecisionDatesByEmployeeWeek = bind(section('function stage3AuditDecisionDatesByEmployeeWeek(',
-        'async function buildPreparedReviewLifecycleContext(') + '; return stage3AuditDecisionDatesByEmployeeWeek;', deps);
+    deps.stage3DecisionAuditsByEmployeeWeek = bind(section('function stage3DecisionAuditsByEmployeeWeek(',
+        'async function buildPreparedReviewLifecycleContext(') + '; return stage3DecisionAuditsByEmployeeWeek;', deps);
     deps.buildPreparedReviewLifecycleContext = bind(section('async function buildPreparedReviewLifecycleContext(',
         'async function loadStoredFinalizedReview(') + '; return buildPreparedReviewLifecycleContext;', deps);
     Object.assign(deps, completeControllerDependencies(searchHandlerExpression(), deps));

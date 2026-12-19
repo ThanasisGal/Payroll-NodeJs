@@ -36,7 +36,9 @@ const {
 } = require('./apasxoliseisEffectiveHolidayContextProviderService');
 
 const SNAPSHOT_VERSION = 'weekly-repo-transfer-decision-snapshot:v4';
-const ROW_FIELDS = Object.freeze(ATOMIC_REPO_TRANSFER_ROW_FIELDS.split(/\s+/).filter(Boolean));
+const ROW_FIELDS = Object.freeze(ATOMIC_REPO_TRANSFER_ROW_FIELDS.split(/\s+/).filter(field =>
+    field && field !== 'employment_time_result'));
+const DECISION_READ_FIELDS = ROW_FIELDS.join(' ') + ' employment_time_result';
 
 function conflict(message, code = 'REPO_PROPOSAL_NOT_AVAILABLE', reasons = []) { const error = new Error(message); error.statusCode = 409; error.code = code; error.blocking_reasons = reasons; return error; }
 function dateKey(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10); }
@@ -83,7 +85,7 @@ async function defaultContextLoader({
     const ids = [new mongoose.Types.ObjectId(sourceId), new mongoose.Types.ObjectId(targetId)];
     const candidates = await read(prodhlomenaModel.find({
         team: scope.team, company_kod: scope.company_kod, _id: mongoose.trusted({ $in: ids })
-    }).select(ROW_FIELDS.join(' ')));
+    }).select(DECISION_READ_FIELDS));
     if (candidates.length !== 2) throw conflict('Η πρόταση δεν είναι πλέον διαθέσιμη. Ανανεώστε τον έλεγχο.');
     const [first, second] = candidates;
     if (String(first.ypokatasthma) !== String(second.ypokatasthma) || String(first.kodikos) !== String(second.kodikos)) throw conflict('Τα στοιχεία της πρότασης έχουν αλλάξει. Ανανεώστε τον έλεγχο.', 'REPO_DECISION_INPUT_CHANGED');
@@ -93,7 +95,7 @@ async function defaultContextLoader({
         team: scope.team, company_kod: scope.company_kod, ypokatasthma: first.ypokatasthma,
         kodikos: first.kodikos,
         hmeromhnia: mongoose.trusted({ $gte: new Date(`${week.start}T00:00:00.000Z`), $lte: new Date(`${week.end}T23:59:59.999Z`) })
-    }).select(ROW_FIELDS.join(' ')).sort({ hmeromhnia: 1 }));
+    }).select(DECISION_READ_FIELDS).sort({ hmeromhnia: 1 }));
     const employeeCandidates = await read(employeeModel.find(finalizedEmployeeFilter({
         team: scope.team,
         company_kod: scope.company_kod,
@@ -218,6 +220,11 @@ function buildCanonicalSnapshot({ scope, context, group }) {
     });
     return {
         snapshot_version: SNAPSHOT_VERSION, proposal_id: group.group_id, group_id: group.group_id,
+        ...(require('./apasxoliseisWeeklyRepoTransferSinglePairService').usesNormalRepoTimeEvidence(context.weekRows) && {
+            time_evidence: context.weekRows.map(row => [dateKey(row.hmeromhnia),
+                crypto.createHash('sha256').update(canonicalSerialize(row.employment_time_result)).digest('hex')])
+                .sort((a, b) => a[0].localeCompare(b[0]))
+        }),
         canonical_group_key: group.group_key, group_type: group.group_type, scenario_code: group.scenario_code,
         proposal_version: group.pair_contract.proposal_version, choice_code: group.pair_contract.choice_code,
         primary_policy_code: group.policy_code, secondary_policy_code: group.secondary_policy_code,

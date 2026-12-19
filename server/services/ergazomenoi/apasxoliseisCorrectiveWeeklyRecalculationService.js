@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { canonicalize, hashCanonical } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { startOfWeekMondayUtc, addDaysUtc, dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { deriveDeferredWeekScope, isDeferredWeekPending } = require('./apasxoliseisEmploymentPeriodScopeService');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 
 function fail(code, message) { const error = new Error(message); error.code = code; error.statusCode = 409; throw error; }
 function patchHistoricalCardFacts(row, command) {
@@ -38,7 +39,7 @@ function recalculateFrozenCorrectiveWeeks({ baselineSnapshot, commands, runAutho
         for (const employee of new Set(commands.map(command => command.employee_kodikos))) {
             const key = `${employee}|${trailingStart}`;
             const hasPeriodRows = (baselineSnapshot.daily_results || []).some(row =>
-                String(row.kodikos) === employee && dateKeyUtc(row.hmeromhnia) >= trailingStart);
+                !isReceivedLoan(row) && String(row.kodikos) === employee && dateKeyUtc(row.hmeromhnia) >= trailingStart);
             const dates = contextRows.filter(row => String(row.kodikos) === employee &&
                 dateKeyUtc(startOfWeekMondayUtc(row.hmeromhnia)) === trailingStart).map(row => dateKeyUtc(row.hmeromhnia));
             if (hasPeriodRows && !affected.has(key) && (typeof runAuthoritativeDailySlice === 'function' ||

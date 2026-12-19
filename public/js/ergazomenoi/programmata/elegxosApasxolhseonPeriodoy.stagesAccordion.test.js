@@ -44,9 +44,9 @@ assert.match(view, /id="employmentReviewStagesAccordion"/);
 assert.equal((view.match(/data-bs-parent="#employmentReviewStagesAccordion"/g) || []).length, 4);
 assert.equal((view.match(/class="accordion-item" data-workflow-stage="STAGE[1-4]"/g) || []).length, 4);
 assert.equal(getDirectStageItems(view).length, 4);
-assert.match(view, /employmentReviewWorkflowSummary/);
 assert.match(view, /id="employmentReviewWorkflowProgress"/);
-assert.match(view, /aria-label="Πρόοδος Ελέγχου Απασχολήσεων"/);
+assert.doesNotMatch(view, /id="employmentReviewWorkflowSummary"/);
+assert.equal((view.match(/data-workflow-stage-header=/g) || []).length, 4);
 assert.match(view, /id="employmentReviewAttentionSummary"/);
 assert.match(view, /STAGE1[\s\S]*weeklyHrStage1Container/);
 assert.match(view, /STAGE2[\s\S]*policyPreviewGroupsContainer/);
@@ -62,10 +62,12 @@ const loadResultsCalls = [];
 const fallbackErrors = [];
 const sandbox = {
     currentWeeklyHrStage2BulkPreview: null,
+    currentDeferredRepoPending: null,
     currentCanonicalLifecyclePayloads: [], weeklyHrStage2BulkSubmitting: false,
     document: { getElementById: (id) => id === 'policyPreviewGroupsContainer'
         ? stage2Container : id === 'employmentReviewStage2Collapse' ? stage2Collapse : null },
     escapeHtml: (value) => String(value ?? ''),
+    weeklyHrDailyClassificationLabel: (_row, daily) => daily.current_apologistiko_classification,
     formatStage1DateKey: (value) => String(value || ''),
     getPolicyPreviewReasonLabel: (value) => String(value || ''),
     policyPreviewReasonLabels: { REPO_RESOLUTION_REQUIRED: 'Απαιτείται επίλυση μεταφοράς ρεπό.' },
@@ -160,54 +162,47 @@ assert.equal(completedLifecycle.current_stage, null);
 assert.equal(completedLifecycle.requires_hr_action, false);
 assert.equal(completedLifecycle.total_pending_count, 0);
 
-const guideStart = source.indexOf('function employmentReviewWaitingReason');
+const guideStart = source.indexOf('function employmentReviewProgressState');
 const guideEnd = source.indexOf('function updateEmploymentReviewWorkflowPresentation');
 assert.notEqual(guideStart, -1);
 assert.notEqual(guideEnd, -1);
 assert.ok(guideEnd > guideStart);
 const classList = () => ({ values: new Set(['d-none']),
     remove(value) { this.values.delete(value); }, add(value) { this.values.add(value); },
-    contains(value) { return this.values.has(value); } });
-const progressElement = { innerHTML: '', classList: classList() };
+    contains(value) { return this.values.has(value); },
+    toggle(value, enabled) { if (enabled) this.values.add(value); else this.values.delete(value); } });
 const attentionElement = { innerHTML: '', classList: classList(),
     setAttribute(name, value) { this[name] = value; } };
 const guideSandbox = {
     currentWeeklyHrStage2BulkPreview: null,
     employmentReviewStageAutoOpenPending: false,
-    workflowStageShortNames: { STAGE1: 'Άδειες', STAGE2: 'Μεταφορά Ρεπό',
-        STAGE3: 'Υπόλοιπες Άδειες', STAGE4: 'Τελικός Έλεγχος' },
     escapeHtml: (value) => String(value ?? '').replaceAll('<', '&lt;'),
     getStage2LifecycleReasonLabel: () => 'Διορθώστε τα στοιχεία του τρέχοντος σταδίου.',
     updateWeeklyHrStage1BulkToolbar: () => {},
-    document: { getElementById: (id) => id === 'employmentReviewWorkflowProgress'
-        ? progressElement : id === 'employmentReviewAttentionSummary' ? attentionElement : null },
+    document: { getElementById: (id) => id === 'employmentReviewAttentionSummary' ? attentionElement : null },
     CSS: { escape: (value) => value }, bootstrap: { Collapse: { getOrCreateInstance: () => ({ show() {} }) } }
 };
-vm.runInNewContext(`${guidanceHelpers}\n${source.slice(guideStart, guideEnd)}
+vm.runInNewContext(`${guidanceHelpers}\n${source.slice(helperStart, source.indexOf('function compareLifecyclePendingItems'))}\n${source.slice(guideStart, guideEnd)}
 this.renderGuide = renderEmploymentReviewWorkflowGuide;
+this.renderHeader = renderEmploymentReviewStageHeader;
 this.attention = employmentReviewAttentionPresentation;
 this.focusStage = focusEmploymentReviewStage;
 this.syncAccordion = syncEmploymentReviewStageAccordionState;
 this.requestAutoOpen = requestEmploymentReviewCurrentStageAutoOpen;
 this.cancelAutoOpen = cancelEmploymentReviewCurrentStageAutoOpen;`, guideSandbox);
 guideSandbox.renderGuide(stage3AfterStage2);
-assert.match(progressElement.innerHTML, /1\. Άδειες/);
-assert.match(progressElement.innerHTML, /2\. Μεταφορά Ρεπό/);
-assert.match(progressElement.innerHTML, /3\. Υπόλοιπες Άδειες/);
-assert.match(progressElement.innerHTML, /4\. Τελικός Έλεγχος/);
-assert.equal((progressElement.innerHTML.match(/is-completed/g) || []).length, 2);
-assert.match(progressElement.innerHTML, /is-current[^>]*aria-current="step"/);
-assert.match(progressElement.innerHTML, /Χρειάζεται η προσοχή σας/);
-assert.doesNotMatch(progressElement.innerHTML, /Χρειάζεται ενέργεια τώρα/);
-assert.match(progressElement.innerHTML, /is-waiting/);
-assert.doesNotMatch(progressElement.innerHTML, /ΚΛΕΙΔΩΜΕΝΟ/);
-assert.match(progressElement.innerHTML,
-    /Αναμονή ολοκλήρωσης του Σταδίου 3 — Υπόλοιπες Άδειες/);
+const renderHeader = (lifecycle, key) => {
+    const header = { innerHTML: '' };
+    guideSandbox.renderHeader(header, { stage: key, ...lifecycle.stages[key] }, lifecycle.current_stage);
+    return header.innerHTML;
+};
+assert.match(renderHeader(stage3AfterStage2, 'STAGE1'), /Χαρακτηρισμός Αδειών.*[\s\S]*ΟΛΟΚΛΗΡΩΘΗΚΕ/);
+assert.match(renderHeader(stage3AfterStage2, 'STAGE3'), /ΠΡΟΣΟΧΗ[\s\S]*26 εκκρεμότητες/);
+assert.match(renderHeader(stage3AfterStage2, 'STAGE4'), /ΑΝΑΜΟΝΗ ΣΤΑΔΙΟΥ 3/);
 assert.match(attentionElement.innerHTML, /Τι χρειάζεται την προσοχή σας/);
 assert.match(attentionElement.innerHTML, /26 ημέρες χρειάζονται τελικό χαρακτηρισμό/);
 assert.match(attentionElement.innerHTML, /Τα προηγούμενα στάδια έχουν ολοκληρωθεί/);
 assert.match(attentionElement.innerHTML, /Προβολή 26 εκκρεμοτήτων/);
-assert.equal(progressElement.classList.contains('d-none'), false);
 assert.equal(attentionElement.classList.contains('d-none'), true);
 assert.equal(attentionElement['aria-hidden'], 'true');
 
@@ -225,14 +220,10 @@ const deferredLifecycle = { current_stage: null, stages: Object.fromEntries(
         open_by_default: false
     }])) };
 guideSandbox.renderGuide(deferredLifecycle);
-const deferredSteps = [...progressElement.innerHTML.matchAll(
-    /<li class="employment-review-progress-step[^>]*>[^]*?<\/li>/g)].map((match) => match[0]);
-assert.equal(deferredSteps.length, 4);
-for (const [index, deferredStep] of deferredSteps.entries()) {
-    assert.match(deferredStep, /is-deferred/);
-    assert.match(deferredStep, /Εξέταση στην επόμενη περίοδο/);
-    assert.doesNotMatch(deferredStep, /Αναμονή προηγούμενου βήματος/);
-    if (index > 0) assert.doesNotMatch(deferredStep, /Αναμονή ολοκλήρωσης του Σταδίου/);
+for (const key of Object.keys(deferredLifecycle.stages)) {
+    const header = renderHeader(deferredLifecycle, key);
+    assert.match(header, /ΕΞΕΤΑΣΗ ΣΤΗΝ ΕΠΟΜΕΝΗ ΠΕΡΙΟΔΟ/);
+    assert.doesNotMatch(header, /ΑΝΑΜΟΝΗ/);
 }
 
 const mayStage3Lifecycle = { current_stage: 'STAGE3', stages: {
@@ -244,20 +235,14 @@ const mayStage3Lifecycle = { current_stage: 'STAGE3', stages: {
         open_by_default: false }
 } };
 guideSandbox.renderGuide(mayStage3Lifecycle);
-const stage4Progress = progressElement.innerHTML.match(
-    /<li class="employment-review-progress-step[^>]*>[^]*?4\. Τελικός Έλεγχος[^]*?<\/li>/
-)?.[0] || '';
-assert.match(stage4Progress, /is-waiting/);
-assert.doesNotMatch(stage4Progress, /is-blocked|Χρειάζεται διόρθωση/);
-assert.match(stage4Progress,
-    /Αναμονή ολοκλήρωσης του Σταδίου 3 — Υπόλοιπες Άδειες/);
-assert.doesNotMatch(stage4Progress, /Εξέταση στην επόμενη περίοδο/);
+const stage4Header = renderHeader(mayStage3Lifecycle, 'STAGE4');
+assert.match(stage4Header, /ΑΝΑΜΟΝΗ ΣΤΑΔΙΟΥ 3/);
+assert.doesNotMatch(stage4Header, /ΜΠΛΟΚΑΡΙΣΜΕΝΟ|Χρειάζεται διόρθωση/);
 const workflowPresentationSource = source.slice(
     source.indexOf('function updateEmploymentReviewWorkflowPresentation'),
     source.indexOf('function renderWeeklyHrStage1BulkToolbar')
 );
-assert.match(workflowPresentationSource,
-    /stage\.stage === 'STAGE4' \? 'ΑΝΑΜΟΝΗ'/);
+assert.match(workflowPresentationSource, /renderEmploymentReviewStageHeader\(header, stage, lifecycle.current_stage\)/);
 assert.match(workflowPresentationSource,
     /previewNotice\?\.classList\.toggle\('d-none', presentationStatus !== 'LOCKED'\)/);
 assert.doesNotMatch(workflowPresentationSource,
@@ -285,8 +270,7 @@ const blockedLifecycle = { current_stage: 'STAGE2', stages: {
     STAGE4: { presentation_status: 'LOCKED', business_status: 'OPEN' }
 } };
 guideSandbox.renderGuide(blockedLifecycle);
-assert.match(progressElement.innerHTML, /is-blocked/);
-assert.match(progressElement.innerHTML, /Χρειάζεται διόρθωση/);
+assert.match(renderHeader(blockedLifecycle, 'STAGE2'), /ΜΠΛΟΚΑΡΙΣΜΕΝΟ[\s\S]*Χρειάζεται διόρθωση/);
 assert.match(attentionElement.innerHTML, /Διορθώστε τα στοιχεία του τρέχοντος σταδίου/);
 
 const accordionCalls = Object.fromEntries(['STAGE1', 'STAGE2', 'STAGE3', 'STAGE4']
@@ -388,11 +372,9 @@ assert.deepEqual(Array.from(unsortedStage3.stages.STAGE3.pending_items, (item) =
     ['2026-06-03', '2026-06-09', '2026-06-10', '2026-06-22']);
 assert.match(source, /button\.disabled = stageViewLocked/);
 assert.match(source, /aria-disabled[\s\S]{0,100}stageViewLocked/);
-assert.match(source, /ΧΡΕΙΑΖΕΤΑΙ Η ΠΡΟΣΟΧΗ ΣΑΣ/);
 assert.match(source, /ΟΛΟΚΛΗΡΩΘΗΚΕ/);
 assert.doesNotMatch(source, /ΔΕΝ ΑΠΑΙΤΕΙΤΑΙ ΕΝΕΡΓΕΙΑ ΑΠΟ ΤΟ HR/);
 assert.doesNotMatch(source, /Χρειάζεται ενέργεια τώρα/);
-assert.match(source, /employmentReviewWaitingReason\(stage\.stage\)/);
 const firstSearchStart = source.indexOf('async function loadResults(');
 const firstSearchEnd = source.indexOf('function pairNo(', firstSearchStart);
 assert.notEqual(firstSearchStart, -1);
@@ -413,10 +395,13 @@ assert.ok(successfulReturnAt > finalPresentationAt,
     'η πρώτη Αναζήτηση ολοκληρώνει την παρουσίαση πριν επιλυθεί το promise της');
 assert.ok(loaderEndAt > successfulReturnAt,
     'ο loader κλείνει στο finally μετά την τελική παρουσίαση');
-assert.doesNotMatch(firstSearchSource, /loadPreparedWeeklyHrStage1|focusEmploymentReviewStage|\.click\s*\(/);
+assert.match(firstSearchSource, /if \(stage1Action\) await loadPreparedWeeklyHrStage1\(\)/);
+assert.doesNotMatch(firstSearchSource.replace('if (stage1Action) await loadPreparedWeeklyHrStage1()', ''),
+    /loadPreparedWeeklyHrStage1|focusEmploymentReviewStage|\.click\s*\(/);
 assert.equal((firstSearchSource.match(/\bloadResults\s*\(/g) || []).length, 1,
     'η πρώτη Αναζήτηση δεν εξαρτάται από δεύτερη loadResults');
-assert.equal((firstSearchSource.match(/fetch\(`\/api\/prodhlomena-oraria\/review\?/g) || []).length, 1,
+assert.equal((firstSearchSource.slice(firstSearchSource.indexOf('const reviewResponsePromise'))
+    .match(/fetch\(`\/api\/prodhlomena-oraria\/review\?/g) || []).length, 1,
     'η διόρθωση δεν επαναλαμβάνει το κύριο αίτημα Αναζήτησης');
 assert.match(source, /renderWeeklyHrStage3\(lifecycle\);\s*syncEmploymentReviewStageAccordionState\(lifecycle\)/);
 const accordionClickSource = source.slice(source.indexOf("document.addEventListener('click', (event) =>"),
@@ -428,19 +413,18 @@ assert.match(accordionClickSource,
 const searchBindingSource = source.slice(source.indexOf("document.getElementById('searchBtn')"),
     source.indexOf('window.EmploymentReviewHrTest'));
 assert.match(searchBindingSource,
-    /requestEmploymentReviewCurrentStageAutoOpen\(\)[\s\S]*await loadResults\(\)[\s\S]*finally[\s\S]*cancelEmploymentReviewCurrentStageAutoOpen\(\)/);
+    /requestEmploymentReviewCurrentStageAutoOpen\(\)[\s\S]*await loadResults\(\{ employeePage: 1 \}\)[\s\S]*finally[\s\S]*cancelEmploymentReviewCurrentStageAutoOpen\(\)/);
 const workflowUpdateSource = source.match(
     /function updateEmploymentReviewWorkflowPresentation\(\) \{[\s\S]*?\n}/
 )?.[0] || '';
-assert.match(workflowUpdateSource, /summary\.replaceChildren\(\)/);
-assert.match(workflowUpdateSource, /summary\.classList\.add\('d-none'\)/);
-assert.doesNotMatch(workflowUpdateSource, /summary\.innerHTML|Τρέχον Στάδιο:|Απαιτείται HR ενέργεια:/);
+assert.match(workflowUpdateSource, /employmentReviewWorkflowProgress'\)\?\.classList\.add\('d-none'\)/);
+assert.doesNotMatch(workflowUpdateSource, /Τρέχον Στάδιο:|Απαιτείται HR ενέργεια:/);
 assert.match(source, /ACTIVE:\s*'text-bg-warning'/);
 assert.match(source, /weekly-hr-stage3-resolve[^>]*[\s\S]{0,180}Προεπισκόπηση απόφασης/);
 
 const rendered = sandbox.renderWeeklyHrStage2LifecycleFallback(lifecycle);
 assert.equal(rendered, true);
-assert.match(stage2Container.innerHTML, /Περιπτώσεις που χρειάζονται έλεγχο/);
+assert.match(stage2Container.innerHTML, /Εκκρεμότητες Μεταφοράς Ρεπό/);
 assert.match(stage2Container.innerHTML, /0004/);
 assert.match(stage2Container.innerHTML, /Απαιτείται επίλυση μεταφοράς ρεπό\./);
 assert.doesNotMatch(stage2Container.innerHTML, /REPO_RESOLUTION_REQUIRED/);
@@ -459,7 +443,7 @@ sandbox.currentWeeklyHrStage2BulkPreview = null;
 assert.equal(sandbox.renderWeeklyHrStage2LifecycleFallback({ stages: { STAGE2: {
     business_status: 'COMPLETED', pending_count: 0, pending_items: []
 } } }), true);
-assert.match(stage2Container.innerHTML, /Προεπισκόπηση μαζικής ενημέρωσης/);
+assert.match(stage2Container.innerHTML, /Δεν υπάρχουν εκκρεμείς μεταφορές ρεπό/);
 assert.doesNotMatch(stage2Container.innerHTML, /Προτάσεις Μεταφοράς Ρεπό/);
 assert.doesNotMatch(stage2Container.innerHTML, /Μεταφορές ρεπό προς απόφαση/);
 
@@ -514,9 +498,10 @@ stage2Container.querySelectorAll = (selector) =>
     selector === '.employment-review-stage2-proposal' ? [structuredArticle] : [];
 sandbox.currentWeeklyHrStage2BulkPreview = null;
 assert.equal(sandbox.renderWeeklyHrStage2LifecycleFallback(structuredLifecycle), true);
-assert.match(stage2Container.innerHTML, /<td>0029<\/td>/);
-assert.match(stage2Container.innerHTML, />Έλεγχος<\/button>/);
-assert.doesNotMatch(stage2Container.innerHTML, /employment-review-stage2-proposal/);
+assert.match(stage2Container.innerHTML, /employment-review-stage2-proposal/);
+assert.match(stage2Container.innerHTML, /14:07–22:37/);
+assert.match(stage2Container.innerHTML, />Αποδοχή πρότασης<\/button>/);
+assert.match(stage2Container.innerHTML, />Δεν ισχύει<\/button>/);
 const authoritativePendingHtml = stage2Container.innerHTML;
 stage2Collapse.className = 'accordion-collapse collapse show';
 stage2Collapse.className = 'accordion-collapse collapse';

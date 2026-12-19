@@ -44,7 +44,7 @@ test('C: real Chromium renders interim review and hides monthly actions at each 
     await page.addScriptTag({ path: path.join(root, 'node_modules/jquery/dist/jquery.js') });
     await page.addScriptTag({ path: path.join(root, 'public/js/bootstrap.bundle.min.js') });
     await page.addScriptTag({ path: path.join(root, 'node_modules/sweetalert2/dist/sweetalert2.all.js') });
-    for (const source of ['employmentReviewGuidance', 'employmentReviewGuidanceUi', 'employmentReviewNumbers',
+    for (const source of ['employmentReviewGuidance', 'employmentReviewGuidanceUi', 'employmentReviewNumbers', 'employmentTimeReadProjection',
         'accountingControlResult',
         'elegxosApasxolhseonPeriodoy']) {
         await page.addScriptTag({ path: path.join(root, 'public/js/ergazomenoi/programmata', source + '.js') });
@@ -55,7 +55,9 @@ test('C: real Chromium renders interim review and hides monthly actions at each 
         window.fetch = async (url, options) => {
             requests.push({ url: String(url), body: options?.body });
             let body = data;
-            if (url.startsWith('/api/prodhlomena-oraria/review/interim-repo-transfer')) {
+            if (url.includes('interim_indicator=true')) {
+                body = { success: true, scope: data.period_control.scope, status: 'OPEN', interim_eligible: true };
+            } else if (url.startsWith('/api/prodhlomena-oraria/review/interim-repo-transfer')) {
                 body = { success: true, source: '2026-12-12', target: '2026-12-10', fingerprint: 'synthetic-pair' };
             } else if (url.startsWith('/api/prodhlomena-oraria/review/canonical-decisions/current')) {
                 body = { success: true, scope: { employee_kodikos: '001', ypokatasthma: '0000',
@@ -75,11 +77,12 @@ test('C: real Chromium renders interim review and hides monthly actions at each 
         return { success, requests, effectiveLimit: currentEmployeeGroupParams?.get('employee_limit') };
     }, payload);
     assert.ok(result.success, errors.join('\n'));
-    assert.equal(result.requests[0].url,
+    assert.equal(result.requests.find(request => request.url.includes('calculation_mode=INTERIM')).url,
         '/api/prodhlomena-oraria/review?apo_hmeromhnia=2026-12-01&eos_hmeromhnia=2026-12-14&ypokatasthma=0000&kodikos=&page=1&limit=5000&employee_limit=auto&employee_page=1&calculation_mode=INTERIM');
     assert.equal(result.effectiveLimit, '50');
     assert.equal(await page.locator('#employmentEmployeeLimit').inputValue(), 'auto');
-    assert.equal(await page.locator('#employmentEmployeeLimit option:checked').innerText(), 'Αυτόματα (50)');
+    assert.equal(await page.locator('#employmentEmployeeLimit option:checked').innerText(), 'Αυτόμ.');
+    assert.match(await page.locator('#employmentEmployeeLimit').getAttribute('title'), /Αυτόματο όριο: 50/);
     assert.equal(await page.locator('#resultsTable .employee-detail-row').count(), 2);
     for (const [width, height] of sizes) for (const open of [true, false]) {
         await page.setViewportSize({ width, height });
@@ -97,7 +100,7 @@ test('C: real Chromium renders interim review and hides monthly actions at each 
             node.offsetHeight > 0 && node.scrollWidth <= node.clientWidth + 2), `${width} × ${height}, sidebar ${open}`);
         assert.equal(await page.locator('#finalizeEmploymentPeriodBtn').isVisible(), false);
         assert.equal(await page.locator('#submitFinalWTODayilyABtn').isVisible(), false);
-        assert.equal(await page.locator('#employmentReviewWorkflowProgress').isVisible(), false);
+        assert.equal(await page.locator('#employmentReviewWorkflowProgress').count(), 0);
         assert.equal(await page.locator('#recalculateInterimEmploymentBtn').isVisible(), true);
     }
     await page.locator('.employee-group-row').click();

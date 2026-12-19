@@ -39,6 +39,34 @@ const DAILY_NUMBER_FIELDS = Object.freeze([
     ['ores_paranomhs_yperorias_argion_apologistika', 'Παράνομη υπερωρία αργίας'],
     ['ores_paranomhs_yperorias_argion_nyxtas_apologistika', 'Παράνομη υπερωρία αργίας και νύχτας']
 ]);
+const storedTime = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+const storedMetricNames = ['Πραγματικές', 'Πληρωτέες', 'Αναγνωρισμένες', 'Νύχτα', 'Αργία / Κυριακή', 'Πρόσθετη',
+    'Έκτη ημέρα', 'Έβδομη ημέρα', 'Εκκρεμότητα ταξινόμησης', 'Εκκρεμότητα νομιμότητας'];
+const exactColumns = [...storedTime.columns.map(({ field, label }) => ({ field, label })),
+    ...storedTime.metrics.map((field, index) => ({ field, label: storedMetricNames[index] }))];
+function exactEmploymentExportRows(report) {
+    const rows = [], subtotal = new Map();
+    for (const row of report.daily) {
+        const versioned = storedTime.read(row.source);
+        if (!versioned) continue;
+        const add = (period, key) => {
+            const id = JSON.stringify([row.branch, row.employeeCode, period, key]);
+            let entry = subtotal.get(id);
+            if (!entry) {
+                entry = { period, key, employee: row.employeeCode, branch: row.branch };
+                subtotal.set(id, entry);
+            }
+            entry.time = storedTime.accumulate(entry.time, versioned);
+        };
+        rows.push({ period: 'Ημέρα', key: row.date, employee: row.employeeCode, branch: row.branch, time: versioned });
+        add('Εβδομάδα από', storedTime.weekStart(row.date));
+        add('Μήνας', row.date.slice(0, 7));
+    }
+    return [...rows, ...subtotal.values()].map(({ time, ...entry }) => ({
+        ...entry, ...time.byField, ...Object.fromEntries(storedTime.metrics.map(field => [field, time[field]]))
+    }));
+}
+
 const TOTAL_NUMBER_FIELDS = Object.freeze([
     ['ores_ergasias_apologistika', 'Πληρωτέες ώρες'],
     ['ores_pragmatikhs_ergasias_apologistika', 'Πραγματική εργασία'],
@@ -190,6 +218,11 @@ function declaredDailyCategory(row = {}) {
     return category || (row.repo === true ? 'ΑΝ' : '');
 }
 function authoritativeDailyState(row, lifecycle, rowDate, stage2DailyResolutionsByDate = new Map()) {
+    if (row.employment_loan_received === true) {
+        return { classification: row.repo_apologistika === true ? 'ΑΝ' : text(row.kathgoria_ergasias_apologistika),
+            repo: row.repo_apologistika === true, apologistikoBook: row.apologistiko_biblio === true,
+            source: 'EMPLOYMENT_LOAN_RECEIPT' };
+    }
     const canonicalPositive = row.adeia_apologistika === true ||
         row.astheneia_apologistika === true || row.apousia_apologistika === true;
     const resolution = canonicalPositive ? null :
@@ -246,17 +279,26 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
         auditsByWeek.get(key).push(audit);
     });
     const daily = rows.map((row) => {
+        const received = row.employment_loan_received === true;
         const historyPending = reviewNumbers.historyPending(row);
         const periodFinalized = row.period_finalized === true || metadata.periodStatus === 'FINALIZED';
         const exactValues = Object.fromEntries(DAILY_NUMBER_FIELDS.map(([field]) =>
             [field, reviewNumbers.dailyNumber(row, field)]));
+        const timeResult = row.historical_v2_pending && row.employment_time_result;
+        if (timeResult) {
+            exactValues.ores_ergasias_apologistika = Number.isSafeInteger(timeResult.payableSeconds)
+                ? timeResult.payableSeconds / 3600 : null;
+            exactValues.ores_pragmatikhs_ergasias_apologistika = Number.isSafeInteger(timeResult.actualSeconds)
+                ? timeResult.actualSeconds / 3600 : null;
+            exactValues.ores_apoysias_apologistika = null;
+        }
         const values = Object.fromEntries(Object.entries(exactValues).map(([field, value]) => [field, number(value)]));
         const week = getMondaySundayWeekRange(dateKeyUtc(row.hmeromhnia));
         const key = stateKey(row);
         const state = states.get(key);
-        const lifecycle = lifecycleByWeek.get(key) || {};
+        const lifecycle = received ? {} : lifecycleByWeek.get(key) || {};
         const lifecycleFinalAnalysis = lifecycleStage(lifecycle, 'stage4').final_weekly_analysis || {};
-        const finalAnalysis = lifecycleByWeek.has(key)
+        const finalAnalysis = received || lifecycleByWeek.has(key)
             ? lifecycleFinalAnalysis
             : finalWeeklyAnalysisByWeek.get(key) || {};
         const rowDate = dateKeyUtc(row.hmeromhnia);
@@ -273,6 +315,15 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
             ? reviewNumbers.numberOrNull(finalAnalysis.seventhDay?.actualWorkHours) ??
                 reviewNumbers.classificationHours(row, 'seventh')
             : reviewNumbers.classificationHours(row, 'seventh');
+        const receivedSixthHours = received ? reviewNumbers.numberOrNull(row.sixth_day_hours) : null;
+        const receivedSeventhHours = received ? reviewNumbers.numberOrNull(row.seventh_day_hours) : null;
+        const frozenTime = periodFinalized ? storedTime.read(row) : null;
+        const exactSeventh = frozenTime?.result.coverage === 'CERTIFIED' ? frozenTime.seventh : null;
+        const finalizedSeventhHours = periodFinalized ? (exactSeventh == null ? null : exactSeventh / 3600) ??
+            reviewNumbers.classificationHours(row, 'seventh') ??
+            (seventhFromFinalAnalysis ? provisionalSeventhHours ??
+                reviewNumbers.numberOrNull(finalAnalysis.seventhDay?.illegalOvertimeHours) : null) ??
+            (seventh ? reviewNumbers.numberOrNull(row.policy?.seventhDayHours) : null) ?? 0 : null;
         const premium = sixthFromFinalAnalysis ? finalAnalysis.sixthDay?.premiumRate
             : sixth ? row.policy?.sixthDayRate : null;
         const noActionPossibleLeave = (lifecycle.requires_hr_action === false ||
@@ -313,22 +364,22 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
                 number(row.ores_argion_ergasia_apologistika) > 0 ||
                 number(row.ores_argias_pistomenes_apologistika) > 0,
             historyPending, periodFinalized,
-            resultStatus: periodFinalized
+            resultStatus: received ? 'Κλειδωμένη παραλαβή' : periodFinalized
                 ? (historyPending ? 'Οριστικοποιημένο · εκκρεμεί τεκμηρίωση Ιστορικού' : 'Οριστικοποιημένο')
                 : historyPending ? 'Προσωρινά αποτελέσματα · εκκρεμεί τεκμηρίωση Ιστορικού' : '',
             allResultsDocumented: !historyPending && Object.values(values).every(value => value !== null),
             unavailableFields: Object.keys(values).filter(field => values[field] === null),
             validity: { ...Object.fromEntries(DAILY_NUMBER_FIELDS.map(([field]) => [field, reviewNumbers.validity(row, field)])),
-                ...(historyPending && row.is_locked !== true ? {
+                ...(historyPending && row.is_locked !== true && !periodFinalized ? {
                     seventhDayHours: provisionalSeventhHours === null ? 'UNAVAILABLE' : 'PROVISIONAL'
                 } : {}) },
             values, exactValues,
-            sixthDay: historyPending && row.is_locked !== true ? (reviewNumbers.classificationHours(row, 'sixth') === null ? null : reviewNumbers.classificationHours(row, 'sixth') > 0) : sixth, sixthDayRate: premium === null || premium === undefined ? null : number(premium),
-            sixthDayHours: historyPending && row.is_locked !== true ? reviewNumbers.classificationHours(row, 'sixth') : sixthFromFinalAnalysis
+            sixthDay: received ? receivedSixthHours > 0 : historyPending && row.is_locked !== true ? (reviewNumbers.classificationHours(row, 'sixth') === null ? null : reviewNumbers.classificationHours(row, 'sixth') > 0) : sixth, sixthDayRate: premium === null || premium === undefined ? null : number(premium),
+            sixthDayHours: received ? receivedSixthHours : historyPending && row.is_locked !== true ? reviewNumbers.classificationHours(row, 'sixth') : sixthFromFinalAnalysis
                 ? number(finalAnalysis.sixthDay?.sixthDayHours)
                 : sixth ? number(row.policy?.sixthDayHours) : 0,
-            seventhDay: historyPending && row.is_locked !== true ? (provisionalSeventhHours === null ? null : provisionalSeventhHours > 0) : seventh,
-            seventhDayHours: historyPending && row.is_locked !== true ? provisionalSeventhHours : seventhFromFinalAnalysis
+            seventhDay: periodFinalized ? finalizedSeventhHours > 0 : received ? receivedSeventhHours > 0 : historyPending && row.is_locked !== true ? (provisionalSeventhHours === null ? null : provisionalSeventhHours > 0) : seventh,
+            seventhDayHours: periodFinalized ? finalizedSeventhHours : received ? receivedSeventhHours : historyPending && row.is_locked !== true ? provisionalSeventhHours : seventhFromFinalAnalysis
                 ? number(finalAnalysis.seventhDay?.illegalOvertimeHours ??
                     finalAnalysis.seventhDay?.actualWorkHours)
                 : seventh ? number(row.policy?.seventhDayHours ??
@@ -354,7 +405,7 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
                 riskAcknowledged: resolution.risk_acknowledged
             } : null,
             stageStatuses: Object.fromEntries(['STAGE1', 'STAGE2', 'STAGE3', 'STAGE4'].map((stage) =>
-                [stage, statusLabel(stageValue(state, stage)?.status)]))
+                [stage, statusLabel(received ? (stage === 'STAGE4' ? 'LOCKED' : 'COMPLETED') : stageValue(state, stage)?.status)]))
         };
     }).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode, 'el', { numeric: true }) || a.date.localeCompare(b.date));
     const weeklyMap = new Map();
@@ -365,8 +416,9 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
     });
     const weekly = [...weeklyMap.entries()].map(([key, weekRows]) => {
         const [employeeCode, weekStart] = key.split('|');
-        const state = states.get(key) || {};
-        const lifecycle = lifecycleByWeek.get(key) || {};
+        const receivedWeek = weekRows.every(row => row.source.employment_loan_received === true);
+        const state = receivedWeek ? {} : states.get(key) || {};
+        const lifecycle = receivedWeek ? {} : lifecycleByWeek.get(key) || {};
         const stage1Lifecycle = lifecycleStage(lifecycle, 'stage1');
         const stage2Lifecycle = lifecycleStage(lifecycle, 'stage2');
         const stage3Lifecycle = lifecycleStage(lifecycle, 'stage3');
@@ -376,7 +428,7 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
         const sixth = weekRows.find((row) => row.sixthDay) || null;
         const seventh = weekRows.find((row) => row.seventhDay) || null;
         const dates = weekRows.map((row) => row.date).sort();
-        const stage1Decisions = weekRows.map((row) => ({ date: row.date,
+        const stage1Decisions = weekRows.filter(row => row.source.employment_loan_received !== true).map((row) => ({ date: row.date,
             initial: text(row.source.kathgoria_ergasias_original || row.source.kathgoria_ergasias),
             result: row.classification || 'Χωρίς τελικό χαρακτηρισμό',
             source: row.source.hr_declared_leave === true || row.leave || row.sickness || row.absence ? 'HR' : 'Αυτόματα',
@@ -431,8 +483,9 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
             sundays: weekRows.filter((row) => row.sunday).length,
             holidays: weekRows.filter((row) => row.holiday).length,
             severeReasons: (finalAnalysis.reasons || []).map(violationLabel),
-            status: statusLabel(stage4Lifecycle.presentation_status || stage4Lifecycle.business_status ||
-                state.final_stage?.status || state.stage3?.status || state.stage2?.status || state.stage1?.status),
+            status: statusLabel(receivedWeek ? 'LOCKED' : stage4Lifecycle.presentation_status ||
+                stage4Lifecycle.business_status || state.final_stage?.status || state.stage3?.status ||
+                state.stage2?.status || state.stage1?.status),
             pendingCount: Number(lifecycle.total_pending_count || 0),
             pendingIdentities: ['stage1', 'stage2', 'stage3', 'stage4'].flatMap((stageName) => {
                 const stage = lifecycleStage(lifecycle, stageName);
@@ -446,7 +499,9 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
             stages: ['STAGE1', 'STAGE2', 'STAGE3', 'STAGE4'].map((stage) => {
                 const value = stageValue(state, stage) || {};
                 const projected = lifecycleStage(lifecycle, stage);
-                return { stage, status: statusLabel(projected.presentation_status || projected.business_status || value.status), date: value.completed_at || null,
+                const status = receivedWeek ? weekRows[0].stageStatuses[stage] :
+                    statusLabel(projected.presentation_status || projected.business_status || value.status);
+                return { stage, status, date: value.completed_at || null,
                     source: value.completed_by_user_id ? 'HR' : 'Αυτόματα', reason: text(value.reason_or_notes),
                     version: Number(value.version || 0), fingerprint: text(value.completion_fingerprint) };
             }), audits: auditsByWeek.get(key) || [] };
@@ -872,6 +927,12 @@ function buildEmploymentReviewWorkbook(report) {
             stage.fingerprint
         ]))
     ].map(([label, value]) => ({ label, value: value ?? '' })));
+    const exactRows = exactEmploymentExportRows(report);
+    if (exactRows.length) addSheet(workbook, 'ΑΚΡΙΒΕΙΑ ΧΡΟΝΟΥ', [
+        { header: 'Εύρος', key: 'period', width: 18 }, { header: 'Ημερομηνία', key: 'key', width: 16 },
+        { header: 'Εγκατάσταση', key: 'branch', width: 16 }, { header: 'Κωδικός', key: 'employee', width: 12 },
+        ...exactColumns.map(({ field, label }) => ({ header: label + ' (δευτ.)', key: field, width: 26 }))
+    ], exactRows);
     workbook.views = [{ activeTab: 1, firstSheet: 1, visibility: 'visible' }];
     workbook.getWorksheet('ΣΥΝΟΨΗ').state = 'hidden';
     enforceWorkbookFont(workbook);
@@ -1523,6 +1584,20 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
             writeDossierWeekNarratives(doc, employee, fonts);
         });
         writePeriodSummary(doc, report, fonts);
+    }
+    const exactRows = exactEmploymentExportRows(report);
+    if (exactRows.length) {
+        doc.addPage();
+        const header = () => writeHeader(doc, report, fonts, 'Ακρίβεια καταγεγραμμένου χρόνου');
+        header();
+        for (const row of exactRows) {
+            const items = exactColumns.map(({ field, label }) => label + ' ' + storedTime.display(row[field]));
+            ensureSpace(doc, 83, header);
+            doc.font(fonts.bold).fontSize(8).fillColor('#222222')
+                .text(`${row.period} ${row.key} · ${row.branch} · ${row.employee}`);
+            doc.font(fonts.regular).fontSize(6.5).text(items.join(' · '));
+            doc.moveDown(0.45);
+        }
     }
     addSimplePdfFooters(doc, fonts);
     return doc;

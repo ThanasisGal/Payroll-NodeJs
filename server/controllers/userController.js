@@ -41,6 +41,7 @@ const { ErgazomenoiModel } = require('../models/ergazomenoi');
 const {
     hasLendingSideBorrowedEmployees
 } = require('../services/ergazomenoi/erganiImportedEmployeeScopeService');
+const { hasEmploymentLoanTransferAccess } = require('../services/ergazomenoi/employmentLoanTransferService');
 
 const APP_ORIGIN =
     process.env.NODE_ENV === 'production'
@@ -1445,7 +1446,24 @@ class userController {
             userController.fetchBorrowedTransferAvailability(req.session)
         ]);
 
-        res.json({ permissions, availability: { borrowedEmployeeTransfers } });
+        const availability = { borrowedEmployeeTransfers: borrowedEmployeeTransfers === true };
+        const loanPermission = permissions.EmploymentLoanTransfer;
+        if (loanPermission?.read === true || loanPermission?.admin === true) {
+            try {
+                const sessionTeam = String(req.session.userTeam || '').trim();
+                const team = normalizeRequiredUserTeam(sessionTeam);
+                availability.employmentLoanTransfer = await hasEmploymentLoanTransferAccess({
+                    team,
+                    company: String(req.session.companyInUse || '').trim(),
+                    user: String(req.session.userId)
+                }, req.session, team === sessionTeam ? borrowedEmployeeTransfers : undefined);
+            } catch (error) {
+                logger.error(error);
+                availability.employmentLoanTransfer = false;
+            }
+        }
+
+        res.json({ permissions, availability });
     };
 
     static async fetchBorrowedTransferAvailability(session = {}) {
@@ -1457,7 +1475,7 @@ class userController {
             });
         } catch (error) {
             logger.error(error);
-            return false;
+            return null;
         }
     }
 

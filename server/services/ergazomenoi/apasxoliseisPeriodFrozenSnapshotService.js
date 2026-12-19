@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { mongo: { BSON } } = require('mongoose');
 const T = require('../../utils/ergazomenoi/employmentProfileTemporal');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 
 const SNAPSHOT_SCHEMA_VERSION = 'employment-period-frozen:v3';
 const DEFAULT_SOURCE_VERSION = 'employment-calculation:v2';
@@ -26,6 +27,7 @@ const DAILY_FIELDS = Object.freeze([
     'repo_apologistika', 'adeia_apologistika', 'kathgoria_adeias_apologistika', 'astheneia_apologistika',
     'apo_ora_01_apologistika', 'eos_ora_01_apologistika', 'apo_ora_02_apologistika',
     'eos_ora_02_apologistika', 'apo_ora_03_apologistika', 'eos_ora_03_apologistika',
+    'apo_ora_yperories', 'eos_ora_yperories',
     'cards_apo_ora_01', 'cards_eos_ora_01', 'cards_apo_ora_02', 'cards_eos_ora_02',
     'cards_apo_ora_03', 'cards_eos_ora_03', 'cards_ores_ergasias',
     'orphan_card_resolution',
@@ -39,10 +41,12 @@ const DAILY_FIELDS = Object.freeze([
     'ores_yperergasias_nyxtas_apologistika', 'ores_yperergasias_argion_apologistika',
     'ores_yperergasias_argion_nyxtas_apologistika', 'ores_nominhs_yperorias_apologistika',
     'ores_nominhs_yperorias_nyxtas_apologistika', 'ores_nominhs_yperorias_argion_apologistika',
+    'ores_eidika_egkekrimenhs_yperorias_apologistika', 'ores_eidika_egkekrimenhs_yperorias_nyxtas_apologistika',
+    'ores_eidika_egkekrimenhs_yperorias_argion_apologistika', 'ores_eidika_egkekrimenhs_yperorias_argion_nyxtas_apologistika',
     'ores_nominhs_yperorias_argion_nyxtas_apologistika', 'ores_paranomhs_yperorias_apologistika',
     'ores_paranomhs_yperorias_nyxtas_apologistika', 'ores_paranomhs_yperorias_argion_apologistika',
     'ores_paranomhs_yperorias_argion_nyxtas_apologistika', 'kyriakes_apologistika',
-    'compensation_breakdown_apologistika', 'effective_is_full_time', 'effective_kathestos_apasxolhshs',
+    'compensation_breakdown_apologistika', 'employment_time_result', 'effective_is_full_time', 'effective_kathestos_apasxolhshs',
     'effective_typos_apasxolhshs', 'effective_typos_ebdomadas', 'effective_weekly_workdays',
     'effective_weekly_hours', 'effective_daily_hours', 'effective_profile_source',
     'effective_profile_date', 'effective_profile_istoriko_id', 'effective_profile_resolved',
@@ -173,6 +177,8 @@ function pick(source = {}, fields = []) {
         .map((field) => [field, source[field]])));
 }
 function pickDaily(row) {
+    // The finalization loader projects certified facts and receipt provenance for these days.
+    if (isReceivedLoan(row)) return canonicalize(row);
     // Inactive defaults must not change existing frozen projections/fingerprints.
     const fields = row.egkekrimenh_oroadeia_apologistika === true
         ? DAILY_FIELDS : DAILY_FIELDS.filter(field => !APPROVED_LEAVE_FIELDS.includes(field));
@@ -197,9 +203,13 @@ function buildEmploymentPeriodFrozenSnapshot(input = {}) {
         return projectedRows.get(row);
     };
     const dailyResults = (input.dailyResults || []).map(projectDaily).sort(frozenRowOrder);
+    const recipients = new Map(dailyResults.filter(isReceivedLoan).map(row => [String(row.kodikos), row.employee_id]));
     const employeesByCode = new Map((input.employees || []).map((employee) => [String(employee.kodikos || ''), pickProfile(employee, EMPLOYEE_FIELDS)]));
     const employees = [...new Set(dailyResults.map((row) => String(row.kodikos || '')).filter(Boolean))]
-        .sort().map((kodikos) => employeesByCode.get(kodikos) || { kodikos });
+        .sort().map((kodikos) => {
+            const employee = employeesByCode.get(kodikos) || { kodikos };
+            return recipients.has(kodikos) ? orderedFields({ ...employee, _id: recipients.get(kodikos) }) : employee;
+        });
     const snapshot = orderedFields({
         snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
         source_calculation_version: String(input.sourceCalculationVersion || DEFAULT_SOURCE_VERSION),
@@ -207,9 +217,14 @@ function buildEmploymentPeriodFrozenSnapshot(input = {}) {
             ? {calculation_semantics_versions: [...new Set(input.dailyResults.map(row =>
                 row.compensation_breakdown_apologistika?.calculation_semantics_version || 'LEGACY_UNRECORDED'))].sort()} : {}),
         scope,
+        ...(input.normalResultCertificate && {
+            normal_result_certification: canonicalize(input.normalResultCertificate),
+            weekly_time_settlements: canonicalize(input.weeklyTimeSettlements || [])
+        }),
         employees,
         weekly_calculation_context: orderedFields({
-            rows: (input.weeklyDailyResults || input.dailyResults || []).map(projectDaily).sort(frozenRowOrder),
+            rows: (input.weeklyDailyResults || input.dailyResults || []).filter(row => !isReceivedLoan(row))
+                .map(projectDaily).sort(frozenRowOrder),
             profile_history: sorted((input.profileHistory || []).map((row) => pickProfile(row, HISTORY_FIELDS, true)),
                 (row) => `${row.kodikos}|${row.hmeromhnia_isxyos_oron_ergasias_apo || ''}|${row._id}`),
             calendar_facts: sorted((input.calendarFacts || []).map(canonicalize),

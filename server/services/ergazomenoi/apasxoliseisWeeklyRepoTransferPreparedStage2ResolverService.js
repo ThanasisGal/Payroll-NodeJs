@@ -2,7 +2,7 @@
 
 const { buildWeeklyRepoTransferAtomicPageProjection } = require(
     './apasxoliseisWeeklyRepoTransferAtomicPageProjectionService');
-const { buildCanonicalSnapshot, fingerprintSnapshot } = require(
+const { buildCanonicalSnapshot, fingerprintSnapshot, reconstructWeeklyRepoTransferDecision } = require(
     './apasxoliseisWeeklyRepoTransferDecisionReconstructionService');
 const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 
@@ -172,6 +172,28 @@ function resolveWeeklyRepoTransferDecisionFromPreparedWeek({ weeklyInput, scope 
         history, history_count: history.length } };
 }
 
+async function resolveWeeklyRepoTransferWithRecordedDecision(options, {
+    reconstruct = reconstructWeeklyRepoTransferDecision
+} = {}) {
+    const prepared = resolveWeeklyRepoTransferDecisionFromPreparedWeek(options);
+    const record = prepared.record;
+    if (!record?.history_count || record.current_decision || record.current_execution) return prepared;
+
+    // Search rows carry projected terms. A recorded approval is evaluated using
+    // the same inputs and SHA-256 contract as the command that wrote it.
+    let authoritative;
+    try {
+        authoritative = await reconstruct({ scope: options.scope, command: record.current_proposal.command });
+    } catch (error) {
+        require('../../utils/employmentReviewPerformance').emit('stage2_approval_recheck', {
+            code: error?.code || 'REPO_DECISION_RECHECK_FAILED' });
+        return prepared;
+    }
+    return resolveWeeklyRepoTransferDecisionFromPreparedWeek({ ...options,
+        canonicalSnapshotBuilder: () => authoritative.snapshot,
+        snapshotFingerprintBuilder: () => authoritative.fingerprint });
+}
+
 function buildAppliedOnlyWeeklyRepoTransferDecisionRecords({ decisions = [], executions = [],
     currentProposalIds = new Set(), employeeByCode = new Map(), applyProtection = {} } = {}) {
     const executionByDecisionId = new Map(executions.map((execution) =>
@@ -208,5 +230,6 @@ function resolveWeeklyRepoTransferStage2StateFromPreparedBatch({ records = [], s
 
 module.exports = { buildWeeklyRepoTransferPreparedLookups,
     resolveWeeklyRepoTransferDecisionFromPreparedWeek,
+    resolveWeeklyRepoTransferWithRecordedDecision,
     buildAppliedOnlyWeeklyRepoTransferDecisionRecords,
     resolveWeeklyRepoTransferStage2StateFromPreparedBatch, appliedHistoryPresentation };

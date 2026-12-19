@@ -11,7 +11,7 @@ function integrationError(code, message, details = {}) {
     return Object.assign(new Error(message || code), { code, statusCode: 409, details });
 }
 function prepareFinalWtoDailyCanonicalControl({ frozenSnapshot, deferredWeeks, decisions,
-    periodStart, periodEnd } = {}) {
+    periodStart, periodEnd, loanIntervals } = {}) {
     const readiness = resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks, decisions,
         periodStart, periodEnd, employees: frozenSnapshot?.employees, dailyResults: frozenSnapshot?.daily_results });
     if (readiness.status !== READY) throw integrationError(REQUIRED,
@@ -19,7 +19,7 @@ function prepareFinalWtoDailyCanonicalControl({ frozenSnapshot, deferredWeeks, d
     const overlayedRows = applyWtoDailyAccountingOverlay({ frozenDailyResults: frozenSnapshot?.daily_results,
         periodStart, periodEnd, decisions });
     const eligibleSource = filterEligibleApologistikosSource({ rows: overlayedRows,
-        employees: frozenSnapshot?.employees || [], requireFrozenEligibility: true });
+        employees: frozenSnapshot?.employees || [], requireFrozenEligibility: true, loanIntervals });
     const canonicalRows = buildCanonicalApologistikosRows({ ...eligibleSource, normalizeAdjacent: false });
     const criteria = { ypokatasthma: String(frozenSnapshot?.scope?.ypokatasthma || '').padStart(4, '0'),
         startIso: String(periodStart instanceof Date ? periodStart.toISOString().slice(0, 10) : periodStart).slice(0, 10),
@@ -29,9 +29,9 @@ function prepareFinalWtoDailyCanonicalControl({ frozenSnapshot, deferredWeeks, d
 }
 
 function prepareFinalWtoDailyInput({ frozenSnapshot, deferredWeeks, decisions, periodStart,
-    periodEnd, branch, comments = '', projector = buildWtoDailySubmissionProjection } = {}) {
+    periodEnd, branch, comments = '', loanIntervals, projector = buildWtoDailySubmissionProjection } = {}) {
     const prepared = prepareFinalWtoDailyCanonicalControl({ frozenSnapshot, deferredWeeks,
-        decisions, periodStart, periodEnd });
+        decisions, periodStart, periodEnd, loanIntervals });
     return Object.freeze({ ...prepared, projection: projector({ canonicalRows: prepared.canonicalRows,
         branch, periodStart, periodEnd, comments }) });
 }
@@ -47,7 +47,7 @@ function prepareWtoDailyControlReport(options = {}) {
             periodStart: options.periodStart, periodEnd: options.periodEnd,
             decisions: (options.decisions || []).filter(item => resolvedIds.has(item.deferred_week_id)) });
         const eligible = filterEligibleApologistikosSource({ rows,
-            employees: options.frozenSnapshot?.employees || [], requireFrozenEligibility: true });
+            employees: options.frozenSnapshot?.employees || [], requireFrozenEligibility: true, loanIntervals: options.loanIntervals });
         return { readiness: error.details, canonicalRows: buildCanonicalApologistikosRows({ ...eligible, normalizeAdjacent: false }),
             pendingInstructions: error.details.pending.map(item => item.message), controlOnly: true };
     }

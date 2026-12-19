@@ -5022,6 +5022,10 @@ class ergazomenoiController {
             const company = ergazomenoiData.company_kod;
             const kodikos = ergazomenoiData.kodikos;
             const employeeId = req.params.id; // MongoDB _id
+            const { loanRecordCondition, lockedLoanError } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
+            if (await ProdhlomenaOrariaModel.exists({ team, company_kod: company, kodikos, ...loanRecordCondition(true) })) {
+                return res.status(409).json({ success: false, message: lockedLoanError().message });
+            }
 
             console.log('📋 [DELETE-EMPLOYEE] Employee data:', {
                 employeeId,

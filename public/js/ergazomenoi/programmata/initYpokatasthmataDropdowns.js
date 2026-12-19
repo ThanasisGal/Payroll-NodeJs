@@ -41,9 +41,14 @@ async function setBranch(id, value, silent = true) {
     const tom = tomFor(id);
     const hidden = hiddenFor(id);
     if (!tom) return;
+    const syncHidden = (applied) => {
+        if (!hidden || hidden.value === applied) return;
+        hidden.value = applied;
+        hidden.dispatchEvent(new Event('employment-review-branch-changed'));
+    };
     if (!branch) {
         tom.clear(silent);
-        if (hidden) hidden.value = '';
+        syncHidden('');
         return;
     }
     await ensureOption(id, branch);
@@ -52,7 +57,7 @@ async function setBranch(id, value, silent = true) {
         tom.addItem(branch, silent);
     }
     const appliedBranch = normalizedBranch(tom.getValue?.());
-    if (hidden) hidden.value = appliedBranch;
+    syncHidden(appliedBranch);
     return appliedBranch === branch;
 }
 

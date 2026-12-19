@@ -14,6 +14,12 @@ const BLOCKED_KEYS = new Set([
     '__proto__', 'prototype', 'constructor', '_id', '__v', 'userId', 'form',
     'createdAt', 'updatedAt'
 ]);
+const LOAN_TRANSFER_FORM = 'EmploymentLoanTransfer';
+const LOCAL_OVERTIME_APPROVAL_ACTIONS = new Map([
+    ['EmploymentOvertimeApprovals', ['admin', 'read', 'create', 'update', 'export']],
+    ['EmploymentOvertimeApprovalsVerify', ['admin', 'update']],
+    ['EmploymentOvertimeApprovalsRevoke', ['admin', 'update']]
+]);
 
 function isSafePrivilegeKey(key) {
     return typeof key === 'string' &&
@@ -95,7 +101,9 @@ function serializePrivilegeDocuments(
     const placementByForm = new Map(
         relevantNonNavigationPlacements.map((item) => [item.form, item])
     );
-    if (hierarchyEntries.some((item) => !catalogByForm.has(item.form))) {
+    // Older catalogs and catalogs outside the isolated environment may omit optional forms.
+    if (hierarchyEntries.some((item) => item.form !== LOAN_TRANSFER_FORM &&
+        !LOCAL_OVERTIME_APPROVAL_ACTIONS.has(item.form) && !catalogByForm.has(item.form))) {
         throw contractError(
             'PRIVILEGE_HIERARCHY_MISMATCH',
             'Η ρύθμιση πλοήγησης δικαιωμάτων δεν συμφωνεί με τον κατάλογο',
@@ -145,7 +153,7 @@ function serializePrivilegeDocuments(
                 sidebarOrder: entry.sidebarOrder,
                 exists: Boolean(doc),
                 ...(EMPLOYEE_FORM_TAB_FORM_KEYS.includes(entry.form) ? { inherited } : {}),
-                applicableKeys: [...columns],
+                applicableKeys: columns.filter(key => LOCAL_OVERTIME_APPROVAL_ACTIONS.get(entry.form)?.includes(key) ?? true),
                 privileges,
                 navigation: {
                     itemLabel: navigation.itemLabel,

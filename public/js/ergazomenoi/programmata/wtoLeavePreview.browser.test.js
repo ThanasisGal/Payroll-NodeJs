@@ -25,13 +25,12 @@ test('Chromium: incomplete preview is distinct from empty; valid rows remain vis
             'body {margin:0;} .payroll-form-layout {margin:0; padding:0;} .footer {position:fixed; bottom:0; height:20px;}' });
         await page.evaluate(() => {
             window.calls = [];
+            const issue = { code: 'WTOLEAVE_INVALID_WEEKLY_DAYS', employee_code: '0002',
+                date: '2026-09-16', message: 'Δεν τεκμηριώνεται πενθήμερη ή εξαήμερη εργασία.' };
             window.previewResult = { success: true, actual_from: '', actual_to: '',
                 employee_count: 0, employee_day_count: 0, analytics_count: 0,
                 rows: [], payload: null, parity: { exact: false }, submission_eligible: false,
-                blockers: [{ code: 'WTOLEAVE_INVALID_WEEKLY_DAYS', employee_code: '0002',
-                    date: '2026-09-16', message: 'Δεν τεκμηριώνεται πενθήμερη ή εξαήμερη εργασία. ' +
-                    '1. Ελέγξτε τους ιστορικούς όρους εργασίας. 2. Εκτελέστε νέα προεπισκόπηση. ' +
-                    'Δεν αποθηκεύτηκε καμία αλλαγή και δεν έγινε υποβολή.' }] };
+                blockers: [issue, { ...issue, date: '2026-09-17' }] };
             window.fetch = async (url, options) => {
                 window.calls.push({ url, options });
                 if (!url.endsWith('/preview')) throw Error('Forbidden submission');
@@ -41,9 +40,10 @@ test('Chromium: incomplete preview is distinct from empty; valid rows remain vis
         await page.addScriptTag({ content: read('public/js/ergazomenoi/programmata/wtoLeave.js') });
         await page.locator('#wtoLeaveBranch').selectOption('0000');
         await page.locator('#wtoLeavePreviewButton').click();
-        await page.waitForFunction(() => document.querySelector('#wtoLeaveStatus').textContent.includes('ελλιπής'));
-        assert.equal(await page.locator('#wtoLeaveDayCount').textContent(), '—');
-        assert.match(await page.locator('#wtoLeaveBlockers').textContent(), /Εργαζόμενος 0002, 16\/09\/2026/);
+        await page.waitForFunction(() => document.querySelector('#wtoLeaveStatus').textContent.includes('εκκρεμότητες'));
+        assert.equal(await page.locator('#wtoLeaveDayCount').textContent(), '0');
+        assert.equal(await page.locator('#wtoLeaveBlockers li').count(), 1);
+        assert.match(await page.locator('#wtoLeaveBlockers').textContent(), /0002 · 16\/09\/2026, 17\/09\/2026/);
         assert.doesNotMatch(await page.locator('#wtoLeaveRows').textContent(), /Δεν βρέθηκαν υποβλητέες/);
         assert.equal(await page.locator('#wtoLeaveSubmitButton').isDisabled(), true);
         for (const [width, height] of [[1920,1080],[1680,1050],[1600,900],[1440,900],
@@ -60,19 +60,29 @@ test('Chromium: incomplete preview is distinct from empty; valid rows remain vis
             assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= height + 1,
                 `button height ${height}, sidebar ${open}`);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+            assert.equal(await page.locator('.wto-leave-field').evaluateAll(fields => fields.every(field => {
+                const label = field.querySelector('label').getBoundingClientRect();
+                const control = field.querySelector('input, select').getBoundingClientRect();
+                return label.right <= control.left;
+            })), true);
         }
         await page.evaluate(() => {
             window.previewResult.rows = [{ date: '2026-09-17', employee_code: '0001',
                 afm: '987654321', eponymo: 'ΔΟΚΙΜΗ', onoma: 'ΕΛΕΝΗ',
                 leave_type: 'ΑΔΚΑΝ', full_day: true, intervals: [], reference_year: '2026', required_days: '022' }];
+            Object.assign(window.previewResult, { employee_count: 1, employee_day_count: 1, analytics_count: 1,
+                submission_past_deadline: true, submission_deadline: '2026-10-31' });
         });
         await page.locator('#wtoLeavePreviewButton').click();
         await page.waitForFunction(() => document.querySelector('#wtoLeaveRows').textContent.includes('0001'));
+        assert.equal(await page.locator('#wtoLeaveDayCount').textContent(), '1');
+        assert.match(await page.locator('#wtoLeaveStatus').textContent(), /31\/10\/2026/);
         assert.equal(await page.locator('#wtoLeaveSubmitButton').isDisabled(), true);
         if (process.env.WTOLEAVE_PREVIEW_SCREENSHOT) {
             await page.screenshot({ path: process.env.WTOLEAVE_PREVIEW_SCREENSHOT });
         }
-        await page.evaluate(() => { window.previewResult.rows = []; window.previewResult.blockers = []; });
+        await page.evaluate(() => Object.assign(window.previewResult, { rows: [], blockers: [],
+            employee_count: 0, employee_day_count: 0, analytics_count: 0, submission_past_deadline: false }));
         await page.locator('#wtoLeavePreviewButton').click();
         await page.waitForFunction(() => document.querySelector('#wtoLeaveDayCount').textContent === '0');
         assert.match(await page.locator('#wtoLeaveRows').textContent(), /Δεν βρέθηκαν υποβλητέες/);

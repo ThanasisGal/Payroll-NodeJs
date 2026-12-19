@@ -53,9 +53,8 @@ function effectiveStart(row) {
     return C.calendarDate(row.hmeromhnia_isxyos_oron_ergasias_apo || row.hmeromhnia_allaghs_orarioy_apo);
 }
 function effectiveEnd(row) {
-    // Explicit null means open-ended; do not substitute schedule-generation end.
-    return C.calendarDate(Object.prototype.hasOwnProperty.call(row, 'hmeromhnia_isxyos_oron_ergasias_eos')
-        ? row.hmeromhnia_isxyos_oron_ergasias_eos : row.hmeromhnia_allaghs_orarioy_eos);
+    C.calendarDate(row.hmeromhnia_isxyos_oron_ergasias_eos);
+    return T.end(row);
 }
 
 // Separate opt-in facts resolver: existing Employment Check formulas are not wired
@@ -67,10 +66,7 @@ function resolveEmploymentProfileFactsForDate(date, history = [], { scheduledWor
     const target = C.calendarDate(date);
     if (!target) C.invalid('date', 'required');
     history = semanticHistoryRows(history);
-    let candidates = history.filter((row) => {
-        const from = effectiveStart(row); const until = effectiveEnd(row);
-        return from && from <= target && (!until || target <= until);
-    });
+    let candidates = T.activeWorkTermsRows(target, history.filter(effectiveStart), currentEmployee);
     if (candidates.some(T.complete)) candidates = candidates.filter(T.complete);
     if (candidates.length > 1) C.invalid('history', 'overlapping profile versions');
     const row = candidates[0];

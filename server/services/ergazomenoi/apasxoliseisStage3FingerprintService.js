@@ -30,11 +30,12 @@ function positiveClassification(row = {}) {
 
 function buildStage3InputFingerprint({
     scope = {}, row = {}, dailyProfile = {}, isResidual = false, correction_requested = false,
-    stage2 = {}, upstream = {}
+    stage2 = {}, upstream = {}, normalStage3Evidence
 } = {}) {
     const facts = resolveDailyActualWorkFacts(row);
     const material = {
         contract: 'weekly-hr-stage3-input:v1',
+        ...(normalStage3Evidence && { normal_v2_evidence: normalStage3Evidence }),
         ...(correction_requested === true ? {correction:true} : {}),
         identity: {
             team: text(scope.team), company_kod: text(scope.company_kod),

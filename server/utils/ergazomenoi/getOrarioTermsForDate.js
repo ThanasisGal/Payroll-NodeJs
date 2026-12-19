@@ -14,8 +14,8 @@ const { normalizeEmploymentTypeValue } = require('./employmentTypeSemantics');
 // - Τα hmeromhnia_isxyos_oron_ergasias_apo/eos είναι τα νέα πεδία που
 //   χρησιμοποιούνται για την ιστορική ισχύ των όρων εργασίας
 //   (5ήμερο/6ήμερο, 40h/30h κλπ).
-// - Για παλιές εγγραφές που δεν έχουν ακόμα τα νέα πεδία, γίνεται fallback στα
-//   hmeromhnia_allaghs_orarioy_apo/eos ώστε να μην σπάσουν παλιά δεδομένα.
+// - Το παλαιό πεδίο έναρξης ωραρίου μπορεί να τεκμηριώσει έναρξη όρων.
+//   Η λήξη του ωραρίου δεν κλείνει το διάστημα ισχύος των όρων.
 // ============================================================================
 
 function normalizeDateOnly(value) {
@@ -133,11 +133,7 @@ function getEffectiveTermsApo(record = {}) {
 }
 
 function getEffectiveTermsEos(record = {}) {
-    if (T.complete(record)) return T.end(record);
-    return (
-        normalizeDateOnly(record.hmeromhnia_isxyos_oron_ergasias_eos) ||
-        normalizeDateOnly(record.hmeromhnia_allaghs_orarioy_eos)
-    );
+    return T.end(record);
 }
 
 function isEffectiveTermsRowForDate(record = {}, date,
@@ -273,8 +269,10 @@ function getOrarioTermsForDate(date, istorikoRows = [], ergazomenos = {}) {
 
     const validRows = Array.isArray(istorikoRows) ? istorikoRows : [];
 
-    let matchingRows = validRows.filter((row) =>
-        isEffectiveTermsRowForDate(row, targetDate));
+    let matchingRows = T.activeWorkTermsRows(targetDate, validRows.filter(row => {
+        if (Object.hasOwn(row, 'afora_allagh_oron_ergasias')) return row.afora_allagh_oron_ergasias === true;
+        return Boolean(T.start(row));
+    }), originalEmployee);
     if (matchingRows.some(T.complete)) matchingRows = matchingRows.filter(T.complete);
 
     if (matchingRows.length === 0) {

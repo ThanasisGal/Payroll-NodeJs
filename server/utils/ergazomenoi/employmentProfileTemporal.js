@@ -32,7 +32,31 @@ function day(value) {
 const complete = row => C.readEmploymentProfile(row || {}).recorded;
 const start = row => day(row?.[START] || row?.hmeromhnia_allaghs_orarioy_apo);
 function end(row = {}) {
-    return complete(row) ? day(row[END]) : day(row[END]) || day(row.hmeromhnia_allaghs_orarioy_eos);
+    const termsEnd = day(row[END]);
+    if (complete(row)) return termsEnd;
+    return [termsEnd, day(row.hmeromhnia_apoxorhshs), day(row.hmeromhnia_lhxhs_symbashs)]
+        .filter(Boolean).sort((a, b) => a - b)[0] || null;
+}
+
+function activeWorkTermsRows(date, rows, employee = {}) {
+    const target = day(date);
+    if (!target) return [];
+    const hires = [...rows, employee].map(row => day(row.hmeromhnia_proslhpshs))
+        .filter(candidate => candidate && candidate <= target);
+    const hire = hires.length ? Math.max(...hires.map(Number)) : null;
+    const withinCycle = row => !hire || !day(row.hmeromhnia_proslhpshs) || +day(row.hmeromhnia_proslhpshs) === hire;
+    const started = rows.filter(row => withinCycle(row) && start(row) && start(row) <= target);
+    const latest = Math.max(...started.map(row => +start(row)));
+    const departure = withinCycle(employee) ? day(employee.hmeromhnia_apoxorhshs) : null;
+    return started.filter(row => {
+        const until = end(row);
+        if (until && target > until) return false;
+        if (complete(row)) return true;
+        if (departure && target > departure) return false;
+        // A later terms observation closes only an open predecessor. Explicitly
+        // overlapping periods remain visible to the caller's conflict checks.
+        return Boolean(day(row[END])) || +start(row) === latest;
+    });
 }
 function anchor(employee = {}) {
     const value = employee[ANCHOR];
@@ -75,4 +99,4 @@ function legacyBreakQuery(until, trusted) {
     }]), hmeromhnia_isxyos_dialleimatos_apo: trusted({ $lte: until }) };
 }
 module.exports = { legacyBreakQuery, ANCHOR, START, END, STANDARD_FIELDS, ANCHOR_FIELDS, PROFILE_FIELDS,
-    HISTORY_SELECT, profileSelect, day, complete, start, end, anchor, versioned, capture, fallback };
+    HISTORY_SELECT, profileSelect, day, complete, start, end, activeWorkTermsRows, anchor, versioned, capture, fallback };

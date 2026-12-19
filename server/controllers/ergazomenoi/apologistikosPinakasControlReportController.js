@@ -46,7 +46,7 @@ async function pdf(req, res, next) {
                 error.code = 'WTODAILY_FROZEN_SNAPSHOT_REQUIRED'; error.statusCode = 409; throw error;
             }
             const boundaryContext = await loadWtoDailyDeferredBoundaryContext({ scope: periodScope,
-                frozenSnapshot: frozen.frozen_snapshot, session: req.session });
+                frozenSnapshot: frozen.frozen_snapshot, session: req.session, submissionLoanScope: true });
             const prepared = prepareWtoDailyControlReport({ frozenSnapshot: frozen.frozen_snapshot,
                 ...boundaryContext, periodStart: criteria.startIso, periodEnd: criteria.endIso });
             report = { ...reportService.buildReportFromCanonical({ canonicalRows: prepared.canonicalRows, criteria, controlReport: true }),

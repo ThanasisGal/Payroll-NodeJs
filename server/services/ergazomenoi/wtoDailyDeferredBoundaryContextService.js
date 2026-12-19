@@ -5,10 +5,12 @@ const Decision = require('../../models/apasxoliseisWeeklyRepoTransferDecision');
 const { deriveDeferredWeekScope, isDateWithinEmploymentReviewPeriod } = require('./apasxoliseisEmploymentPeriodScopeService');
 const { assessDeferredCrossPeriodRequirement, REQUIREMENT_STATUS } = require('./deferredCrossPeriodRepoAuthoritativeService');
 const { startOfWeekMondayUtc, endOfWeekSundayUtc, dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
+const { isReceivedLoan, withoutReceivedLoans } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
+const { isErganiLoanDay, loadErganiLoanIntervals } = require('./employmentReviewLoanOwnershipService');
 
 function datesBetween(start, end) { const result = []; const cursor = new Date(`${start}T00:00:00Z`); const last = new Date(`${end}T00:00:00Z`);
     while (cursor <= last) { result.push(dateKeyUtc(cursor)); cursor.setUTCDate(cursor.getUTCDate() + 1); } return result; }
-async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, session = {}, models = {}, assessor = assessDeferredCrossPeriodRequirement, batchReads = false, employeeCodes = null, reviewReadOnly = false, requestReadCache = null, measureRead = (name, work) => work() }) {
+async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, session = {}, models = {}, assessor = assessDeferredCrossPeriodRequirement, batchReads = false, employeeCodes = null, reviewReadOnly = false, requestReadCache = null, measureRead = (name, work) => work(), submissionLoanScope = false }) {
     const workflowModel = models.workflowModel || WorkflowState; const decisionModel = models.decisionModel || Decision;
     const suppliedSnapshot = Boolean(frozenSnapshot);
     const selected = employeeCodes ? mongoose.trusted({ $in: employeeCodes }) : null;
@@ -47,8 +49,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         const [loadedRows, employees] = await measureRead('boundary_live_reads', () => Promise.all([
             read('boundary_live_rows', [new Date(rangeStart).toISOString(), new Date(rangeEnd).toISOString()],
                 () => {
-                    const query = rowModel.find({ ...base, hmeromhnia: mongoose.trusted({ $gte: rangeStart,
-                        $lte: selected ? leadingEnd : rangeEnd }) });
+                    const query = rowModel.find(withoutReceivedLoans({ ...base, hmeromhnia: mongoose.trusted({ $gte: rangeStart,
+                        $lte: selected ? leadingEnd : rangeEnd }) }));
                     return (selected ? query.select('ypokatasthma kodikos hmeromhnia employee_id effective_profile_employee_id effective_profile_resolved.profile_employee_id') : query).lean();
                 }),
             read('boundary_live_employees', [], () => {
@@ -61,6 +63,12 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
             new Date(row.hmeromhnia) <= new Date(scope.period_end));
         frozenSnapshot = { scope, daily_results: rows, employees };
     }
+    const storedRows = frozenSnapshot.daily_results || [];
+    const loanIntervals = submissionLoanScope ? await loadErganiLoanIntervals({
+        scope, rows: storedRows, employeeModel: models.employeeModel,
+        from: dateKeyUtc(startOfWeekMondayUtc(scope.period_start)), through: dateKeyUtc(scope.period_end)
+    }) : null;
+    const dailyResults = storedRows.filter(row => !isErganiLoanDay(row, null, loanIntervals));
     const periodStart = dateKeyUtc(scope.period_start); const periodEnd = dateKeyUtc(scope.period_end);
     const employees = await measureRead('boundary_history', () => sharedRead('boundary_cycle_employees',
         (frozenSnapshot.employees || []).map(employee => String(employee._id)),
@@ -85,7 +93,8 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
     const ownedDatesFor = workflow => {
         const employee = employeeFor(workflow);
         return datesBetween(dateKeyUtc(workflow.week_start), dateKeyUtc(workflow.week_end))
-            .filter(date => !employee || isDateWithinEmploymentReviewPeriod(date, employee));
+            .filter(date => (!employee || isDateWithinEmploymentReviewPeriod(date, employee)) &&
+                (!loanIntervals || !isErganiLoanDay({ kodikos: workflow.employee_kodikos, hmeromhnia: date }, employee, loanIntervals)));
     };
     const candidates = [{ weekStart: dateKeyUtc(startOfWeekMondayUtc(scope.period_end)), weekEnd: dateKeyUtc(endOfWeekSundayUtc(scope.period_end)) },
         { weekStart: dateKeyUtc(startOfWeekMondayUtc(scope.period_start)), weekEnd: dateKeyUtc(endOfWeekSundayUtc(scope.period_start)) }]
@@ -98,7 +107,7 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
         week_end: new Date(`${boundary.weekEnd}T00:00:00Z`) }).select('employee_id employee_kodikos week_start week_end').lean()));
     const workflowKeys = new Set(workflows.map((item) => `${item.employee_id}|${dateKeyUtc(item.week_start)}`));
     for (const boundary of candidates) {
-        const ownedRows = (frozenSnapshot?.daily_results || []).filter((row) =>
+        const ownedRows = dailyResults.filter((row) =>
             String(row.ypokatasthma || '').padStart(4, '0') === String(scope.ypokatasthma).padStart(4, '0') &&
             dateKeyUtc(row.hmeromhnia) >= boundary.weekStart && dateKeyUtc(row.hmeromhnia) <= boundary.weekEnd);
         for (const row of ownedRows) {
@@ -122,13 +131,14 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
     // One fresh snapshot read per source period, confined to this read request.
     const frozenReads = new Map();
     const frozenModel = models.frozenModel || require('../../models/apasxoliseisPeriodFrozenSnapshot');
-    const assessmentModels = { ...models, ...(reviewReadOnly ? { reviewReadOnly: true } : {}), authoritativeReadCache: new Map(), boundarySnapshotIndex: new WeakMap(), requestReadCache: suppliedSnapshot ? null : requestReadCache, frozenModel: { find: filter => frozenModel.find(filter), findOne(filter) {
+    const assessmentModels = { ...models, ...(reviewReadOnly ? { reviewReadOnly: true } : {}), authoritativeReadCache: new Map(), boundarySnapshotIndex: new WeakMap(), requestReadCache: suppliedSnapshot ? null : requestReadCache, frozenModel: { db: frozenModel.db, find: filter => frozenModel.find(filter), findOne(filter) {
         return { lean() {
             const key = JSON.stringify(filter);
             if (!frozenReads.has(key)) frozenReads.set(key, Promise.resolve(frozenModel.findOne(filter).lean()));
             return frozenReads.get(key);
         } };
     } } };
+    if (loanIntervals) assessmentModels.erganiLoanIntervals = loanIntervals;
 
     if (batchReads && assessor === assessDeferredCrossPeriodRequirement && unique.length) {
         const { batchBoundaryReadModel } = require('./deferredBoundaryRequestReadBatchService');
@@ -171,7 +181,7 @@ async function loadWtoDailyDeferredBoundaryContext({ scope, frozenSnapshot, sess
     const ids = assessed.filter((week) => week.requirement_status === REQUIREMENT_STATUS.REQUIRED).map((week) => week.deferred_week_id);
     const decisions = ids.length ? await measureRead('boundary_decisions', () => decisionModel.find({ team: scope.team, company_kod: scope.company_kod,
         ypokatasthma: scope.ypokatasthma, deferred_week_id: mongoose.trusted({ $in: ids }), resolution_kind: 'DEFERRED_CROSS_PERIOD_REPO_RESOLUTION' }).lean()) : [];
-    return { deferredWeeks: assessed, decisions, employees, dailyResults: frozenSnapshot.daily_results || [] };
+    return { deferredWeeks: assessed, decisions, employees, dailyResults, ...(submissionLoanScope && { loanIntervals }) };
 }
 function workflowBoundaryStart(week, periodStart) { return week.week_start > periodStart ? week.week_start : periodStart; }
 function workflowBoundaryEnd(week, periodEnd) { return week.week_end < periodEnd ? week.week_end : periodEnd; }

@@ -124,6 +124,15 @@
         return numbers.some(value => value === null) ? null : numbers.reduce((total, value) => total + value, 0);
     }
 
+    function intervalLines(row = {}, apoPrefix, eosPrefix, suffix = '') {
+        return ['01', '02', '03'].flatMap(pair => {
+            const apo = String(row[`${apoPrefix}_${pair}${suffix}`] || '').trim();
+            const eos = String(row[`${eosPrefix}_${pair}${suffix}`] || '').trim();
+            const hasTime = value => !['', '-', '0', '0.0', '0.00'].includes(value);
+            return hasTime(apo) || hasTime(eos) ? [`${apo} - ${eos}`] : [];
+        });
+    }
+
     function validity(row = {}, field) {
         if (dailyNumber(row, field) === null) return 'UNAVAILABLE';
         if (row.is_locked === true) return 'DOCUMENTED';
@@ -138,5 +147,6 @@
             kind === 'sixth' ? 'sixthDayHours' : 'seventhDayHours']);
     }
 
-    return Object.freeze({ numberOrNull, historyPending, dailyNumber, validity, classificationHours, sum, payableResult, buildPayableResult, remainingAbsenceMinutes });
+    return Object.freeze({ numberOrNull, historyPending, dailyNumber, validity, classificationHours, sum, payableResult,
+        buildPayableResult, remainingAbsenceMinutes, intervalLines });
 });

@@ -15,7 +15,7 @@ test('cell selection, two consecutive batches, categories, one confirmation and 
  const helpers=between('function isWeeklyHrStage3BulkEligible(','async function previewCrossPeriodRestDay(')+
  between('function weeklyHrStage3BulkPreviewCommand(','function weeklyHrStage3InvalidItemsHtml(')+
  between('function weeklyHrStage3BulkRequestId(','async function handleWeeklyHrStage3BulkApplyFailure(')+
- between('async function applyFrozenWeeklyHrStage3Bulk(','function employmentReviewWaitingReason(');
+ between('async function applyFrozenWeeklyHrStage3Bulk(','function employmentReviewProgressState(');
  const click=between("    if (event.target.closest('.weekly-hr-stage3-select-visible'))", "    if (event.target.closest('.weekly-hr-stage3-bulk-preview'))");
  const change=between("    const stage3BulkCheckbox = event.target.closest('.weekly-hr-stage3-bulk-select');", "    if (event.target.closest('#weeklyHrStage3BulkClassification'))");
  await page.addScriptTag({content:`

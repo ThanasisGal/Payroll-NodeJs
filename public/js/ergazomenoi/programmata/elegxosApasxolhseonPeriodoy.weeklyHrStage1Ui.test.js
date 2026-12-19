@@ -712,20 +712,26 @@ resultPayloads.push({ scope: resultScope, lifecycle_projection: { stages: { stag
 const completedResult = { requested_count: 1, completed_count: 1,
     results: [{ scope: resultScope, status: 'COMPLETED' }] };
 const pendingResult = resultRenderer(completedResult);
-assert.match(pendingResult.text, /Παραμένουν 2 πιθανές άδειες σε 1 εβδομάδα/);
-assert.match(pendingResult.text, /Στάδιο 2/);
-assert.ok(pendingResult.needsReview > 0);
+assert.equal(pendingResult.icon, 'success');
+assert.equal(pendingResult.title, 'Ολοκληρώθηκε το Στάδιο 1');
+assert.match(pendingResult.html, /<dd>1\/1<\/dd>/);
+assert.match(pendingResult.html, /Ημέρες προς εξέταση<\/dt><dd>2<\/dd>/);
+assert.match(pendingResult.html, /Στάδιο 2/);
+assert.match(pendingResult.html, /Στάδιο 3/);
+assert.equal(failedBulk.icon, 'warning');
 const repeatedResult = resultRenderer({ ...completedResult, completed_count: 0,
     already_completed_count: 1, results: [{ scope: resultScope, status: 'ALREADY_COMPLETED' }] });
-assert.match(repeatedResult.text, /Ήδη ολοκληρωμένες εβδομάδες: 1/);
-assert.match(repeatedResult.text, /Δεν αποθηκεύτηκε καμία νέα ολοκλήρωση/);
+assert.equal(repeatedResult.icon, 'success');
+assert.match(repeatedResult.html, /Ήδη ολοκληρωμένες: 1/);
+assert.match(repeatedResult.html, /Δεν αποθηκεύτηκε νέα ολοκλήρωση/);
 const noRefresh = resultRenderer(completedResult, { refreshSucceeded: false });
-assert.match(noRefresh.text, /Η νέα κατάσταση των ημερών δεν επιβεβαιώθηκε/);
-assert.doesNotMatch(noRefresh.text, /Παραμένουν 2/);
-assert.ok(noRefresh.needsReview > 0);
+assert.equal(noRefresh.icon, 'success');
+assert.match(noRefresh.html, /Η νέα κατάσταση των ημερών δεν επιβεβαιώθηκε/);
+assert.match(noRefresh.html, /Ημέρες προς εξέταση<\/dt><dd>Εκκρεμεί επιβεβαίωση/);
 resultPayloads[1].lifecycle_projection.stages.stage1.reviewed_possible_leave_dates = [];
 const settledResult = resultRenderer(completedResult);
-assert.equal(settledResult.needsReview, 0, 'other weeks must not contaminate the result');
+assert.match(settledResult.html, /Ημέρες προς εξέταση<\/dt><dd>0<\/dd>/,
+    'other weeks must not contaminate the result');
 assert.match(source, /Τελική εξέταση πιθανής άδειας στο Στάδιο 3\./);
 assert.match(source, /Δεν υπάρχουν ανέλεγκτες πιθανές άδειες\./);
 
@@ -772,8 +778,7 @@ const bulkSandbox = {
     weeklyHrStage1Key: () => 'week-1',
     renderWeeklyHrStage1BulkResult: (_result, options) => {
         bulkPresentations.push(options);
-        return { newlyCompleted: 1, needsReview: options.refreshSucceeded ? 0 : 1,
-            text: 'ok', html: '' };
+        return { icon: 'success', title: 'Ολοκληρώθηκε το Στάδιο 1', html: 'ok' };
     },
     console
 };
@@ -810,9 +815,9 @@ vm.runInNewContext(`${bulkFunctionSource}\nthis.runBulk = completeWeeklyHrStage1
     bulkSandbox.weeklyHrStage1Selected.add('week-1');
     await bulkSandbox.runBulk();
     assert.equal(loadResultsCalls, 5);
-    assert.ok(bulkEvents.includes('alert:Μαζική ολοκλήρωση Σταδίου 1'));
+    assert.ok(bulkEvents.includes('alert:Ολοκληρώθηκε το Στάδιο 1'));
     assert.equal(bulkPresentations.at(-1).refreshSucceeded, false);
-    assert.equal(bulkEvents.filter(event => event === 'alert:Μαζική ολοκλήρωση Σταδίου 1').length, 5);
+    assert.equal(bulkEvents.filter(event => event === 'alert:Ολοκληρώθηκε το Στάδιο 1').length, 5);
 
     bulkResponse = { ok: false, body: { success: false,
         message: 'Αποτυχία μαζικής ολοκλήρωσης.' } };
@@ -832,20 +837,20 @@ const singleCompletionSource = source.slice(
     source.indexOf('function renderWeeklyHrStage1BulkResult')
 );
 assert.match(singleCompletionSource, /await refreshWeeklyHrStage1Scope\(scope\)/);
-const pendingTextFunction = source.match(
-    /function workflowStagePendingText\([\s\S]*?\n}/)?.[0] || '';
-const pendingTextSandbox = {};
-vm.runInNewContext(`${pendingTextFunction}\nthis.render = workflowStagePendingText;`,
-    pendingTextSandbox);
-const blockedWithoutClassificationItems = pendingTextSandbox.render({
-    business_status: 'BLOCKED', pending_count: 0,
-    pending_reasons: ['ZERO_LENGTH_CARD_INTERVAL_REQUIRES_HR_DECISION']
-}, 'BLOCKED', false);
-assert.match(blockedWithoutClassificationItems, /Απαιτείται επίλυση/);
-assert.doesNotMatch(blockedWithoutClassificationItems, /0 εκκρεμότητες/);
-assert.match(pendingTextSandbox.render({
-    business_status: 'OPEN', pending_count: 2
-}, 'OPEN', false), /2 εκκρεμότητες/);
+const stageHeaderFunction = source.slice(source.indexOf('const workflowStageNames'),
+    source.indexOf('function compareLifecyclePendingItems')) + source.slice(
+    source.indexOf('function renderEmploymentReviewStageHeader'),
+    source.indexOf('function updateEmploymentReviewWorkflowPresentation'));
+const stageHeaderSandbox = { escapeHtml: String };
+vm.runInNewContext(`${stageHeaderFunction}\nthis.render = renderEmploymentReviewStageHeader;`, stageHeaderSandbox);
+const stageHeader = {};
+stageHeaderSandbox.render(stageHeader, { stage: 'STAGE1', business_status: 'BLOCKED',
+    presentation_status: 'BLOCKED', pending_count: 0 }, 'STAGE1');
+assert.match(stageHeader.innerHTML, /Χρειάζεται διόρθωση/);
+assert.doesNotMatch(stageHeader.innerHTML, /0 εκκρεμότητες/);
+stageHeaderSandbox.render(stageHeader, { stage: 'STAGE1', business_status: 'OPEN',
+    presentation_status: 'ACTIVE', pending_count: 2 }, 'STAGE1');
+assert.match(stageHeader.innerHTML, /2 εκκρεμότητες/);
 assert.match(source, /Εκκρεμότητες χαρακτηρισμού: <strong>\$\{counts\.needsAction}/);
 assert.doesNotMatch(source, />Εκκρεμότητες: <strong>\$\{counts\.needsAction}/);
 assert.match(source, /ΥΠΟΠΤΑ ΜΙΚΡΟ ΔΙΑΣΤΗΜΑ ΚΑΡΤΑΣ/);

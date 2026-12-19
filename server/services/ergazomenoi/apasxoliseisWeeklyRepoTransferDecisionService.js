@@ -108,7 +108,9 @@ async function createWeeklyRepoTransferDecision({ session, payload, decisionMode
         await periodGuard({
             ypokatasthma: final.snapshot?.ypokatasthma || final.group?.ypokatasthma,
             week_start: final.snapshot?.week_start,
-            week_end: final.snapshot?.week_end
+            week_end: final.snapshot?.week_end,
+            source_date: final.snapshot?.source?.hmeromhnia,
+            target_date: final.snapshot?.target?.hmeromhnia
         });
     }
     if (initial.fingerprint !== final.fingerprint) throw errorWithStatus('Τα στοιχεία της πρότασης έχουν αλλάξει. Ανανεώστε τον έλεγχο πριν καταγράψετε απόφαση.', 409, 'REPO_DECISION_INPUT_CHANGED');

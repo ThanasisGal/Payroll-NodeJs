@@ -5,7 +5,8 @@ const crypto = require('crypto');
 const PeriodControlModel = require('../../models/apasxoliseisPeriodControl');
 const PeriodControlAuditModel = require('../../models/apasxoliseisPeriodControlAudit');
 const { assertCriticalEmploymentDecisionRole } = require('./apasxoliseisCriticalActionAuthorizationService');
-const { startOfWeekMondayUtc, endOfWeekSundayUtc } = require('../../utils/date/mondaySundayWeek');
+const { dateKeyUtc, startOfWeekMondayUtc, endOfWeekSundayUtc,
+    getNaturalWeekPeriodBoundary } = require('../../utils/date/mondaySundayWeek');
 const { assertPeriodControlIndexesReady } = require('./apasxoliseisPeriodControlIndexGuardService');
 
 const MODES = Object.freeze({ NORMAL: 'NORMAL', LOCKED: 'LOCKED', FINALIZED: 'FINALIZED',
@@ -46,6 +47,17 @@ function isDateInsideEmploymentPeriod({ period_start, period_end, date } = {}) {
     const candidate = dateOnly(date, 'ημερομηνία μεταβολής');
     return candidate >= scope.period_start && candidate <= scope.period_end;
 }
+
+function isWeeklyRepoTransferWithinPeriod({ period_start, period_end, week_start, week_end,
+    source_date, target_date } = {}) {
+    const boundary = getNaturalWeekPeriodBoundary({ period_start, period_end, week_start, week_end });
+    const source = dateKeyUtc(source_date);
+    const target = dateKeyUtc(target_date);
+    // The week ends in its settlement period. Only its two transfer days are writable.
+    return Boolean(boundary && !boundary.is_trailing_week && source !== target &&
+        boundary.current_period_dates.includes(source) && boundary.current_period_dates.includes(target));
+}
+
 function isWeekAllowedForEmploymentPeriod({
     period_start, period_end, week_start, week_end,
     period_control: periodControl = null,
@@ -145,11 +157,13 @@ function projectPeriodControl({ scope, record = null, now = new Date(), dependen
         (reconstructed || locked) &&
         record?.historical_reconstruction_status === 'COMPLETED' &&
         Number(record?.historical_reconstruction_version || 0) >= 1;
+    const resultCertification = require('./employmentHistoricalResultCertification');
+    const certified = resultCertification.hasResultCertification(record);
+    const certificationRequired = resultCertification.isVersionedReconstruction(record) && !certified;
     const hasAuthoritativeCalculationResult =
         effectiveMode === MODES.FINALIZED ||
-        historicalCalculationCompleted ||
-        ([MODES.NORMAL, MODES.LOCKED].includes(effectiveMode) &&
-            normalCalculationCompleted);
+        (!certificationRequired && (historicalCalculationCompleted ||
+            ([MODES.NORMAL, MODES.LOCKED].includes(effectiveMode) && normalCalculationCompleted)));
     return Object.freeze({
         scope, exists: Boolean(record), stored_status: storedStatus, effective_mode: effectiveMode,
         deadline: deadline.toISOString().slice(0, 10), past_deadline: pastDeadline,
@@ -180,6 +194,9 @@ function projectPeriodControl({ scope, record = null, now = new Date(), dependen
         last_successful_calculation_id: record?.last_successful_calculation_id || '',
         last_successful_calculation_at: record?.last_successful_calculation_at || null,
         has_authoritative_calculation_result: hasAuthoritativeCalculationResult,
+        normal_result_certified: resultCertification.normalCertificateMatchesVersion(record),
+        historical_result_certified: certified,
+        historical_result_certification_required: certificationRequired,
         can_calculate: normal, can_historical_calculate: pastDeadline &&
             record?.historical_reconstruction_status === 'AUTHORIZED',
         can_record_decision: (normal || reconstructed) && hasAuthoritativeCalculationResult,
@@ -204,16 +221,17 @@ async function runTransaction(work) {
     } finally { await session.endSession(); }
 }
 async function getPeriodControl({ scope: input, now = new Date(),
-    periodControlModel = PeriodControlModel, historicalFingerprintResolver = null, recordResolver = null }) {
+    periodControlModel = PeriodControlModel, historicalFingerprintResolver, recordResolver = null, session = null }) {
     const scope = normalizeScope(input);
     const record = recordResolver ? await recordResolver({ scope })
-        : await queryLean(periodControlModel.findOne(filterForScope(scope)));
+        : await queryLean(withSession(periodControlModel.findOne(filterForScope(scope)), session));
     let dependencyFingerprint = '';
     let baselineChanged = false;
     if (record?.historical_reconstruction_status === 'COMPLETED' && record.status !== 'FINALIZED') {
         const historicalService = require('./apasxoliseisHistoricalPeriodReconstructionService');
-        const fingerprints = await (historicalFingerprintResolver ||
-            historicalService.calculateHistoricalFingerprints)({ scope });
+        const { calculateAttestedPeriodFingerprints } = require('./employmentTimeStage3Reassessment');
+        const { fingerprints } = await calculateAttestedPeriodFingerprints({ scope, control: record, session,
+            connection: periodControlModel.db, fingerprintResolver: historicalFingerprintResolver });
         baselineChanged = record.historical_source_fingerprint !== fingerprints.source_fingerprint ||
             record.historical_result_fingerprint !== fingerprints.result_fingerprint;
         if (process.env.NODE_ENV === 'development') {
@@ -718,9 +736,8 @@ function actorFromSession(session = {}) {
 async function transitionPeriodControl({ session, scope: input, action, reason, requestId, now = new Date(), expectedVersion,
     periodControlModel = PeriodControlModel, auditModel = PeriodControlAuditModel, indexGuard,
     dbSession = null, transactionRunner = runTransaction,
-    verifyMonthlyLock,
-    historicalFingerprintResolver = (options) => require('./apasxoliseisHistoricalPeriodReconstructionService')
-        .calculateHistoricalFingerprints(options) }) {
+    verifyMonthlyLock, historicalFingerprintResolver = async (options) => (await require('./employmentTimeStage3Reassessment')
+        .calculateAttestedPeriodFingerprints(options)).fingerprints }) {
     const actor = actorFromSession(session); const scope = normalizeScope(input);
     const cleanReason = String(reason || '').trim();
     if (!cleanReason) throw periodError('PERIOD_CONTROL_REASON_REQUIRED', 400, 'Απαιτείται αιτιολογία.');
@@ -762,7 +779,8 @@ async function transitionPeriodControl({ session, scope: input, action, reason, 
                 'Η εκπρόθεσμη περίοδος πρέπει πρώτα να ανακατασκευαστεί.');
         }
         if (action === 'LOCK') {
-            const fingerprints = await historicalFingerprintResolver({ scope });
+            const fingerprints = await historicalFingerprintResolver({ scope, control: current,
+                session: dbSession, connection: periodControlModel.db });
             preTransitionDependencyFingerprint = fingerprints.dependency_fingerprint;
             const { isHistoricalDependencyCurrent } =
                 require('./apasxoliseisHistoricalPeriodReconstructionService');
@@ -855,7 +873,7 @@ async function transitionPeriodControl({ session, scope: input, action, reason, 
 }
 
 module.exports = { MODES, periodError, dateOnly, calculatePeriodDeadline, normalizeScope,
-    isDateInsideEmploymentPeriod, isWeekAllowedForEmploymentPeriod,
+    isDateInsideEmploymentPeriod, isWeekAllowedForEmploymentPeriod, isWeeklyRepoTransferWithinPeriod,
     isPastDeadline, resolveEffectiveMode, projectPeriodControl, getPeriodControl, stateToken,
     assertNormalPeriod, assertReviewReadablePeriod, fencePeriodForWrite, runWithPeriodWriteFence,
     fenceStaleCardEvidenceResolutionWrite, runWithStaleCardEvidenceResolutionWriteFence,

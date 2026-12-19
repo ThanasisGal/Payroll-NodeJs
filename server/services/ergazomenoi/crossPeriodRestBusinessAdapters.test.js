@@ -6,9 +6,9 @@ const { createCrossPeriodRestBusinessAdapters: create } = require('./crossPeriod
 const scope = { team: 'T', company_kod: 'C', ypokatasthma: '0000' };
 const actorSession = { userId: '507f191e810c19729de860ea', userName: 'HR', userRole: 'HR', userStatus: 'A', userTeam: 'T', companyInUse: 'C' };
 const q = v => ({ session() { return this; }, lean: async () => v });
-function fixture(customControls, customResolver) {
+function fixture(customControls, customResolver, employee = { findOne: () => q({}) }) {
  const controls = customControls || [9,10].map(m => ({ period_start: new Date(`2026-${m === 9 ? '09' : '10'}-01`), period_end: new Date(`2026-${m === 9 ? '09-30' : '10-31'}`), version: 1, status: 'OPEN' }));
- return create({ models: { daily: { find: () => q([]) }, privileges: { findOne: () => q({ privileges: { read: true } }) }, employee: { findOne: () => q({}) }, period: { find: () => q(controls) } },
+ return create({ models: { daily: { find: () => q([]) }, privileges: { findOne: () => q({ privileges: { read: true } }) }, employee, period: { find: () => q(controls) } },
   loadStage3Context: async () => { throw new Error('UNEXPECTED_CONTEXT_READ'); }, writerBuilders: Object.fromEntries(['Classification','Undo','Transfer'].map(k => [k,async () => ({})])),
   readTransaction: work => work({ inTransaction: () => true }), fingerprintResolver: customResolver || (async () => ({ source_fingerprint: 'a'.repeat(64), dependency_fingerprint: 'b'.repeat(64), holiday_dependency_fingerprint: 'c'.repeat(64), result_fingerprint: 'd'.repeat(64) })), coordinatorDependencies: { executionStore: { read: async () => ({ phase1: 'COMMITTED' }) } } });
 }
@@ -19,6 +19,25 @@ test('real authorization rejects cross-company and accepts scoped form privilege
  const a = fixture(), plan = { scope, employeeId: 'employee', actor: { id: actorSession.userId, role: 'HR' } };
  assert.equal(await a.authorize({ plan, actorSession, session: {} }), true);
  assert.equal(await a.authorize({ plan: { ...plan, scope: { ...scope, company_kod: 'OTHER' } }, actorSession, session: {} }), false);
+});
+test('bulk authorization queries each unique employee in scope and rejects missing membership', async () => {
+ const session = {}, ids = ['507f191e810c19729de860ea', '507f191e810c19729de860eb'];
+ const plan = { scope, actor: { id: actorSession.userId, role: 'HR' },
+  bulkItems: [...ids, ids[0]].map(employee_id => ({ employee_id })) };
+ let found = ids, calls = 0;
+ const employee = { find(filter) {
+  calls++;
+  assert.deepEqual(filter, { ...scope, _id: mongoose.trusted({ $in: ids }) });
+  return { select(fields) { assert.equal(fields, '_id'); return this; },
+   session(value) { assert.equal(value, session); return this; },
+   lean: async () => found.map(id => ({ _id: new mongoose.Types.ObjectId(id) })) };
+ } };
+ const a = fixture(undefined, undefined, employee);
+ assert.equal(await a.authorize({ plan, actorSession, session }), true);
+ assert.equal(calls, 1);
+ found = ids.slice(1);
+ assert.equal(await a.authorize({ plan, actorSession, session }), false);
+ assert.equal(calls, 2);
 });
 test('approval rejects missing explicit confirmation before context reads', async () => {
  await assert.rejects(fixture().prepareApproval({ input: { action: 'UNDO', confirmed: false, periods: [{}] }, actorSession }), { code: 'INVALID_APPROVED_PLAN' });

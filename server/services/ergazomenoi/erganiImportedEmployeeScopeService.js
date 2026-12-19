@@ -1,5 +1,6 @@
 const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalizedEmployeeFilter');
 const mongoose = require('mongoose');
+const { addDaysUtc } = require('../../utils/date/mondaySundayWeek');
 
 const OUTSIDE_SCOPE_CODE = 'ERGANI_IMPORTED_EMPLOYEE_OUTSIDE_AUTHORIZED_COMPANY_SCOPE';
 const AMBIGUOUS_SCOPE_CODE = 'ERGANI_IMPORTED_EMPLOYEE_AMBIGUOUS_AUTHORIZED_SCOPE';
@@ -36,13 +37,24 @@ function employeeIsEligibleForProdhlomenaOraria(employee) {
             employee.typos_ergodoth_daneismoy === false);
 }
 
-async function hasLendingSideBorrowedEmployees({ employeeModel, team, company_kod }) {
+function hasLendingSideBorrowedEmployees(options) {
+    return hasLoanSideEmployees({ ...options, borrowing: false });
+}
+
+async function hasLoanSideEmployees({ employeeModel, team, company_kod, range, borrowing }) {
     if (!team || !company_kod) return false;
     const employee = await employeeModel.findOne(finalizedEmployeeFilter({
         team,
         company_kod,
         afora_daneismo_ergazomenoy: true,
-        typos_ergodoth_daneismoy: false
+        typos_ergodoth_daneismoy: borrowing,
+        ...(range ? {
+            hmnia_enarxhs_daneismoy: mongoose.trusted({ $lt: addDaysUtc(range.through, 1) }),
+            $or: [{ hmnia_lhxhs_daneismoy: null }, {
+                hmnia_lhxhs_daneismoy: mongoose.trusted({ $gte: new Date(range.from) }),
+                $expr: mongoose.trusted({ $gte: ['$hmnia_lhxhs_daneismoy', '$hmnia_enarxhs_daneismoy'] })
+            }]
+        } : {})
     })).select('_id').lean();
     return Boolean(employee);
 }
@@ -93,6 +105,7 @@ module.exports = {
     assertEmployeeWriteScope,
     employeeIsEligibleForProdhlomenaOraria,
     hasLendingSideBorrowedEmployees,
+    hasLoanSideEmployees,
     employeeIsInAuthorizedScope,
     indexScopedEmployees,
     loadScopedErganiEmployees,

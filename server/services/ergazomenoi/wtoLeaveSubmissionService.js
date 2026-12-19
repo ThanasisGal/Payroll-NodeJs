@@ -8,7 +8,8 @@ const { validEmergencyHourlyLeaveSegments } =
     require('../../utils/ergazomenoi/emergencyHourlyLeaveSegments');
 const { isApprovedHrDailyActualWorkResolution } = require(
     './apasxoliseisHrDailyActualWorkResolutionService');
-const { employeeIsEligibleForProdhlomenaOraria } =
+const { isErganiLoanDay } = require('./employmentReviewLoanOwnershipService');
+const { employeeIsEligibleForProdhlomenaOraria: employeeEligibleForWtoLeave } =
     require('./erganiImportedEmployeeScopeService');
 const { calculateAnnualLeaveEntitlement, dateKey } =
     require('./wtoLeaveEntitlementService');
@@ -31,9 +32,6 @@ function blocker(code, message, row = {}, details = {}) {
     return Object.freeze({ code, message, source_record_id: clean(row._id),
         employee_code: clean(row.kodikos), date: row.hmeromhnia ? dateKey(row.hmeromhnia) : '',
         ...details });
-}
-function employeeEligibleForWtoLeave(employee) {
-    return employeeIsEligibleForProdhlomenaOraria(employee);
 }
 function candidateKind(row) {
     const type = String(row.kathgoria_adeias_apologistika ?? '');
@@ -106,7 +104,7 @@ function validateIdentity(employee, row) {
 }
 
 function buildWtoLeaveCanonicalDataset({ sourceRows = [], employees = [],
-    actualWorkRows = [], historyRows = [] } = {}) {
+    actualWorkRows = [], historyRows = [], loanIntervals } = {}) {
     const employeeByCode = new Map(employees.map((employee) => [clean(employee.kodikos), employee]));
     const actualByCode = new Map();
     for (const row of actualWorkRows) {
@@ -116,6 +114,7 @@ function buildWtoLeaveCanonicalDataset({ sourceRows = [], employees = [],
     }
     const rows = [];
     const blockers = [];
+    const warnings = [];
     const employeeDateKeys = new Set();
     const afmDateKeys = new Set();
     for (const source of [...sourceRows].sort((left, right) =>
@@ -124,12 +123,12 @@ function buildWtoLeaveCanonicalDataset({ sourceRows = [], employees = [],
         const selection = candidateKind(source);
         if (selection.kind === 'excluded') continue;
         const employee = employeeByCode.get(clean(source.kodikos));
+        if (isErganiLoanDay(source, employee, loanIntervals)) continue;
         if (!employee) {
             blockers.push(blocker('WTOLEAVE_CURRENT_EMPLOYEE_NOT_FOUND',
                 'Δεν βρέθηκε σημερινή εγγραφή εργαζομένου για την άδεια.', source));
             continue;
         }
-        if (!employeeEligibleForWtoLeave(employee)) continue;
         if (selection.kind === 'blocked') {
             blockers.push(blocker(selection.code, selection.message, source));
             continue;
@@ -174,7 +173,13 @@ function buildWtoLeaveCanonicalDataset({ sourceRows = [], employees = [],
         let entitlementDebug = null;
         let requiredDays = '';
         let referenceYear = '';
+        const departure = employee.hmeromhnia_apoxorhshs && dateKey(employee.hmeromhnia_apoxorhshs);
+        if (departure && dateKey(source.hmeromhnia) > departure) {
+            warnings.push(blocker('WTOLEAVE_LEAVE_AFTER_DEPARTURE',
+                'Εγκεκριμένη άδεια μετά την καταχωρισμένη αποχώρηση.', source));
+        }
         if (selection.type === 'ΑΔΚΑΝ') {
+            referenceYear = dateKey(source.hmeromhnia).slice(0, 4);
             try {
                 const terms = resolveWtoLeaveEmploymentTerms(employee, source.hmeromhnia,
                     historyRows.filter(row => clean(row.kodikos) === clean(employee.kodikos)));
@@ -186,13 +191,13 @@ function buildWtoLeaveCanonicalDataset({ sourceRows = [], employees = [],
                     previousLeaveServiceYears: terms.previousLeaveServiceYears,
                     actualWorkRows: actualByCode.get(clean(employee.kodikos)) || []
                 });
-                referenceYear = dateKey(source.hmeromhnia).slice(0, 4);
-                requiredDays = String(entitlementDebug.entitledDaysRounded).padStart(3, '0');
-                if (!/^\d{3}$/.test(requiredDays)) throw new Error('entitlement outside schema');
+                const documentedDays = String(entitlementDebug.entitledDaysRounded).padStart(3, '0');
+                if (!/^\d{3}$/.test(documentedDays)) throw new Error('Μη διαθέσιμες τεκμηριωμένες ημέρες δικαιώματος.');
+                requiredDays = documentedDays;
             } catch (error) {
-                blockers.push(blocker(error.code || 'WTOLEAVE_ENTITLEMENT_FAILED',
-                    error.message || 'Απέτυχε ο υπολογισμός δικαιούμενων ημερών.', source));
-                continue;
+                warnings.push(blocker(error.code || 'WTOLEAVE_ENTITLEMENT_UNAVAILABLE',
+                    error.diagnostic ? `Καταγεγραμμένοι όροι · ${error.diagnostic}` :
+                        'Οι ημέρες δικαιώματος δεν τεκμηριώνονται από τους καταγεγραμμένους όρους.', source));
             }
         }
         rows.push(Object.freeze({
@@ -206,7 +211,9 @@ function buildWtoLeaveCanonicalDataset({ sourceRows = [], employees = [],
             entitlement_debug: entitlementDebug
         }));
     }
-    return Object.freeze({ rows, blockers });
+    const duplicates = new Set(blockers.filter(item => item.code.startsWith('WTOLEAVE_DUPLICATE'))
+        .map(item => `${clean(employeeByCode.get(item.employee_code)?.afm)}|${item.date}`));
+    return Object.freeze({ rows: rows.filter(row => !duplicates.has(`${row.afm}|${row.date}`)), blockers, warnings });
 }
 
 function analyticsFromRow(row) {

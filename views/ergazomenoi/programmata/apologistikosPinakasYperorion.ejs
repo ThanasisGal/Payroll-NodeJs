@@ -80,7 +80,8 @@
                 <span aria-hidden="true">|</span>
                 <span>Ημέρες: <strong id="wtoOvertimeDayCount">0</strong></span>
                 <span aria-hidden="true">|</span>
-                <span>Σύνολο Υποβαλλόμενων Υπερωριών: <strong id="wtoOvertimeSubmittedTotal">0:00</strong></span>
+                <span>Προς υποβολή <strong id="wtoOvertimeSubmittedTotal">00:00</strong></span>
+                <span>Κάλυψη <strong id="wtoOvertimeCoveredTotal">00:00</strong></span>
             </div>
 
             <div id="wtoOvertimeResultsScroll" class="table-responsive mt-3"
@@ -89,16 +90,17 @@
                 <table class="table table-sm table-striped table-bordered align-middle text-nowrap">
                     <thead class="position-sticky top-0 bg-white"><tr>
                         <th>Κωδικός</th><th>ΑΦΜ</th><th>Εργαζόμενος</th><th>Ημερομηνία</th>
-                        <th>Προς υποβολή</th><th>Τύπος</th><th>Από</th><th>Έως</th><th>Κατάσταση</th>
+                        <th>Βεβαιωμένη 40%</th><th>60%</th><th>120%</th><th>Εκκρεμότητες</th><th>Ακριβή διαστήματα</th>
+                        <th>Προς υποβολή</th><th>Κάλυψη</th><th>Ακάλυπτα</th><th>Νομική κατάσταση και δήλωση</th>
                     </tr></thead>
-                    <tbody id="wtoOvertimeRows"><tr><td colspan="9" class="text-center text-muted">Δεν υπάρχει προεπισκόπηση.</td></tr></tbody>
+                    <tbody id="wtoOvertimeRows"><tr><td colspan="13" class="text-center text-muted">Δεν υπάρχει προεπισκόπηση.</td></tr></tbody>
                 </table>
             </div>
 
         </div>
         <div class="card-footer mt-auto d-flex gap-2 flex-wrap">
             <button class="btn btn-danger" type="button" id="wtoOvertimeSubmitButton" disabled>
-                <i class="bi bi-send-check"></i> Τελική Υποβολή WTOOvA στο ΕΡΓΑΝΗ
+                <i class="bi bi-send-check"></i> Δοκιμαστική υποβολή WTOOvA
             </button>
             <a class="btn btn-brown" href="/mainapp"><i class="bi bi-chevron-double-left"></i> Επιστροφή</a>
         </div>
@@ -110,4 +112,5 @@
 
 <script src="<%= script('ergazomenoi/programmata/erganiFormsSwal') %>"></script>
 <script src="<%= script('ergazomenoi/genika/erganiRestSubmissionUi') %>"></script>
+<script nonce="<%= nonce %>" src="/static/js/ergazomenoi/programmata/employmentTimeReadProjection.js"></script>
 <script nonce="<%= nonce %>" src="<%= script('ergazomenoi/programmata/wtoOvertime.js') %>"></script>

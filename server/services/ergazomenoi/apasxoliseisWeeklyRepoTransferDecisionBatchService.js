@@ -28,7 +28,7 @@ const {
     buildCanonicalSnapshot, fingerprintSnapshot
 } = require('./apasxoliseisWeeklyRepoTransferDecisionReconstructionService');
 const {
-    resolveWeeklyRepoTransferDecisionFromPreparedWeek,
+    resolveWeeklyRepoTransferWithRecordedDecision,
     buildAppliedOnlyWeeklyRepoTransferDecisionRecords,
     appliedHistoryPresentation
 } = require('./apasxoliseisWeeklyRepoTransferPreparedStage2ResolverService');
@@ -261,7 +261,7 @@ async function loadWeeklyRepoTransferDecisionBatch({
     }
     const applyProtection = { authorized, runtimeEnabled: runtimeState.enabled,
         indexReady: indexState.ready };
-    const resolvedPreparedWeeks = inputs.weeklyInputs.map((weeklyInput) => {
+    const resolvedPreparedWeeks = await Promise.all(inputs.weeklyInputs.map((weeklyInput) => {
         const employeeCode = text(weeklyInput.diagnosticContext?.employee_kodikos ||
             weeklyInput.weekRows?.[0]?.kodikos);
         const weekStart = dateKeyUtc(weeklyInput.diagnosticContext?.week_start ||
@@ -269,8 +269,8 @@ async function loadWeeklyRepoTransferDecisionBatch({
         const contextInfo = weeklyContexts.get(`${employeeCode}|${weekStart}`) || {};
         const effectiveHolidayContext = weeklyHolidayContexts.get(
             `${employeeCode}|${weekStart}`) || {};
-        return resolveWeeklyRepoTransferDecisionFromPreparedWeek({ weeklyInput,
-            scope: { ...scope, company_kodikos: session.companyKodikos,
+        return resolveWeeklyRepoTransferWithRecordedDecision({ weeklyInput,
+            scope: { ...scope, company_kodikos: session.companyKodikos, year: session.yearInUse,
                 ypokatasthma: normalized.ypokatasthma },
             canonicalDecisionContext: { employee: contextInfo.employee,
                 weeklyProfileInfo: contextInfo.profileInfo,
@@ -282,7 +282,7 @@ async function loadWeeklyRepoTransferDecisionBatch({
             decisions, executions, applyProtection,
             presentationStart: normalized.start.date, presentationEnd: normalized.end.date,
             canonicalSnapshotBuilder, snapshotFingerprintBuilder });
-    });
+    }));
     const currentRecords = resolvedPreparedWeeks.map((resolved) => resolved.record).filter(Boolean);
     const currentProposalIds = new Set(currentRecords.map((record) =>
         String(record.proposal_id || '')));

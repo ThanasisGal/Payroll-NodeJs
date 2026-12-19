@@ -5,15 +5,17 @@ const { finalizedEmployeeFilter } = require('../../utils/ergazomenoi/finalizedEm
 const { preloadEmployeeEmploymentCycleContexts, distinctHireDates } = require('./employeeEmploymentCycleContextLoaderService');
 const { buildEmploymentCycles } = require('./employeeEmploymentCycleResolverService');
 const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
+const { loanRecordCondition, withoutReceivedLoans } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 const capabilities = new WeakMap();
-const fields = 'kodikos ypokatasthma hmeromhnia_proslhpshs hmeromhnia_apoxorhshs ' +
+const fields = 'kodikos ypokatasthma eponymo onoma hmeromhnia_proslhpshs hmeromhnia_apoxorhshs ' +
     'afora_daneismo_ergazomenoy typos_ergodoth_daneismoy hmnia_enarxhs_daneismoy hmnia_lhxhs_daneismoy';
 const start = key => new Date(`${key}T00:00:00.000Z`);
 const end = key => new Date(`${key}T23:59:59.999Z`);
 
 // Only this database reader issues a capability. Neither request $nor clauses
 // nor a serialized/caller-created object can authorize an exclusion.
-async function loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthma = '', kodikos = '', employeeCodes = null, session = null }, dependencies = {}) {
+async function loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthma = '', kodikos = '', employeeCodes = null,
+    session = null, includeLoanScope = true }, dependencies = {}) {
     const models = require('../../models/ergazomenoi');
     const employeeModel = dependencies.employeeModel || models.ErgazomenoiModel;
     const historyModel = dependencies.historyModel || models.IstorikoProslhpseonAllagonModel;
@@ -48,13 +50,13 @@ async function loadEmploymentReviewLifecycleScope({ team, companyId, ypokatasthm
         cycles.forEach((cycle, index) => {
             if (!cycle.departure_date) return;
             const next = cycles[index + 1];
-            const descriptor = { ...rowIdentity, departureEnd: end(cycle.departure_date),
+            const descriptor = { ...rowIdentity, hireStart: start(cycle.hire_date), departureEnd: end(cycle.departure_date),
                 ...(next ? { nextHireStart: start(next.hire_date) } : {}) };
             descriptors.push(descriptor);
             exclusions.push({ ...rowIdentity, hmeromhnia: mongoose.trusted({ $gt: descriptor.departureEnd,
                 ...(next ? { $lt: descriptor.nextHireStart } : {}) }) });
         });
-        if (employee.afora_daneismo_ergazomenoy !== true) continue;
+        if (!includeLoanScope || employee.afora_daneismo_ergazomenoy !== true) continue;
         const from = dateKeyUtc(employee.hmnia_enarxhs_daneismoy), to = dateKeyUtc(employee.hmnia_lhxhs_daneismoy);
         if (!from || employee.hmnia_lhxhs_daneismoy && !to || to && to < from ||
             typeof employee.typos_ergodoth_daneismoy !== 'boolean') continue;
@@ -85,9 +87,24 @@ function verifiedEmploymentExclusions(employmentScope, filter) {
     return verified.exclusions.map(row => ({ ...row, hmeromhnia: mongoose.trusted({ ...row.hmeromhnia }) }));
 }
 
-function applyEmploymentReviewLifecycleScope(filter, employmentScope) {
+function applyEmploymentReviewLifecycleScope(filter, employmentScope, { includeReceivedLoans = false } = {}) {
     const exclusions = verifiedEmploymentExclusions(employmentScope, filter);
-    if (exclusions.length) filter.$nor = mongoose.trusted([...(Array.isArray(filter.$nor) ? filter.$nor : []), ...exclusions]);
+    const lifecycleExclusions = includeReceivedLoans
+        ? exclusions.map(withoutReceivedLoans)
+        : [...exclusions, loanRecordCondition(true)];
+    if (lifecycleExclusions.length) {
+        filter.$nor = mongoose.trusted([...(Array.isArray(filter.$nor) ? filter.$nor : []), ...lifecycleExclusions]);
+    }
     return filter;
 }
-module.exports = { loadEmploymentReviewLifecycleScope, verifiedEmploymentExclusions, applyEmploymentReviewLifecycleScope };
+function reviewDepartureDate(row, descriptors) {
+    const date = dateKeyUtc(row.hmeromhnia);
+    if (!date) return null;
+    const matches = descriptors.filter(descriptor => row.kodikos === descriptor.kodikos &&
+        row.ypokatasthma === descriptor.ypokatasthma &&
+        date >= dateKeyUtc(descriptor.hireStart) && date <= dateKeyUtc(descriptor.departureEnd));
+    return matches.length === 1 ? dateKeyUtc(matches[0].departureEnd) : null;
+}
+
+module.exports = { loadEmploymentReviewLifecycleScope, verifiedEmploymentExclusions, applyEmploymentReviewLifecycleScope,
+    reviewDepartureDate };

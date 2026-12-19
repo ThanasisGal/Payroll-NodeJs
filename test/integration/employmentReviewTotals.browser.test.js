@@ -152,10 +152,10 @@ test('Chromium: independent employee totals, unknown values and responsive Stage
         ? { ...row, ores_ergasias_apologistika: null, ores_pragmatikhs_ergasias_apologistika: null } : row));
     assert.equal(await page.locator('#resultsTable .stage4-hours-unavailable').count() > 0, true);
     const unknown = page.locator('#resultsTable .grand-total-row .stage4-hours-unavailable').first();
-    assert.match(await unknown.getAttribute('title'), /δεν είναι τεκμηριωμένη/);
-    assert.match(await unknown.getAttribute('aria-label'), /δεν είναι τεκμηριωμένη/);
-    assert.equal(await unknown.textContent(), '0.00');
-    assert.match(await unknown.ariaSnapshot(), /note.*δεν είναι τεκμηριωμένη/);
+    assert.ok(await unknown.getAttribute('title'));
+    assert.equal(await unknown.getAttribute('aria-label'), await unknown.getAttribute('title'));
+    assert.equal(await unknown.textContent(), 'ⓘ');
+    assert.match(await unknown.ariaSnapshot(), /img/);
     await unknown.focus();
     assert.equal(await unknown.evaluate(node => document.activeElement === node), true);
     // A second synthetic employee verifies isolation between subtotal groups.
@@ -183,20 +183,20 @@ test('Chromium: independent employee totals, unknown values and responsive Stage
             await settleLayout(page);
             assert.equal(await page.locator('#resultsTable').isVisible(), true);
             const subtotal = page.locator('.employee-subtotal-row[data-group-id="group-0039"]');
-            assert.match(await subtotal.locator('td').nth(1).textContent(), /175\.50/);
-            assert.match(await subtotal.locator('td').nth(2).textContent(), /0\.50/);
-            assert.match(await subtotal.locator('td').nth(5).textContent(), /0\.00/);
-            assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0050"] td').nth(1).textContent(), /8\.00/);
-            assert.match(await page.locator('.grand-total-row td').nth(1).textContent(), /183\.50/);
-            assert.match(await page.locator('.grand-total-row td').nth(2).textContent(), /0\.50/);
-            assert.match(await page.locator('.grand-total-row td').nth(5).textContent(), /0\.00/);
+            assert.match(await subtotal.locator('td').nth(2).textContent(), /175\.50/);
+            assert.match(await subtotal.locator('td').nth(3).textContent(), /0\.50/);
+            assert.equal(await subtotal.getByRole('button', { name: 'Ανάλυση συνόλων εργαζομένου' }).count(), 1);
+            assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0050"] td').nth(2).textContent(), /8\.00/);
+            assert.match(await page.locator('.grand-total-row td').nth(2).textContent(), /183\.50/);
+            assert.match(await page.locator('.grand-total-row td').nth(3).textContent(), /0\.50/);
+            assert.equal(await page.locator('.grand-total-row').getByRole('button', { name: 'Ανάλυση γενικών συνόλων' }).count(), 1);
             const alignment = await page.evaluate(() => {
                 const table = document.getElementById('resultsTable');
                 const cells = [...table.querySelectorAll('.employee-detail-row:not(.d-none) > td:nth-child(n + 7), .employee-subtotal-row:not(.d-none) > td:nth-child(n + 2), .grand-total-row > td:nth-child(n + 2)')];
                 const clocks = [...table.querySelectorAll('.employee-detail-row:not(.d-none) .stage4-hours-clock, .employee-subtotal-row:not(.d-none) .stage4-hours-clock, .grand-total-row .stage4-hours-clock')];
                 const decimals = [...table.querySelectorAll('.employee-detail-row:not(.d-none) .stage4-hours-decimal, .employee-subtotal-row:not(.d-none) .stage4-hours-decimal, .grand-total-row .stage4-hours-decimal')];
                 return {
-                    cells: cells.map(cell => getComputedStyle(cell).textAlign),
+                    cells: cells.filter(cell => !cell.querySelector('.stage4-overtime-details')).map(cell => getComputedStyle(cell).textAlign),
                     clocks: clocks.map(node => ({ text: node.textContent, align: getComputedStyle(node).textAlign,
                         offset: node.getBoundingClientRect().left - node.parentElement.getBoundingClientRect().left })),
                     decimals: decimals.map(node => ({ text: node.textContent, align: getComputedStyle(node).textAlign,
@@ -238,11 +238,12 @@ test('Chromium: independent employee totals, unknown values and responsive Stage
     const missing = structuredClone(loaded);
     missing[0].ores_ergasias_apologistika = null;
     await page.evaluate(rows => renderReviewRows(rows), [...missing, verified]);
-    assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0039"] td').nth(1).textContent(), /0\.00/);
-    assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0039"] td').nth(2).textContent(), /0\.50/);
-    assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0050"] td').nth(1).textContent(), /8\.00/);
-    assert.match(await page.locator('.grand-total-row td').nth(1).textContent(), /0\.00/);
-    assert.match(await page.locator('.grand-total-row td').nth(2).textContent(), /0\.50/);
+    assert.equal(await page.locator('.employee-subtotal-row[data-group-id="group-0039"] td').nth(2)
+        .locator('.stage4-hours-unavailable').count(), 1);
+    assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0039"] td').nth(3).textContent(), /0\.50/);
+    assert.match(await page.locator('.employee-subtotal-row[data-group-id="group-0050"] td').nth(2).textContent(), /8\.00/);
+    assert.equal(await page.locator('.grand-total-row td').nth(2).locator('.stage4-hours-unavailable').count(), 1);
+    assert.match(await page.locator('.grand-total-row td').nth(3).textContent(), /0\.50/);
     assert.equal(JSON.stringify(loaded), originalRows);
     const semantics = await page.evaluate(() => {
         const row = currentReviewRows.find(row => row.history_terms_unavailable);

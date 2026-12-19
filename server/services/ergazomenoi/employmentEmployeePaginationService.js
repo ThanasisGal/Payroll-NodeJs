@@ -5,7 +5,7 @@ const { hashCanonical } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { addDaysUtc, dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { finalizedEmployeeFilter } = require('../../utils/ergazomenoi/finalizedEmployeeFilter');
 
-const limits = new Set(['50', '100', '200', '500', 'all']);
+const limits = new Set(['10', '20', '30', '40', '50', '100', '200', '500', 'all']);
 const workerBatchSize = 100;
 
 function groupError(code, reason) {
@@ -90,7 +90,7 @@ async function selectLiveReviewGroup(model, filter, options, { employeeModel, se
         const scopedFilter = restrictEmployeeCodes({ ...filter }, exceptions.map(row => row.kodikos));
         const { employmentScope } = await loadEmploymentReviewLifecycleScope({ team: filter.team,
             companyId: filter.company_kod, ypokatasthma: filter.ypokatasthma, employeeCodes: scopedFilter.kodikos, session });
-        applyEmploymentReviewLifecycleScope(scopedFilter, employmentScope);
+        applyEmploymentReviewLifecycleScope(scopedFilter, employmentScope, { includeReceivedLoans: true });
         if (scopedFilter.$nor?.length) {
             const surviving = model.aggregate([{ $match: scopedFilter }, { $group: { _id: '$kodikos' } }]);
             if (session) surviving.session(session);

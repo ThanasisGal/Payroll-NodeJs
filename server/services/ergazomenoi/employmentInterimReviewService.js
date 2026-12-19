@@ -5,6 +5,7 @@ const { buildDeclaredScheduleUpdate } = require('./prodhlomenaOrariaSchedulePoli
 const { buildDigitalCardsUpdate } = require('./prodhlomenaOrariaCardsPolicy');
 const { athensBusinessDate, interimError, interimFrozenRevision, interimWeekKey } = require('./employmentInterimScopeService');
 const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
+const interimCalculationSources = new WeakMap();
 
 function sourceFingerprint(row) {
     return interimFrozenRevision([
@@ -46,7 +47,7 @@ function needsDecisionReview(row, inputContext) {
 // The shared calculator always counts a scoped row in its intermediate write batch.
 // A day approved by HR keeps its canonical fields and receives only coverage metadata.
 function interimCalculationRowModel(model) {
-    return {
+    const adapter = {
         find: (...args) => model.find(...args),
         async bulkWrite(operations, options) {
             if (!operations.length || !operations.every(({ updateOne }) =>
@@ -64,6 +65,13 @@ function interimCalculationRowModel(model) {
             }), options);
         }
     };
+    interimCalculationSources.set(adapter, model);
+    return adapter;
 }
 
-module.exports = { sourceFingerprint, reviewEvidence, staleReviewError, needsDecisionReview, interimCalculationRowModel };
+function interimCalculationSourceModel(adapter) {
+    return interimCalculationSources.get(adapter);
+}
+
+module.exports = { sourceFingerprint, reviewEvidence, staleReviewError, needsDecisionReview,
+    interimCalculationRowModel, interimCalculationSourceModel };

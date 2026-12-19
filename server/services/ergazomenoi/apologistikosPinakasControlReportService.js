@@ -8,15 +8,16 @@ const { finalizedEmployeeFilter } = require('./../../utils/ergazomenoi/finalized
 const mongoose = require('mongoose');
 const { ProdhlomenaOrariaModel, ErgazomenoiModel } = require('../../models/ergazomenoi');
 const { CompaniesModel } = require('../../models/companies');
-const { employeeIsEligibleForProdhlomenaOraria } =
-    require('./erganiImportedEmployeeScopeService');
+const { isErganiLoanDay, loadErganiLoanIntervals } = require('./employmentReviewLoanOwnershipService');
 const { belongsToCanonicalApologistikoBook } =
     require('./apasxoliseisPredeclaredRepoBookRuleService');
+const { loadEmploymentReviewLifecycleScope, verifiedEmploymentExclusions } =
+    require('./employmentReviewLifecycleScopeService');
 
 const PRODHLomena_PROJECTION = Object.freeze([
     '_id', 'ypokatasthma', 'kodikos', 'hmeromhnia', 'apologistiko_biblio',
     'kathgoria_ergasias_apologistika', 'kathgoria_ergasias', 'repo',
-    'repo_apologistika', 'orphan_card_resolution',
+    'repo_apologistika', 'orphan_card_resolution', 'ergani_pipeline.employment_loan',
     'apo_ora_01_apologistika', 'eos_ora_01_apologistika',
     'apo_ora_02_apologistika', 'eos_ora_02_apologistika',
     'apo_ora_03_apologistika', 'eos_ora_03_apologistika'
@@ -81,10 +82,11 @@ function frozenEligibilityError(employeeCode) {
     });
 }
 function filterEligibleApologistikosSource({ rows = [], employees = [],
-    requireFrozenEligibility = false } = {}) {
+    requireFrozenEligibility = false, loanIntervals } = {}) {
     const employeesByCode = new Map(employees.map((employee) => [clean(employee?.kodikos), employee]));
+    const localRows = rows.filter(row => !isErganiLoanDay(row, employeesByCode.get(clean(row.kodikos)), loanIntervals));
     if (requireFrozenEligibility) {
-        const relevantCodes = [...new Set(rows.map((row) => clean(row?.kodikos)).filter(Boolean))];
+        const relevantCodes = [...new Set(localRows.map((row) => clean(row?.kodikos)).filter(Boolean))];
         for (const employeeCode of relevantCodes) {
             const employee = employeesByCode.get(employeeCode);
             if (!employee ||
@@ -98,12 +100,11 @@ function filterEligibleApologistikosSource({ rows = [], employees = [],
             }
         }
     }
-    const filteredEmployees = employees.filter(employeeIsEligibleForProdhlomenaOraria);
-    const excludedCodes = new Set(employees.filter((employee) =>
-        !employeeIsEligibleForProdhlomenaOraria(employee)).map((employee) => clean(employee.kodikos)));
-    const filteredRows = rows.filter((row) => !excludedCodes.has(clean(row?.kodikos)));
-    return Object.freeze({ rows: Object.freeze(filteredRows),
-        employees: Object.freeze(filteredEmployees) });
+    const finalized = employees.filter(employee => employee.oristikh_enhmerosh !== false);
+    const draftCodes = new Set(employees.filter(employee => employee.oristikh_enhmerosh === false)
+        .map(employee => clean(employee.kodikos)));
+    return Object.freeze({ rows: Object.freeze(localRows.filter(row => !draftCodes.has(clean(row.kodikos)))),
+        employees: Object.freeze(finalized) });
 }
 
 function buildCanonicalApologistikosRows({ rows = [], employees = [], normalizeAdjacent = true, controlReport = false } = {}) {
@@ -179,6 +180,12 @@ async function buildReport({ team, company_kod, input, models = {} }) {
     const employeeModel = models.ErgazomenoiModel || ErgazomenoiModel;
     const query = { team: scopeTeam, company_kod: scopeCompany, ypokatasthma: criteria.ypokatasthma,
         hmeromhnia: mongoose.trusted({ $gte: criteria.startDate, $lte: criteria.endDate }) };
+    const { employmentScope } = await loadEmploymentReviewLifecycleScope({ team: scopeTeam,
+        companyId: scopeCompany, ypokatasthma: criteria.ypokatasthma, includeLoanScope: false }, {
+        employeeModel, historyModel: models.IstorikoProslhpseonAllagonModel
+    });
+    const exclusions = verifiedEmploymentExclusions(employmentScope, query);
+    if (exclusions.length) query.$nor = mongoose.trusted(exclusions);
     // Control printing reads stored results and does not prepare a submission.
     const storedRows = await prodhlomenaModel.find(query).select(PRODHLomena_PROJECTION.join(' ')).lean();
     const decisions = await (models.RepoDecisionModel || RepoDecision).find({
@@ -193,7 +200,8 @@ async function buildReport({ team, company_kod, input, models = {} }) {
         kodikos: mongoose.trusted({ $in: employeeCodes }) };
     const employees = employeeCodes.length
         ? await employeeModel.find(finalizedEmployeeFilter(employeeQuery)).select(`${EMPLOYEE_PROJECTION.join(' ')} -_id`).lean() : [];
-    const eligibleSource = filterEligibleApologistikosSource({ rows: storedRows, employees });
+    const loanIntervals = await loadErganiLoanIntervals({ scope: query, rows: storedRows, employeeModel });
+    const eligibleSource = filterEligibleApologistikosSource({ rows: storedRows, employees, loanIntervals });
     const canonicalRows = buildCanonicalApologistikosRows({ ...eligibleSource, normalizeAdjacent: false, controlReport: true });
     return { ...buildReportFromCanonical({ canonicalRows, criteria }), query, employeeQuery };
 }

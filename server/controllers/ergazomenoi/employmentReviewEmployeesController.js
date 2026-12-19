@@ -2,13 +2,14 @@
 
 const mongoose = require('mongoose');
 const { LOAN_FIELDS, ownsEmploymentReviewDate } = require('../../services/ergazomenoi/employmentReviewLoanOwnershipService');
-const { ErgazomenoiModel, IstorikoProslhpseonAllagonModel } = require('../../models/ergazomenoi');
+const { ErgazomenoiModel, IstorikoProslhpseonAllagonModel, ProdhlomenaOrariaModel } = require('../../models/ergazomenoi');
 const { YpokatasthmataModel } = require('../../models/companies');
 const { dateRange } = require('../../middlewares/programmataAccessScope');
 const { LIFECYCLE_HISTORY_FIELDS } = require('../../services/ergazomenoi/employeeEmploymentCycleContextLoaderService');
 const { buildEmploymentCycles } = require('../../services/ergazomenoi/employeeEmploymentCycleResolverService');
 const { dateKeyUtc } = require('../../utils/date/mondaySundayWeek');
 const { semanticHistoryRows } = require('../../utils/ergazomenoi/employmentHistoryCanonicalStatus');
+const { loanRecordCondition } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 const dropdown = require('../../dropdowns/ergazomenoi/ergazomenoi');
 
 const allowedKeys = new Set(['apo_hmeromhnia', 'eos_hmeromhnia', 'ypokatasthma',
@@ -60,7 +61,8 @@ function overlapsPeriod(employee, history, period) {
 }
 
 function createHandler({ employeeModel = ErgazomenoiModel,
-    historyModel = IstorikoProslhpseonAllagonModel, branchModel = YpokatasthmataModel } = {}) {
+    historyModel = IstorikoProslhpseonAllagonModel, branchModel = YpokatasthmataModel,
+    dailyModel = ProdhlomenaOrariaModel } = {}) {
     return async (req, res) => {
         try {
             const { period, branch, search, value, page } = validateQuery(req.query);
@@ -100,10 +102,22 @@ function createHandler({ employeeModel = ErgazomenoiModel,
             // Match the existing context loader's legacy duplicate-master rule:
             // each physical relationship keeps its own dates; shared code history
             // cannot be attributed to one duplicate safely. Never join their spans.
-            const matching = employees.filter(employee => overlapsPeriod(employee,
+            const matching = new Set(employees.filter(employee => overlapsPeriod(employee,
                 employeeCounts.get(employee.kodikos) === 1
-                    ? historyByCode.get(employee.kodikos) || [] : [], period));
-            const eligible = [...new Map(matching.map(employee => [employee.kodikos, employee])).values()];
+                    ? historyByCode.get(employee.kodikos) || [] : [], period)));
+            const matchingCodes = new Set([...matching].map(employee => employee.kodikos));
+            const excludedCodes = codes.filter(code => !matchingCodes.has(code));
+            const received = new Set(excludedCodes.length ? await dailyModel.distinct('kodikos', {
+                ...identity, ypokatasthma: branch, kodikos: mongoose.trusted({ $in: excludedCodes }),
+                hmeromhnia: mongoose.trusted({
+                    $gte: new Date(`${period.startIso}T00:00:00.000Z`),
+                    $lte: new Date(`${period.endIso}T23:59:59.999Z`)
+                }),
+                ...loanRecordCondition(true)
+            }) : []);
+            const eligible = [...new Map(employees.filter(employee =>
+                matching.has(employee) || received.has(employee.kodikos))
+                .map(employee => [employee.kodikos, employee])).values()];
             // Apply pagination after lifecycle resolution, so gaps do not hide later matches.
             const start = value ? 0 : (page - 1) * 50;
             const items = eligible.slice(start, start + (value ? 1 : 50)).map(employee => {

@@ -63,7 +63,7 @@ function normalizeLeaveCategory(classification, value) {
     assertHrSelectableLeaveCategory(normalized);
     return normalized;
 }
-function normalizeItem(item, index, classification, category) {
+function normalizeItem(item, index, classification, prepareItems) {
     strictFields(item, ITEM_FIELDS, 'STAGE3_BULK_ITEM_FIELDS_NOT_ALLOWED',
         `Η επιλεγμένη εγγραφή ${index + 1} περιέχει μη επιτρεπτά πεδία.`);
     const employeeId = text(item.employee_id);
@@ -84,7 +84,7 @@ function normalizeItem(item, index, classification, category) {
             base.leave_category = normalizeLeaveCategory(base.final_classification, item.leave_category);
         }
         const expectedVersion = Number(item.expected_stage3_version);
-        if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+        if (!prepareItems && (!Number.isInteger(expectedVersion) || expectedVersion < 0)) {
             fail('INVALID_STAGE3_VERSION',
                 `Η επιλεγμένη εγγραφή ${index + 1} δεν έχει έγκυρη έκδοση Stage 3.`);
         }
@@ -95,15 +95,16 @@ function normalizeItem(item, index, classification, category) {
             fail('INVALID_STAGE3_BULK_WEEK_SCOPE',
                 `Η επιλεγμένη εγγραφή ${index + 1} δεν ανήκει στο δηλωμένο εβδομαδιαίο πλαίσιο.`);
         }
-        return Object.freeze({ ...base, week_start: weekStart, week_end: weekEnd,
-            decision_date: decisionDate,
+        const selectors = { ...base, week_start: weekStart, week_end: weekEnd, decision_date: decisionDate };
+        if (prepareItems) return Object.freeze(selectors);
+        return Object.freeze({ ...selectors,
             expected_input_fingerprint: fingerprint(item.expected_input_fingerprint,
                 'expected_input_fingerprint'), expected_stage3_version: expectedVersion });
     } catch (error) {
         return Object.freeze({ ...base, input_error: error });
     }
 }
-function normalizeStage3BulkPreviewCommand(command = {}) {
+function normalizeStage3BulkPreviewCommand(command = {}, { prepareItems = false } = {}) {
     strictFields(command, COMMAND_FIELDS, 'STAGE3_BULK_FIELDS_NOT_ALLOWED',
         'Το αίτημα μαζικής προεπισκόπησης Stage 3 περιέχει μη επιτρεπτά πεδία.');
     const ypokatasthma = text(command.ypokatasthma);
@@ -122,7 +123,7 @@ function normalizeStage3BulkPreviewCommand(command = {}) {
             `Επιτρέπονται έως ${MAX_STAGE3_BULK_PREVIEW_ITEMS} επιλεγμένες εγγραφές.`);
     }
     if (command.correction === true && command.items.length !== 1) fail('BULK_CORRECTION_FORBIDDEN','Η διόρθωση επιτρέπεται μόνο για μία ημέρα.');
-    const items = command.items.map((item, index) => normalizeItem(item, index, classification, leaveCategory));
+    const items = command.items.map((item, index) => normalizeItem(item, index, classification, prepareItems));
     const identities = new Set();
     for (const item of items) {
         if (item.input_error) continue;
@@ -206,15 +207,19 @@ function canonicalFingerprintCommand({ command, requestScope, readyItems }) {
                 .localeCompare(`${b.employee_id}|${b.week_start}|${b.decision_date}|${b.row_id}`)) };
 }
 async function buildWeeklyHrStage3BulkPreview({ command: rawCommand, requestScope = {},
-    loadAuthoritativeContext, leaveCategoryLabel = '', simulateSequential = false, loadConcurrency = PREVIEW_LOAD_CONCURRENCY } = {}) {
+    loadAuthoritativeContext, leaveCategoryLabel = '', simulateSequential = false,
+    loadConcurrency = PREVIEW_LOAD_CONCURRENCY, prepareItems = false } = {}) {
     if (typeof loadAuthoritativeContext !== 'function') fail(
         'STAGE3_BULK_CONTEXT_LOADER_REQUIRED',
         'Δεν είναι διαθέσιμη η ασφαλής προεπισκόπηση Stage 3.', 503);
-    const command = normalizeStage3BulkPreviewCommand(rawCommand);
-    const results = await mapWithConcurrency(command.items, async (item) => {
+    const command = normalizeStage3BulkPreviewCommand(rawCommand, { prepareItems });
+    const results = await mapWithConcurrency(command.items, async (selection) => {
         try {
-            if (item.input_error) throw item.input_error;
-            const context = await loadAuthoritativeContext(item, command);
+            if (selection.input_error) throw selection.input_error;
+            const context = await loadAuthoritativeContext(selection, command);
+            const item = prepareItems ? { ...selection,
+                expected_input_fingerprint: buildStage3InputFingerprint(context).fingerprint,
+                expected_stage3_version: Number(context.upstream?.stage3_version || 0) } : selection;
             assertAuthoritativePreviewItem({ context, item, command });
             return { valid: true, context, item: { ...item,
                 employee_kodikos: text(context.scope?.employee_kodikos) || item.employee_kodikos,
@@ -222,7 +227,7 @@ async function buildWeeklyHrStage3BulkPreview({ command: rawCommand, requestScop
                 before: positiveClassification(context.row) || 'UNCLASSIFIED',
                 after: item.final_classification || command.final_classification, outcome: 'APPLY' } };
         } catch (error) {
-            return { valid: false, failure: publicFailure(item, error) };
+            return { valid: false, failure: publicFailure(selection, error) };
         }
     }, Math.max(1, Math.min(PREVIEW_LOAD_CONCURRENCY, Number(loadConcurrency) || 1)));
     if (simulateSequential && results.every((result) => result.valid)) {

@@ -8,6 +8,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const ExcelJS = require('exceljs');
 const { chromium } = require('playwright');
+const { frontendSyntheticFunctions } = require('../fixtures/frontendSyntheticFunctions');
 const root = path.resolve(__dirname, '../..');
 
 // Use production functions along the requested Search -> stored payload -> lazy
@@ -334,17 +335,11 @@ test('Chromium: editor link opens a new tab and skips the layout loader; history
     } finally { await browser.close(); }
 });
 
-test('Chromium: unknown work and overtime show accessible zeros while calculations and Excel stay unavailable', async () => {
+test('Chromium: unknown work and overtime show accessible explanations and stay unavailable in exports', async () => {
     const source = fs.readFileSync(path.join(root,
         'public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js'), 'utf8');
-    const names = ['escapeHtml', 'num', 'hours', 'effectiveWorkHoursValue', 'stage4WorkMinutes',
-        'formatStage4HoursMinutes', 'renderStage4DecimalHours', 'renderStage4HoursValue',
-        'renderHoursCell', 'createEmptyTotals', 'addRowToTotals',
-        'sumYperergasia', 'sumNomimiYperoria', 'sumParanomiYperoria', 'sumUiYperoria'];
-    const code = names.map(name => {
-        const match = source.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n}'));
-        assert.ok(match, name); return match[0];
-    }).join('\n');
+    const code = frontendSyntheticFunctions(source, ['renderHoursCell', 'stage4DayValues', 'stage4DurationHtml',
+        'stage4AggregateDuration', 'createEmptyTotals', 'addRowToTotals'], ['calculateHolidayDisplayHours']);
     const { reviewTotalsRow } = require('../fixtures/employmentReviewTotalsFixture');
     const unknown = reviewTotalsRow({ ores_ergasias_apologistika: null,
         ores_pragmatikhs_ergasias_apologistika: null,
@@ -362,17 +357,23 @@ test('Chromium: unknown work and overtime show accessible zeros while calculatio
         await page.setContent('<body></body>');
         await page.addScriptTag({ path: path.join(root,
             'public/js/ergazomenoi/programmata/employmentReviewNumbers.js') });
-        await page.addScriptTag({ content: code });
+        await page.addScriptTag({ path: path.join(root,
+            'public/js/ergazomenoi/programmata/employmentTimeReadProjection.js') });
+        await page.addScriptTag({ content: 'function calculateHolidayDisplayHours() { return 0; }\n' + code });
         const result = await page.evaluate(({ unknown, zero, valid }) => {
             const snapshot = JSON.stringify(unknown), totals = createEmptyTotals();
             addRowToTotals(totals, unknown); addRowToTotals(totals, valid);
-            document.body.innerHTML = `<div id="work">${renderHoursCell(unknown)}</div>
-                <div id="overwork">${renderStage4DecimalHours(sumYperergasia(unknown))}</div>
-                <div id="overtime">${renderStage4DecimalHours(sumUiYperoria(unknown))}</div>
+            const values = stage4DayValues(unknown, 0);
+            const overwork = values.analysis.ores_yperergasias_apologistika;
+            const overtime = values.analysis.ores_nominhs_yperorias_apologistika;
+            document.body.innerHTML = `<div id="work">${renderHoursCell(unknown, null, values.display.payable.reason)}</div>
+                <div id="overwork">${stage4DurationHtml(overwork)}</div>
+                <div id="overtime">${stage4DurationHtml(overtime)}</div>
                 <div id="zero">${renderHoursCell(zero)}</div>
                 <div id="valid">${renderHoursCell(valid)}</div>`;
             return { work: effectiveWorkHoursValue(unknown), minutes: stage4WorkMinutes(unknown),
-                overwork: sumYperergasia(unknown), overtime: sumUiYperoria(unknown), totals,
+                overwork: overwork.seconds, overtime: overtime.seconds,
+                payableTotal: stage4AggregateDuration(totals.display.payable),
                 mixedSum: EmploymentReviewNumbers.sum([7.5, effectiveWorkHoursValue(unknown)]),
                 unchanged: JSON.stringify(unknown) === snapshot,
                 zeroWork: effectiveWorkHoursValue(zero), validWork: effectiveWorkHoursValue(valid),
@@ -381,14 +382,14 @@ test('Chromium: unknown work and overtime show accessible zeros while calculatio
         for (const key of ['work', 'minutes', 'overwork', 'overtime', 'mixedSum']) assert.equal(result[key], null, key);
         assert.equal(result.cardHours, 8, 'Known card hours never substitute unknown work');
         assert.equal(result.unchanged, true);
-        for (const key of ['ores_ergasias_apologistika', 'yperergasia', 'nomimiYperoria', 'paranomiYperoria', 'uiYperoria'])
-            assert.equal(result.totals[key], null, key);
+        assert.equal(result.payableTotal.seconds, null);
+        assert.equal(result.payableTotal.known, 27000);
         for (const id of ['work', 'overwork', 'overtime']) {
-            assert.equal((await page.locator('#' + id).innerText()).trim(), '0.00');
+            assert.equal((await page.locator('#' + id).innerText()).trim(), 'ⓘ');
             const note = page.locator('#' + id + ' .stage4-hours-unavailable');
-            assert.equal(await note.getAttribute('role'), 'note');
-            assert.match(await note.getAttribute('title'), /δεν είναι τεκμηριωμένη/);
-            assert.match(await note.ariaSnapshot(), /note.*δεν είναι τεκμηριωμένη/);
+            assert.equal(await note.getAttribute('role'), 'img');
+            assert.ok(await note.getAttribute('title'));
+            assert.equal(await note.getAttribute('aria-label'), await note.getAttribute('title'));
             await note.focus();
             assert.equal(await note.evaluate(node => node === document.activeElement), true);
         }

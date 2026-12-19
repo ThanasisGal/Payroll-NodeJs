@@ -102,7 +102,8 @@ async function finalize(store, requestId) {
     const corrective = await openCorrectiveCase({ session, scope, reason: 'Διόρθωση', caseId: 'case-versioned',
         periodControlModel: { findOne() { return query({ ...scope, status: 'FINALIZED',
             frozen_snapshot_id: controlSnapshotId, frozen_snapshot_fingerprint: '2'.repeat(64) }); } },
-        correctiveModel: { async create(documents) { correctiveCreates.push(...documents); return documents; } },
+        correctiveModel: { findOne() { return query(null); },
+            async create(documents) { correctiveCreates.push(...documents); return documents; } },
         auditModel: { async create(documents) { return documents; } }, indexGuard, transactionRunner });
     assert.strictEqual(String(corrective.baseline_snapshot_reference), controlSnapshotId);
     assert.strictEqual(corrective.baseline_fingerprint, '2'.repeat(64));

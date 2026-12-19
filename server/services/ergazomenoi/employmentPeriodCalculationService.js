@@ -1,5 +1,45 @@
 'use strict';
 
+const { FLAG: employmentTimeFlag, withIsolatedEmploymentTimeCalculation, withNormalEmploymentTimeCalculation, employmentTimeCalculationContext,
+    buildEmploymentTimeResults, isLoanEmploymentTimeRow, isProtectedEmploymentTimeRow } =
+    require('./employmentCalculationEvidenceService');
+const { buildWeeklyRepoPostCheckWritePlan } = require('./apasxoliseisWeeklyPostCheckWritePlanService');
+const { withoutReceivedLoans } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
+
+const isolatedDatabases = new WeakMap();
+
+async function runVerifiedVersionedPeriod({ dependencies, configuration, accessScope, now }, calculate) {
+    const model = dependencies.ProdhlomenaOrariaModel;
+    const connection = model.db;
+    if (!String(accessScope.effectiveTeam).startsWith('SYNTHETIC_') || !process.env.NODE_TEST_CONTEXT ||
+        connection?.host !== '127.0.0.1' || connection !== require('mongoose').connection) {
+        throw Object.assign(new Error('Ο Υπολογισμός V2 απαιτεί επαληθευμένη απομονωμένη βάση.'), {
+            code: 'EMPLOYMENT_TIME_V2_REQUIRES_ISOLATION', statusCode: 409
+        });
+    }
+    const { verifyEmploymentTimeTestDatabase } = require('./employmentTimeIsolatedDatabase');
+    let verified = isolatedDatabases.get(connection);
+    if (verified?.configuration !== configuration) {
+        const { folder, pid, port } = JSON.parse(configuration);
+        const proof = verifyEmploymentTimeTestDatabase({ connection, folder, pid, port });
+        verified = { configuration, proof };
+        isolatedDatabases.set(connection, verified);
+        proof.catch(() => { if (isolatedDatabases.get(connection) === verified) isolatedDatabases.delete(connection); });
+    }
+    const database = await verified.proof;
+    const { buildEmploymentTimePayableEvidence } = require('./employmentTimePayableEvidence');
+    let leaveCategories;
+    return withIsolatedEmploymentTimeCalculation({ database, model, asOf: Math.floor(now.getTime() / 1000),
+        evidenceReadOptions: { calculatePayableEvidence: async (input) => {
+            if (input.arrangement?.arrangementEffective) {
+                leaveCategories ??= dependencies.Models_A.KathgoriesAdeiasModel.find(
+                    dependencies.buildHrSelectableLeaveCategoryQuery()).select('kodikos perigrafh').lean();
+            }
+            return buildEmploymentTimePayableEvidence({ ...input, leaveCategories: await leaveCategories }, dependencies);
+        } }
+    }, calculate);
+}
+
 // The existing full calculation, shared by authorized callers.
 // Dependencies and the authenticated scope are explicit; no HTTP/session fabrication.
 function createEmploymentPeriodCalculationService(dependencies) {
@@ -24,7 +64,6 @@ function createEmploymentPeriodCalculationService(dependencies) {
         buildStage1EffectiveHolidayDailyCalculationUpdate,
         chunkArray,
         completeCalculationPipeline,
-        completeHistoricalReconstruction,
         dateKeyUtc,
         deriveApprovedHourlyLeave,
         deriveApprovedTimeShift,
@@ -53,7 +92,6 @@ function createEmploymentPeriodCalculationService(dependencies) {
         startOfWeekMondayUtc,
         temporalProfile,
         validateApplySession,
-        loadInterimFrozenContext,
         loadIncrementalScope
     } = dependencies;
     const dailyOperations = dependencies.AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS;
@@ -63,6 +101,7 @@ function createEmploymentPeriodCalculationService(dependencies) {
         let calculationOwnership = null;
         let periodControlScope = null;
         let historicalRequestId = '';
+        let historicalV2;
         try {
             if (transactionEvidence && !isChunkRecorder(transactionEvidence))
                 throw Object.assign(new Error('Invalid internal execution context'), { code: 'EXECUTION_CHUNK_CONTEXT_INVALID' });
@@ -88,6 +127,39 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 } };
             }
 
+            const calculationContext = employmentTimeCalculationContext(ProdhlomenaOrariaModel);
+            const isolatedConfiguration = process.env.PAYROLL_V2_ISOLATED_REPLICA;
+            if (!calculationContext && !input.historical_reconstruction_request_id && isolatedConfiguration &&
+                process.env[employmentTimeFlag]?.toLowerCase() === 'true') {
+                return await runVerifiedVersionedPeriod({ dependencies, configuration: isolatedConfiguration, accessScope, now },
+                    () => calculateEmploymentPeriod({ input, accessScope, actorSession, resolvePeriodScope,
+                        transactionEvidence, enforceBusinessDate, now }));
+            }
+            const normalVersionedWorkflow = Boolean(calculationContext && (calculationContext.normal || isolatedConfiguration) &&
+                !input.historical_reconstruction_request_id);
+            if (calculationContext && transactionEvidence)
+                throw Object.assign(new Error('Η συνθετική διαδρομή απαιτεί ανοικτή περίοδο.'), { statusCode: 409 });
+            historicalV2 = dependencies.prepareApprovedHistoricalV2
+                ? await dependencies.prepareApprovedHistoricalV2({ accessScope, input, actorSession, now, dependencies })
+                : calculationContext && input.historical_reconstruction_request_id
+                ? await require('./employmentHistoricalV2ExecutionService').prepareIsolatedEmploymentHistoricalV2({
+                    employmentTime: calculationContext, accessScope, input, now,
+                    loadFrozenContext: dependencies.loadInterimFrozenContext
+                }) : null;
+            const employmentTime = historicalV2?.calculationContext ?? (historicalV2
+                ? { ...calculationContext, loadEvidenceBatch: historicalV2.loadEvidenceBatch } : calculationContext);
+            const loadInterimFrozenContext = historicalV2?.loadFrozenContext ?? dependencies.loadInterimFrozenContext;
+            const completeHistoricalReconstruction = options => {
+                if (historicalV2 && !options.transactionRunner)
+                    throw Object.assign(new Error('Η ιστορική ολοκλήρωση V2 απαιτεί επαληθευμένη συναλλαγή.'),
+                        { code: 'HISTORICAL_V2_WRITE_PLAN_CHANGED', statusCode: 409 });
+                return dependencies.completeHistoricalReconstruction(options);
+            };
+            if (historicalV2) {
+                const resolveApprovedPeriod = resolvePeriodScope;
+                resolvePeriodScope = async branch => historicalV2.assertScope(await resolveApprovedPeriod(branch));
+            }
+
             const apoDate = dateRange.startDate;
             const eosDate = new Date(dateRange.endDate);
             eosDate.setUTCHours(23, 59, 59, 999);
@@ -98,6 +170,30 @@ function createEmploymentPeriodCalculationService(dependencies) {
 
             const selectedYpokatasthma = scopedYpokatasthma;
             periodControlScope = await resolvePeriodScope(selectedYpokatasthma);
+            if (!calculationContext && !input.historical_reconstruction_request_id &&
+                process.env.PAYROLL_NORMAL_EMPLOYMENT_V2_ENABLED === 'true' &&
+                dateKeyUtc(periodControlScope.period_start) >= '2026-11-01') {
+                if (!enforceBusinessDate || transactionEvidence || !actorSession?.userId ||
+                    periodControlScope.team !== sessionTeam || String(periodControlScope.company_kod) !== String(companyId) ||
+                    periodControlScope.ypokatasthma !== selectedYpokatasthma ||
+                    !loadIncrementalScope || !dependencies.claimIncrementalInputs) {
+                    throw Object.assign(new Error('Δεν επιβεβαιώθηκε το εξουσιοδοτημένο πλαίσιο του Υπολογισμού Απασχολήσεων.'), {
+                        code: 'EMPLOYMENT_TIME_NORMAL_SCOPE_MISMATCH', statusCode: 403
+                    });
+                }
+                const { buildEmploymentTimePayableEvidence } = require('./employmentTimePayableEvidence');
+                let leaveCategories;
+                return await withNormalEmploymentTimeCalculation({ scope: periodControlScope, model: ProdhlomenaOrariaModel,
+                    asOf: Math.floor(now.getTime() / 1000), calculatePayableEvidence: async (evidence) => {
+                        if (evidence.arrangement?.arrangementEffective) {
+                            leaveCategories ??= Models_A.KathgoriesAdeiasModel.find(buildHrSelectableLeaveCategoryQuery())
+                                .select('kodikos perigrafh').lean();
+                        }
+                        return buildEmploymentTimePayableEvidence({ ...evidence, leaveCategories: await leaveCategories }, dependencies);
+                    }
+                }, () => calculateEmploymentPeriod({ input, accessScope, actorSession, resolvePeriodScope: () => periodControlScope,
+                    enforceBusinessDate, now }));
+            }
             let interimRange;
             if (interim) {
                 if (transactionEvidence || input.historical_reconstruction_request_id) {
@@ -127,26 +223,47 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 transactionEvidence.assertCompletionReady();
             }
             if (historicalRequestId) assertCriticalEmploymentDecisionRole(actorSession);
-            calculationOwnership = await acquirePeriodCalculationOwnership({ scope: periodControlScope,
+            calculationOwnership = historicalV2?.staged ? { historical: true } :
+                await acquirePeriodCalculationOwnership({ scope: periodControlScope,
                 historicalRequestId, ...(transactionEvidence ? { calculationId: transactionEvidence.calculationId,
                     transactionRunner: transactionEvidence.acquisitionRunner } : {}) });
+            if (calculationContext?.normal && calculationOwnership.state?.effective_mode !== 'NORMAL') {
+                throw Object.assign(new Error('Ο Υπολογισμός Απασχολήσεων απαιτεί ανοικτή κανονική περίοδο.'), {
+                    code: 'EMPLOYMENT_TIME_NORMAL_PERIOD_REQUIRED', statusCode: 409
+                });
+            }
 
             const useIncremental = loadIncrementalScope && !calculationOwnership.historical && !transactionEvidence &&
                 (interim || enforceBusinessDate);
-            const scopeInput = { scope: periodControlScope, from: apoDate, through: eosDate, monthly: !interim };
+            const verifyMonthlyLoanCoverage = Boolean(calculationContext?.normal && !interim);
+            const scopeInput = { scope: periodControlScope, from: apoDate, through: eosDate, monthly: !interim,
+                verifyMonthlyLoanCoverage };
             const sourceScope = useIncremental ? await loadIncrementalScope(scopeInput) : null;
+            if (calculationContext?.normal && !sourceScope) throw sourceChangedError();
             const options = calculationOptions(input);
+            if (employmentTime) options.push('employment-time:v1');
             const permitsReuse = interim || !getWeeklyRepoTransferApplyRuntimeState().enabled;
-            const selection = sourceScope && permitsReuse ? selectWeeks(sourceScope, options, { monthly: !interim }) : null;
-            if (sourceScope && interim) assertInterimCardsReceived(sourceScope.rows);
+            const selection = sourceScope && permitsReuse && !employmentTime ? selectWeeks(sourceScope, options, { monthly: !interim }) : null;
+            if (sourceScope && interim) assertInterimCardsReceived(employmentTime
+                ? sourceScope.rows.filter(row => !isLoanEmploymentTimeRow(row)) : sourceScope.rows);
             if (sourceScope && !interim) assertMonthlyCoverage(periodControlScope, sourceScope);
             const recalculate = selection && interim ? new Set([...selection.dirty].flatMap(key =>
                 sourceScope.weeks.get(key).days.map(row => String(row._id)))) : null;
             const verifyScope = async session => {
+                if (calculationContext?.normal && (!session?.inTransaction() || session.client !== ProdhlomenaOrariaModel.db.getClient())) {
+                    throw sourceChangedError();
+                }
                 await dependencies.claimIncrementalInputs?.({ scope: periodControlScope, session });
                 const current = await loadIncrementalScope({ ...scopeInput, session });
                 if (current.sourceRevision !== sourceScope.sourceRevision) throw sourceChangedError();
+                return current;
             };
+            const settleWithoutDailyRows = (current, session) => verifyMonthlyLoanCoverage &&
+                require('./employmentTimeResultPersistence').settleEmploymentTimeWithoutDailyRows({
+                    scheduleModel: employmentTime.model, scope: periodControlScope, calculationId: calculationOwnership.calculationId,
+                    detachedWeeks: current.detachedWeeks, loadFrozenContext: loadInterimFrozenContext,
+                    asOf: employmentTime.asOf, session
+                });
             const finishMonthly = async rows => {
                 const { calculationId } = calculationOwnership;
                 await runWithPeriodCalculationWriteFence({ scope: periodControlScope, calculationId,
@@ -154,7 +271,9 @@ function createEmploymentPeriodCalculationService(dependencies) {
                         await dependencies.claimIncrementalInputs?.({ scope: periodControlScope, session });
                         const current = await loadIncrementalScope({ ...scopeInput, session });
                         assertMonthlyCoverage(periodControlScope, current);
-                        if (current.monthlyRevision !== sourceScope.monthlyRevision) throw sourceChangedError(true);
+                        if (current.monthlyRevision !== sourceScope.monthlyRevision ||
+                            (verifyMonthlyLoanCoverage && current.rows.length)) throw sourceChangedError(true);
+                        await settleWithoutDailyRows(current, session);
                         const transactionRunner = work => work(session);
                         await completeCalculationPipeline({
                             rows,
@@ -182,13 +301,16 @@ function createEmploymentPeriodCalculationService(dependencies) {
                     employeesCount: new Set(sourceScope.rows.map(row => row.kodikos)).size, recordsUpdated: 0,
                     all_results_documented: sourceScope.rows.every(row => row.ergani_pipeline?.interim?.available === true) } };
             }
-            const selectedCodes = recalculate && [...new Set(sourceScope.rows.filter(row =>
-                recalculate.has(String(row._id))).map(row => row.kodikos))];
+            const selectedCodes = historicalV2?.employeeCodes ?? (employmentTime && sourceScope
+                ? [...new Set(sourceScope.rows.map(row => row.kodikos))]
+                : recalculate && [...new Set(sourceScope.rows.filter(row =>
+                    recalculate.has(String(row._id))).map(row => row.kodikos))]);
             const ErgazomenoiModel = selectedCodes ? { find: filter => EmployeeModel.find({ ...filter,
                 kodikos: mongoose.trusted({ $in: selectedCodes }) }) } : EmployeeModel;
 
             const proorhProseleyshMinutes = parseInt(proorh_proseleysh || 0, 10) || 0;
-            let proorhApoxorhshMinutes = parseInt(proorhApoxorhsh_stathera || 0, 10) || 0;
+            let proorhApoxorhshMinutes = proorhApoxorhsh_stathera == null || proorhApoxorhsh_stathera === ''
+                ? undefined : parseInt(proorhApoxorhsh_stathera, 10) || 0;
 
             const employeeQuery = {
                 team: sessionTeam,
@@ -234,6 +356,7 @@ function createEmploymentPeriodCalculationService(dependencies) {
             console.log(`[calcApasxolhseisPeriodoy] Εργαζόμενοι: ${ergazomenoi.length}`);
 
             if (ergazomenoi.length === 0) {
+                if (historicalV2?.staged) throw sourceChangedError();
                 if (transactionEvidence) await transactionEvidence.ensureBudget(3);
                 if (calculationOwnership.historical) {
                     await completeHistoricalReconstruction({ scope: periodControlScope,
@@ -241,7 +364,9 @@ function createEmploymentPeriodCalculationService(dependencies) {
                         requestId: calculationOwnership.historicalRequestId,
                         ...(transactionEvidence ? { transactionRunner: transactionEvidence.historicalRunner } : {}) });
                 }
-                if (sourceScope && !interim) await finishMonthly([]);
+                if (verifyMonthlyLoanCoverage) await finishMonthly([]);
+                else if (employmentTime) await finishInterim();
+                else if (sourceScope && !interim) await finishMonthly([]);
                 else await releasePeriodCalculationOwnership({
                     scope: periodControlScope,
                     calculationId: calculationOwnership.calculationId,
@@ -389,8 +514,8 @@ function createEmploymentPeriodCalculationService(dependencies) {
                     borrowedProfileContexts
                 });
 
-            const kodikoiChunks = chunkArray(kodikoi, 300);
-            let prodhlomena = [];
+            const kodikoiChunks = historicalV2?.staged ? [] : chunkArray(kodikoi, 300);
+            let prodhlomena = historicalV2?.rows?.slice() ?? [];
 
             for (const kodikoiChunk of kodikoiChunks) {
                 const prodhlomenaQuery = {
@@ -406,7 +531,8 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 if (selectedYpokatasthma) {
                     prodhlomenaQuery.ypokatasthma = selectedYpokatasthma;
                 }
-                const chunkRecords = await ProdhlomenaOrariaModel.find(prodhlomenaQuery)
+                const chunkRecords = await ProdhlomenaOrariaModel.find(verifyMonthlyLoanCoverage
+                    ? withoutReceivedLoans(prodhlomenaQuery) : prodhlomenaQuery)
                     .select(
                         '_id kodikos ypokatasthma hmeromhnia repo argia is_locked apologistiko_biblio ergani_pipeline ' +
                             'kathgoria_ergasias adeia_apologistika kathgoria_adeias_apologistika orphan_card_resolution zero_length_card_resolution hr_daily_actual_work_resolution ' +
@@ -442,16 +568,16 @@ function createEmploymentPeriodCalculationService(dependencies) {
             }
 
             assertCardsReceivedForCalculation(prodhlomena.filter(row =>
-                isDateInsideRange(row.hmeromhnia, apoDate, eosDate) && row.is_locked !== true));
+                (!employmentTime || !isLoanEmploymentTimeRow(row)) && isDateInsideRange(row.hmeromhnia, apoDate, eosDate) && row.is_locked !== true));
             const interimRows = interim ? prodhlomena.slice() : null;
             let interimWeeks;
             let frozenContext = [];
             let frozenRevision;
             if (interim) {
-                assertInterimCardsReceived(interimRows);
+                assertInterimCardsReceived(employmentTime ? interimRows.filter(row => !isLoanEmploymentTimeRow(row)) : interimRows);
                 if (dateKeyUtc(apoDate) === dateKeyUtc(periodControlScope.period_start) &&
                     dateKeyUtc(startOfWeekMondayUtc(apoDate)) < dateKeyUtc(apoDate)) {
-                    frozenContext = sourceScope ? sourceScope.frozenRows.filter(row => selection.dirty.has(interimWeekKey(row)))
+                    frozenContext = sourceScope ? sourceScope.frozenRows.filter(row => !selection || selection.dirty.has(interimWeekKey(row)))
                         : await loadInterimFrozenContext({ scope: periodControlScope,
                             rows: interimRows, from: startOfWeekMondayUtc(apoDate), to: apoDate });
                     frozenRevision = interimFrozenRevision(frozenContext);
@@ -503,6 +629,32 @@ function createEmploymentPeriodCalculationService(dependencies) {
                         .filter(field => Object.hasOwn(row, field)).map(field => [field, row[field]])),
                         ...existing?.protectedValues } };
             }
+            const calculationDatabase = calculationContext?.model?.db;
+            if (!historicalV2 && calculationDatabase) {
+                const auditModel = calculationDatabase.models?.ProdhlomenaOrariaAudit;
+                const { fields, hasProtectedAccounting, loadManualAccountingRowIds } =
+                    require('./employmentFlexibleAccountingService');
+                let manual;
+                try {
+                    if (!auditModel) throw new Error('ProdhlomenaOrariaAudit is unavailable');
+                    manual = await loadManualAccountingRowIds({ rows: prodhlomena,
+                        scope: periodControlScope, model: auditModel });
+                } catch (cause) {
+                    throw Object.assign(new Error('Ο Υπολογισμός Απασχολήσεων σταμάτησε επειδή δεν επαληθεύτηκαν οι χειροκίνητες καταχωρίσεις. '
+                        + '1. Επαναλάβετε τον υπολογισμό. 2. Αν το πρόβλημα παραμένει, ενημερώστε την υποστήριξη. '
+                        + 'Δεν αποθηκεύτηκαν αποτελέσματα υπολογισμού.', { cause }), {
+                        code: 'EMPLOYMENT_MANUAL_ACCOUNTING_AUDIT_UNAVAILABLE', statusCode: 409
+                    });
+                }
+                for (const row of prodhlomena) {
+                    if (!hasProtectedAccounting(row) && !manual.has(String(row._id))) continue;
+                    const id = String(row._id), existing = appliedProtectionContext.entriesByRowId[id];
+                    if (existing?.state === 'CONFLICT') continue;
+                    appliedProtectionContext.entriesByRowId[id] = { ...existing, state: 'PROTECTED',
+                        protectedValues: { ...Object.fromEntries(fields.filter(field => Object.hasOwn(row, field))
+                            .map(field => [field, row[field]])), ...existing?.protectedValues } };
+                }
+            }
             const appliedProtectionReasonsByWeek = new Map();
 
             const noCardsDisplayContext = await buildNoCardsDisplayContext({
@@ -526,7 +678,8 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 buildHrSelectableLeaveCategoryQuery()).select('kodikos perigrafh').lean();
 
             const weeklyStateMap = new Map();
-            const AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS = interim || deferFollowingMonth
+            const evidenceEntries = employmentTime ? [] : null;
+            const AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS = !employmentTime && (interim || deferFollowingMonth)
                 ? dateScopedDailyOperations(dailyOperations, interimWeeks, interimRange, deferFollowingMonth ? eosDate : null)
                 : dailyOperations;
             const promoteWeek = row => !interim && selection?.reused.has(interimWeekKey(row)) &&
@@ -538,6 +691,8 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 const ergazomenos = employeesByKodikos.get(rec.kodikos);
                 if (!ergazomenos) continue;
                 if (promoteWeek(rec)) continue;
+                if (employmentTime && (!isDateInsideRange(rec.hmeromhnia, apoDate, eosDate) ||
+                    isLoanEmploymentTimeRow(rec))) continue;
                 const calculationRec = normalizeZeroLengthCardPairs(rec);
 
                 const istorikoRows = istorikoRowsByKodikos.get(calculationRec.kodikos) || [];
@@ -575,7 +730,34 @@ function createEmploymentPeriodCalculationService(dependencies) {
                             date: dateKeyUtc(rec.hmeromhnia), blocking: false,
                             code: 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED',
                             diagnostics: effectiveErgazomenos.history_warning?.diagnostics || [] });
-                    if (effectiveErgazomenos.legacy_fallback_status !== 'LEGACY_FALLBACK_ASSUMED') continue;
+                    if (!employmentTime && effectiveErgazomenos.legacy_fallback_status !== 'LEGACY_FALLBACK_ASSUMED') continue;
+                }
+
+                const resolvedArrangement = effectiveHolidayContextProvider.resolveArrangementForEmployeeDate({
+                    employee: ergazomenos, reviewDate: rec.hmeromhnia, normalHistory: istorikoRows,
+                    scheduledWorkingDay: scheduledWorkingDay(rec)
+                });
+                const rowId = String(rec._id);
+                // A projected declared rest day still keeps its protected classification.
+                // It does not by itself establish an HR-approved arrangement on rerun.
+                const projectedDeclaredRest = calculationContext?.normal && !interim && rec.repo === true &&
+                    rec.repo_apologistika === true && rec.kathgoria_ergasias_apologistika === 'ΑΝ' &&
+                    !rec.apologistiko_biblio && !rec.apousia_apologistika && !rec.adeia_apologistika &&
+                    !rec.astheneia_apologistika && !resolvedArrangement?.arrangementEffective &&
+                    !loadedAppliedProtectionContext.entriesByRowId?.[rowId];
+                const hrAuthoritative = Boolean(appliedProtectionContext.entriesByRowId[rowId]) && !projectedDeclaredRest;
+                const approvedHourlyLeave = deriveApprovedHourlyLeave({ row: rec,
+                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement, leaveCategories,
+                    hrAuthoritative });
+                const approvedTimeShift = deriveApprovedTimeShift({ row: rec,
+                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement, hrAuthoritative });
+                approvedTimeShiftByRowId.set(rowId, approvedTimeShift);
+                approvedHourlyLeaveByRowId.set(rowId, approvedHourlyLeave);
+
+                if (employmentTime) {
+                    evidenceEntries.push({ row: rec, profile: effectiveErgazomenos, origin: 'OPEN',
+                        holidays: effectiveArgiesDateSet });
+                    continue;
                 }
 
                 if (!weeklyStateMap.has(weekKey)) {
@@ -601,19 +783,6 @@ function createEmploymentPeriodCalculationService(dependencies) {
                     });
                 }
 
-                const resolvedArrangement = effectiveHolidayContextProvider.resolveArrangementForEmployeeDate({
-                    employee: ergazomenos, reviewDate: rec.hmeromhnia, normalHistory: istorikoRows,
-                    scheduledWorkingDay: scheduledWorkingDay(rec)
-                });
-                const approvedHourlyLeave = deriveApprovedHourlyLeave({ row: rec,
-                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement, leaveCategories,
-                    hrAuthoritative: Boolean(appliedProtectionContext?.entriesByRowId?.[String(rec._id)]) });
-                const approvedTimeShift = deriveApprovedTimeShift({ row: rec,
-                    effectiveEmployee: effectiveErgazomenos, resolvedArrangement,
-                    hrAuthoritative: Boolean(appliedProtectionContext?.entriesByRowId?.[String(rec._id)]) });
-                approvedTimeShiftByRowId.set(String(rec._id), approvedTimeShift);
-                approvedHourlyLeaveByRowId.set(String(rec._id), approvedHourlyLeave);
-
                 const preliminary = buildEmploymentDailyPreliminaryUpdate({ row: approvedLeaveCalculationRow(rec, approvedHourlyLeave, approvedTimeShift),
                     approvedHourlyLeave, approvedTimeShift,
                     effectiveEmployee: effectiveErgazomenos,
@@ -627,7 +796,24 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 }
             }
 
+            let employmentTimeResults;
+            if (employmentTime) {
+                const from = dateKeyUtc(startOfWeekMondayUtc(apoDate));
+                const through = dateKeyUtc(eosDate);
+                const employeeCodes = [...new Set(evidenceEntries.map(entry => String(entry.row.kodikos)))];
+                if (!interim && from < dateKeyUtc(apoDate) && loadInterimFrozenContext) {
+                    frozenContext = await loadInterimFrozenContext({ scope: periodControlScope,
+                        rows: evidenceEntries.map(entry => entry.row), from: startOfWeekMondayUtc(apoDate), to: apoDate });
+                }
+                    const evidenceByEmployee = await employmentTime.loadEvidenceBatch?.({
+                    scope: periodControlScope, employeeCodes, from, through, asOf: employmentTime.asOf
+                });
+                employmentTimeResults = buildEmploymentTimeResults({ entries: evidenceEntries, frozenRows: frozenContext,
+                    evidenceByEmployee, outsideDays: verifyMonthlyLoanCoverage ? sourceScope.outsideDays : undefined,
+                    from, through, asOf: employmentTime.asOf });
+            }
             const bulkOps = [];
+            const preservedHistoricalDays = new Map();
             const sameRunDailyCalculatedRowIds = new Set();
 
             if (interim) for (const row of frozenContext) {
@@ -654,6 +840,8 @@ function createEmploymentPeriodCalculationService(dependencies) {
             for (const rec of prodhlomena) {
                 const ergazomenos = employeesByKodikos.get(rec.kodikos);
                 if (!ergazomenos) continue;
+                const employmentTimeResult = employmentTimeResults?.get(String(rec._id));
+                if (employmentTime && !employmentTimeResult) continue;
                 const calculationRec = normalizeZeroLengthCardPairs(rec);
 
                 const istorikoRows = istorikoRowsByKodikos.get(calculationRec.kodikos) || [];
@@ -677,12 +865,16 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 const weekKey = `${rec.kodikos}|${getWeekKeyMonday(rec.hmeromhnia)}`;
                 effectiveErgazomenos.weekly_history_terms_unavailable = historyUnavailableWeeks.has(weekKey);
                 const weeklyState = weeklyStateMap.get(weekKey);
+                const rowId = String(rec._id);
+                const approvedHourlyLeave = approvedHourlyLeaveByRowId.get(rowId);
+                const approvedTimeShift = approvedTimeShiftByRowId.get(rowId);
                 const dailyPlan = buildStage1EffectiveHolidayDailyCalculationUpdate({
-                    row: approvedLeaveCalculationRow(rec, approvedHourlyLeaveByRowId.get(String(rec._id)), approvedTimeShiftByRowId.get(String(rec._id))),
-                    approvedHourlyLeave: approvedHourlyLeaveByRowId.get(String(rec._id)),
-                    approvedTimeShift: approvedTimeShiftByRowId.get(String(rec._id)),
+                    row: approvedLeaveCalculationRow(rec, approvedHourlyLeave, approvedTimeShift),
+                    approvedHourlyLeave,
+                    approvedTimeShift,
                     effectiveEmployee: effectiveErgazomenos,
-                    holidayContext: holidayResolution.holidayContext, weeklyState,
+                    holidayContext: holidayResolution.holidayContext, weeklyState, employmentTimeResult,
+                    ...(normalVersionedWorkflow ? { preserveVersionedPayableEvidence: true } : {}),
                     appliedProtectionContext, proorhProseleyshMinutes, proorhApoxorhshMinutes,
                     operations: AUTHORITATIVE_DAILY_CALCULATION_OPERATIONS });
 
@@ -698,7 +890,15 @@ function createEmploymentPeriodCalculationService(dependencies) {
                         appliedProtectionReasonsByWeek.get(diagnosticWeekKey).add(reason);
                     }
                 }
-                if (Object.keys(dailyPlan.sanitizedUpdate).length === 0) continue;
+                if (Object.keys(dailyPlan.sanitizedUpdate).length === 0) {
+                    if (historicalV2?.staged && (approvedHourlyLeave?.protected || approvedTimeShift?.protected)) {
+                        preservedHistoricalDays.set(rowId, {
+                            reason: approvedHourlyLeave?.reason || approvedTimeShift?.reason,
+                            candidate: employmentTimeResult
+                        });
+                    }
+                    continue;
+                }
 
                 sameRunDailyCalculatedRowIds.add(String(rec._id));
 
@@ -709,7 +909,9 @@ function createEmploymentPeriodCalculationService(dependencies) {
                             team: sessionTeam,
                             company_kod: companyId,
                             kodikos: rec.kodikos,
-                            hmeromhnia: rec.hmeromhnia
+                            hmeromhnia: rec.hmeromhnia,
+                            ...(calculationContext?.normal ? { ypokatasthma: selectedYpokatasthma,
+                                is_locked: mongoose.trusted({ $ne: true }), 'ergani_pipeline.cards_pending': false } : {})
                         },
                         update: { $set: { ...dailyPlan.sanitizedUpdate,
                             ...(rec.ergani_pipeline ? { ergani_pipeline: {
@@ -720,13 +922,83 @@ function createEmploymentPeriodCalculationService(dependencies) {
             }
 
             if (monthlyRows) prodhlomena = monthlyRows;
+            const employmentTimeWeekPlan = employmentTime && buildWeeklyRepoPostCheckWritePlan({
+                rows: prodhlomena, employmentTimeResults
+            });
+            if (historicalV2?.staged) {
+                const settled = await historicalV2.settle(bulkOps, preservedHistoricalDays, employmentTimeWeekPlan.diagnostics);
+                calculationOwnership = null;
+                return { statusCode: 200, result: { success: true, calculation_executed: !historicalV2.preview,
+                    pipelineComplete: false, pendingStages: ['REVIEW'], employeesCount: ergazomenoi.length,
+                    recordsUpdated: historicalV2.preview ? 0 : bulkOps.length, ...settled } };
+            }
+            if (employmentTime && !interim) {
+                const { calculationId } = calculationOwnership;
+                await runWithPeriodCalculationWriteFence({ scope: periodControlScope, calculationId,
+                    work: async ({ session }) => {
+                        let certifiedRevision;
+                        let current;
+                        if (calculationContext?.normal) {
+                            current = await verifyScope(session);
+                            if (dateKeyUtc(calculationStartDate) < dateKeyUtc(apoDate)) {
+                                const prior = await loadInterimFrozenContext({ scope: periodControlScope,
+                                    rows: evidenceEntries.map(entry => entry.row), from: calculationStartDate, to: apoDate, session });
+                                if (interimFrozenRevision(prior) !== interimFrozenRevision(frozenContext)) throw sourceChangedError();
+                            }
+                        }
+                        if (sourceScope) {
+                            if (!current) {
+                                await dependencies.claimIncrementalInputs?.({ scope: periodControlScope, session });
+                                current = await loadIncrementalScope({ ...scopeInput, session });
+                            }
+                            assertMonthlyCoverage(periodControlScope, current);
+                            if (current.monthlyRevision !== sourceScope.monthlyRevision ||
+                                current.rows.some(row => !isProtectedEmploymentTimeRow(row) &&
+                                    !sameRunDailyCalculatedRowIds.has(String(row._id)))) throw sourceChangedError(true);
+                            certifiedRevision = current.monthlyRevision;
+                        }
+                        const boundary = certifiedRevision && (employmentTime.database || calculationContext?.normal)
+                            ? await require('./employmentTimeResultPersistence').prepareEmploymentTimeBoundary({
+                                database: employmentTime.database, scheduleModel: employmentTime.model,
+                                scope: periodControlScope, operations: bulkOps, loadFrozenContext: loadInterimFrozenContext,
+                                calculationId, outsideDays: current.outsideDays, session
+                            }) : null;
+                        const operations = historicalV2
+                            ? await historicalV2.verifyWritePlan(calculationOwnership, bulkOps, session)
+                            : boundary?.operations ?? bulkOps;
+                        for (const chunk of chunkArray(operations, 1000)) {
+                            const written = await ProdhlomenaOrariaModel.bulkWrite(chunk, { ordered: false, session });
+                            if (written.matchedCount !== chunk.length) throw sourceChangedError();
+                        }
+                        const transactionRunner = work => work(session);
+                        if (certifiedRevision || historicalV2) await completeCalculationPipeline({
+                            rows: prodhlomena.filter(row => sameRunDailyCalculatedRowIds.has(String(row._id))),
+                            model: ProdhlomenaOrariaModel, runTransaction: transactionRunner
+                        });
+                        await boundary?.settle();
+                        if (current) await settleWithoutDailyRows(current, session);
+                        if (historicalV2) await completeHistoricalReconstruction({ scope: periodControlScope, calculationId,
+                            requestId: calculationOwnership.historicalRequestId, now, transactionRunner });
+                        await releasePeriodCalculationOwnership({ scope: periodControlScope, calculationId,
+                            successful: Boolean(certifiedRevision || historicalV2), certifiedRevision, transactionRunner });
+                    }
+                });
+                calculationOwnership = null;
+                return { statusCode: 200, result: { success: true, calculation_executed: true,
+                    pipelineComplete: false, pendingStages: ['REVIEW'],
+                    ...(calculationContext?.normal ? { calculation_engine: 'V2', calculation_entry: 'NORMAL' }
+                        : { certification: normalVersionedWorkflow ? 'ISOLATED_APPLICATION' : 'SYNTHETIC_ONLY' }),
+                    employeesCount: ergazomenoi.length, recordsUpdated: bulkOps.length,
+                    weekly_diagnostics: employmentTimeWeekPlan.diagnostics } };
+            }
             if (interim) {
                 const calculationId = calculationOwnership.calculationId;
                 const dailyUpdates = new Map(bulkOps.map(({ updateOne }) => {
                     const { ergani_pipeline, ...fields } = updateOne.update.$set;
                     return [String(updateOne.filter._id), fields];
                 }));
-                const weeklyResult = await runWeeklyRepoPostCheck({
+                const weeklyResult = employmentTime ? { interimUpdates: new Map(), cleanWeeks: new Set() }
+                    : await runWeeklyRepoPostCheck({
                     sessionTeam, companyId, apoDate, eosDate, selectedYpokatasthma, noCardsDisplayContext,
                     appliedProtectionContext, appliedProtectionReasonsByWeek, periodControlScope, calculationId,
                     sameRunDailyCalculatedRowIds, effectiveHolidayContextProvider,
@@ -735,7 +1007,7 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 });
                 const unavailable = new Set(unavailableHistoryResults.map(result =>
                     `${result.employee_kodikos}|${result.date}`));
-                const operations = interimRows.map(row => {
+                const operations = interimRows.filter(row => !employmentTime || !isProtectedEmploymentTimeRow(row)).map(row => {
                     const id = String(row._id);
                     return { updateOne: { filter: { _id: row._id, team: sessionTeam, company_kod: companyId,
                         ypokatasthma: selectedYpokatasthma, hmeromhnia: row.hmeromhnia,
@@ -759,7 +1031,13 @@ function createEmploymentPeriodCalculationService(dependencies) {
                 return { statusCode: 200, result: { success: true, calculation_executed: true,
                     interim_calculation: interimRange, pipelineComplete: false, pendingStages: ['REVIEW'],
                     employeesCount: ergazomenoi.length, recordsUpdated: operations.length,
-                    all_results_documented: sourceScope ? sourceScope.rows.every(row =>
+                    ...(employmentTime ? {
+                        ...(calculationContext?.normal ? { calculation_engine: 'V2', calculation_entry: 'NORMAL' }
+                            : { certification: 'SYNTHETIC_ONLY' }),
+                        weekly_diagnostics: employmentTimeWeekPlan.diagnostics
+                    } : {}),
+                    all_results_documented: employmentTime ? [...employmentTimeResults.values()].every(result =>
+                        result.coverage !== 'UNKNOWN' && result.pending.length === 0) : sourceScope ? sourceScope.rows.every(row =>
                         recalculate.has(String(row._id)) ? row.is_locked === true || dailyUpdates.has(String(row._id))
                             : row.ergani_pipeline?.interim?.available === true) : dailyUpdates.size === operations.length } };
             }
@@ -982,7 +1260,7 @@ function createEmploymentPeriodCalculationService(dependencies) {
             console.error('[calcApasxolhseisPeriodoy] ❌', error);
 
             let responseError = error;
-            if (historicalRequestId && periodControlScope) {
+            if (!historicalV2?.staged && historicalRequestId && periodControlScope) {
                 try {
                     const recovery = await failHistoricalReconstruction({
                         scope: periodControlScope,
@@ -1001,7 +1279,7 @@ function createEmploymentPeriodCalculationService(dependencies) {
                     responseError = recoveryError;
                 }
             }
-            if (calculationOwnership) {
+            if (!historicalV2?.staged && calculationOwnership) {
                 try {
                     await releasePeriodCalculationOwnership({
                         scope: periodControlScope,

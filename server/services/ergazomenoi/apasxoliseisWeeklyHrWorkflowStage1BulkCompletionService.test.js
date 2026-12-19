@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert/strict');
+const { serializeStage1Writes } = require('./apasxoliseisStage1DailyClassificationBulkService');
 const { BULK_STAGE1_CONCURRENCY, childRequestId,
     stage1PeriodAccessCacheKey, createStage1BulkPeriodAccessResolver,
     completeWeeklyHrWorkflowStage1Bulk } = require(
@@ -174,5 +175,33 @@ const base = { reason_or_notes: 'Μαζικός έλεγχος', bulk_request_id
     }, { code: 'PERIOD_CONTROL_STATE_CONFLICT' });
     assert.equal(transactionHistoricalFingerprintCalls, 1);
 
-    console.log('weekly HR Stage-1 bulk completion tests passed (16 scenarios)');
+    let activePreparations = 0;
+    let maxPreparations = 0;
+    let activeFences = 0;
+    const confirmed = [];
+    const serializeCompletion = serializeStage1Writes(work => work());
+    const batched = await completeWeeklyHrWorkflowStage1Bulk({ ...base,
+        scopes: [...scopes, { ...scopes[0], employee_id: 'employee-10' }], concurrency: 4,
+        completeOne: async ({ scope, request_id }) => {
+            maxPreparations = Math.max(maxPreparations, ++activePreparations);
+            await new Promise(resolve => setImmediate(resolve));
+            activePreparations--;
+            return serializeCompletion(async () => {
+                assert.equal(++activeFences, 1);
+                try {
+                    await new Promise(resolve => setImmediate(resolve));
+                    if (scope.employee_id === 'employee-3') throw Object.assign(new Error('Input changed'), {
+                        code: 'STAGE1_INPUT_CHANGED', statusCode: 409
+                    });
+                    confirmed.push(request_id);
+                    return { idempotent: false };
+                } finally { activeFences--; }
+            });
+        } });
+    assert.equal(maxPreparations, 4);
+    assert.equal(new Set(confirmed).size, 10);
+    assert.equal(batched.results[3].status, 'STALE_RETRY_REQUIRED');
+    assert.equal(batched.results[10].status, 'COMPLETED');
+
+    console.log('weekly HR Stage-1 bulk completion tests passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

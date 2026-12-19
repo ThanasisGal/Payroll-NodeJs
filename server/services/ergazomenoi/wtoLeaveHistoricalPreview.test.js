@@ -75,8 +75,8 @@ test('every hire weekday keeps its documented contract, including one actual fir
         previous.setUTCDate(previous.getUTCDate() - 1);
         const invalid = build({ employees: [current], historyRows: [snapshot],
             sourceRows: [leave(previous.toISOString().slice(0, 10))] });
-        assert.equal(invalid.rows.length, 0);
-        assert.equal(invalid.blockers[0].code, 'WTOLEAVE_EMPLOYMENT_CYCLE_UNKNOWN');
+        assert.equal(invalid.rows.length, 1);
+        assert.equal(invalid.warnings[0].code, 'WTOLEAVE_EMPLOYMENT_CYCLE_UNKNOWN');
     }
 });
 
@@ -275,13 +275,12 @@ test('same employee codes across companies: actual scoped projections, partial a
     const before = JSON.stringify(data);
     const { models, queries } = modelsFor(data);
     const partial = await loadWtoLeaveDataset({ scope: scope(companyA), input, models, now: new Date('2026-10-01T10:00:00Z') });
-    assert.equal(partial.response.rows.length, 1);
-    assert.equal(partial.response.rows[0].employee_code, '0001');
-    assert.equal(partial.response.blockers[0].employee_code, '0002');
-    assert.equal(partial.response.blockers[0].date, '2026-09-16');
-    assert.equal(partial.response.blockers[0].code, 'WTOLEAVE_INVALID_WEEKLY_DAYS');
-    assert.equal(partial.response.submission_eligible, false);
-    assert.equal(partial.payload, null);
+    assert.equal(partial.response.rows.length, 2);
+    assert.equal(partial.response.warnings[0].employee_code, '0002');
+    assert.equal(partial.response.warnings[0].date, '2026-09-16');
+    assert.equal(partial.response.warnings[0].code, 'WTOLEAVE_INVALID_WEEKLY_DAYS');
+    assert.equal(partial.response.submission_eligible, true);
+    assert.equal(partial.parity.exact, true);
     const other = await loadWtoLeaveDataset({ scope: scope(companyB), input, models, now: new Date('2026-10-01T10:00:00Z') });
     assert.equal(other.response.rows.length, 1);
     assert.equal(other.response.rows[0].entitlement_debug.weeklyDays, 6);
@@ -309,14 +308,17 @@ test('same employee codes across companies: actual scoped projections, partial a
     assert.equal(mongoose.connection.readyState, 0);
 
     let uploads = 0, writes = 0;
-    const controller = createWtoLeaveController({ loadWtoLeaveDataset: async () => partial,
+    let servedDataset = partial;
+    const controller = createWtoLeaveController({ loadWtoLeaveDataset: async () => servedDataset,
+        loadSubmissionCoverage: async () => ({ submission_eligible: true }),
         uploadJsonDocumentToErgani: async () => { uploads++; throw Error('forbidden'); },
         ErgazomenoiErganhModel: { create: async () => { writes++; throw Error('forbidden'); },
             findOne: () => { throw Error('must stop before submission lookups'); } } });
     const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
         json(body) { this.body = body; return this; } };
     await controller.preview({ body: input, programmataAccessScope: scope(companyA) }, response);
-    assert.equal(response.body.rows.length, 1);
+    assert.equal(response.body.rows.length, 2);
+    servedDataset = { ...partial, response: { ...partial.response, submission_past_deadline: true } };
     await controller.submit({ body: { ...input, request_id: 'synthetic-preview-blocked' },
         programmataAccessScope: scope(companyA) }, response);
     assert.equal(response.statusCode, 409);

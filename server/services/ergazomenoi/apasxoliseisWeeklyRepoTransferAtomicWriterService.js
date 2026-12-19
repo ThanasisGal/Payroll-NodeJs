@@ -35,7 +35,7 @@ function verifyFresh(fresh, row, prefix) {
 }
 
 async function writeWeeklyRepoTransferAtomically({ plan, connection = mongoose.connection, prodhlomenaModel = ProdhlomenaOrariaModel, auditModel = ProdhlomenaOrariaAuditModel, executionModel = ExecutionModel, capabilityProbe = defaultCapabilityProbe, now = () => new Date(), periodFence,
-    preloadedRowsById = null, revalidate = null, transactionRunner = null, phase1Execution = null, dbSession = null }) {
+    preloadedRowsById = null, revalidate = null, transactionRunner = null, phase1Execution = null, dbSession = null, afterApply = null }) {
     if (dbSession && (!dbSession.inTransaction?.() || transactionRunner ||
         dbSession.client !== connection.getClient())) throw applyError('TRANSACTIONS_UNAVAILABLE', 503);
     let transactionCapable = false;
@@ -68,6 +68,7 @@ async function writeWeeklyRepoTransferAtomically({ plan, connection = mongoose.c
             await auditModel.create([auditRecord(plan, plan.source, timestamp)], { session });
             await auditModel.create([auditRecord(plan, plan.target, timestamp)], { session });
             [execution] = await executionModel.create([executionRecord(plan, timestamp)], { session });
+            await afterApply?.({ session, plan });
             return execution;
         };
         if (dbSession) await write();

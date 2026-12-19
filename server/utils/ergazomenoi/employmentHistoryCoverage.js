@@ -243,8 +243,8 @@ function assertVerifiedHistoryCoverageForDate(date, historyRows = [], employee =
                 reason: 'CONTRACT_CONTINUATION_NOT_EVIDENCED' }], target);
         }
     }
-    const matches = active.filter(row => (!hire || key(row.hmeromhnia_proslhpshs) === hire) && coverageProfile(row) &&
-        T.start(row) <= target && (!effectiveEnd(row) || target <= effectiveEnd(row)));
+    const matches = T.activeWorkTermsRows(target,
+        active.filter(row => (!hire || key(row.hmeromhnia_proslhpshs) === hire) && coverageProfile(row)), employee);
     if (matches.length !== 1) throw historyCoverageError([{ from: key(target), to: key(target),
         reason: matches.length ? 'OVERLAPPING_WORK_TERMS' : 'NO_VERIFIED_PROFILE_FOR_DATE',
         matchingProfileCount: matches.length }], target);

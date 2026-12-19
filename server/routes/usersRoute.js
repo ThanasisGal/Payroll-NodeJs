@@ -78,6 +78,7 @@ const {
     authorizeAntistoixishUpdate
 } = require('../middlewares/companyWriteAccess');
 const requireEmploymentReviewAccess = requireUserPrivilegeForm('ElegxosApasxolhseonPeriodoy');
+const requireEmploymentReviewRead = requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'read');
 const employmentReviewPerformance = require('../utils/employmentReviewPerformance');
 if (employmentReviewPerformance.enabled()) {
     router.get(employmentReviewPerformance.TELEMETRY_PATH, checkAuth,
@@ -108,6 +109,7 @@ const { upload } = require('../config/multer'); // ✅ Destructure
 router.use('/changepassword', checkUserAuth);
 
 router.use(getSessionVars);
+require('./employmentOvertimeApprovalRoutes').registerEmploymentOvertimeApprovalRoutes(router, { checkAuth });
 
 // ============================================================================
 // PUBLIC ROUTES - User Authentication
@@ -1551,6 +1553,10 @@ router.get(
     kinhseisController.getAntistoixiseisByKrathshAndTypoApodoxon
 );
 
+router.get('/ergazomenoi/programmata/approvedHistoricalReassessment',
+    requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'update'),
+    authorizeProgrammataSessionCompany, erganhController.confirmBoundedHistoricalReassessment);
+
 router.post(
     '/ergazomenoi/programmata/calcApasxolhseisPeriodoy',
     requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'update'),
@@ -1560,7 +1566,7 @@ router.post(
 
 router.get(
     '/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy',
-    requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'read'),
+    requireEmploymentReviewRead,
     authorizeProgrammataSessionCompany,
     erganhController.mainElegxosApasxolhseonPeriodoyForm
 );
@@ -1569,11 +1575,15 @@ const employmentLoanTransfer = require('../controllers/ergazomenoi/employmentLoa
     .createEmploymentLoanTransferController(erganhController.employmentLoanTransferDependencies);
 const requireLoanTransferRead = requireUserPrivilegeAction('EmploymentLoanTransfer', 'read');
 router.get('/ergazomenoi/programmata/employment-loan-transfer', checkAuth, requireLoanTransferRead,
-    authorizeProgrammataSessionCompany, employmentLoanTransfer.form);
+    employmentLoanTransfer.form);
+router.get('/ergazomenoi/programmata/employment-loan-publication', checkAuth, requireLoanTransferRead,
+    employmentLoanTransfer.publicationForm);
 router.get('/api/employment-loan-transfer/agreements', checkAuth, requireLoanTransferRead,
     authorizeProgrammataSessionCompany, employmentLoanTransfer.list);
 router.get('/api/employment-loan-transfer/preview', checkAuth, requireLoanTransferRead,
     authorizeProgrammataSessionCompany, employmentLoanTransfer.preview);
+router.get('/api/employment-loan-transfer/review-visibility', checkAuth, requireEmploymentReviewRead,
+    authorizeProgrammataSessionCompany, employmentLoanTransfer.reviewVisibility);
 router.get('/api/employment-loan-transfer/received', checkAuth, requireLoanTransferRead,
     requireEmploymentReviewAccess, authorizeProgrammataSessionCompany, employmentLoanTransfer.received);
 router.get('/api/employment-loan-transfer/corrective-preview', checkAuth, requireLoanTransferRead,
@@ -1609,6 +1619,16 @@ router.get(
     requireEmploymentReviewAccess,
     erganhController.getEmploymentReviewPeriodControl
 );
+router.route('/api/prodhlomena-oraria/review/period-control/result-certification')
+    .get(checkAuth, requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
+        erganhController.certifyEmploymentReviewResult)
+    .post(checkAuth, requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
+        erganhController.certifyEmploymentReviewResult);
+router.route('/api/prodhlomena-oraria/review/period-control/v2-review')
+    .get(checkAuth, requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'update'),
+        authorizeProgrammataSessionCompany, requireCriticalEmploymentDecisionRole, erganhController.reviewHistoricalEmploymentV2)
+    .post(checkAuth, requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'update'),
+        authorizeProgrammataSessionCompany, requireCriticalEmploymentDecisionRole, erganhController.reviewHistoricalEmploymentV2);
 router.get('/api/prodhlomena-oraria/review/deferred-cross-period/preview', checkAuth,
     requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
     erganhController.previewDeferredCrossPeriodRepoResolution);
@@ -1652,6 +1672,9 @@ router.post('/api/prodhlomena-oraria/review/period-control/submission-link', che
 router.post('/api/prodhlomena-oraria/review/period-control/corrective/open', checkAuth,
     requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
     erganhController.openEmploymentReviewCorrectiveCase);
+router.post('/api/prodhlomena-oraria/review/period-control/corrective/supplement', checkAuth,
+    requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
+    erganhController.supplementEmploymentReviewCorrectiveCase);
 router.post('/api/prodhlomena-oraria/review/period-control/corrective/calculate', checkAuth,
     requireEmploymentReviewAccess, requireCriticalEmploymentDecisionRole,
     erganhController.calculateEmploymentReviewCorrectiveCase);

@@ -28,10 +28,9 @@ test('Chromium: pending source-stage instructions remain visible and readable ac
         }
         await page.addScriptTag({ content: `
             var weeklyHrStage1AttentionTooltip = '';
-            var workflowStageShortNames = { STAGE1: 'Άδειες', STAGE2: 'Μεταφορά Ρεπό', STAGE3: 'Πιθανές Άδειες', STAGE4: 'Έλεγχος' };
             function escapeHtml(value) { const n = document.createElement('span'); n.textContent = value; return n.innerHTML; }
             function updateWeeklyHrStage1BulkToolbar() {}
-            ${['employmentReviewWaitingReason', 'employmentReviewProgressState', 'employmentReviewAttentionPresentation',
+            ${['employmentReviewAttentionPresentation',
                 'renderEmploymentReviewWorkflowGuide'].map(extract).join('\n')}
         ` });
         for (const reason of ['ERGANI_CARDS_RECEIPT_REQUIRED', 'ERGANI_CALCULATION_REQUIRED']) {

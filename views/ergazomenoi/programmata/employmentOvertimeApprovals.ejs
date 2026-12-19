@@ -1,0 +1,162 @@
+<link rel="stylesheet" href="/static/css/ergazomenoi/employmentOvertimeApprovals.css">
+<section class="card shadow-sm rounded-4 my-3" id="overtimeApprovals" data-url="<%= approvalRoute %>"
+    data-company="<%= overtimeCtx.company._id %>" data-token="<%= overtimeCsrf %>"
+    data-app-token="<%= typeof csrfToken === 'undefined' ? '' : csrfToken %>"
+    data-create="<%= overtimeCtx.can.create %>" data-edit="<%= overtimeCtx.can.edit %>"
+    data-verify="<%= overtimeCtx.can.verify %>" data-revoke="<%= overtimeCtx.can.revoke %>">
+    <header class="card-header">
+        <h1 class="h3 headers-content mb-0">Ειδικές εγκρίσεις υπερωρίας</h1>
+    </header>
+    <div class="card-body">
+        <form id="overtimeSearch" class="overtime-fields" data-no-loader>
+            <label>Εταιρεία
+                <select name="company" class="form-select">
+                    <% for (const company of overtimeCtx.companyChoices) { %>
+                        <option value="<%= company._id %>" <%= String(company._id) === String(overtimeCtx.company._id) ? 'selected' : '' %>><%= company.eponymia || company.titlos || company.kod %></option>
+                    <% } %>
+                </select>
+            </label>
+            <label>Εγκατάσταση
+                <select name="establishmentId" class="form-select">
+                    <option value="">Όλες οι εξουσιοδοτημένες</option>
+                    <% for (const branch of overtimeCtx.availableBranches) { %>
+                        <option value="<%= branch.kodikos %>"><%= branch.kodikos %> · <%= branch.perigrafh || branch.titlos || '' %></option>
+                    <% } %>
+                </select>
+            </label>
+            <label>Εργαζόμενος
+                <select name="employeeId" class="form-select">
+                    <option value="">Όλοι οι εξουσιοδοτημένοι</option>
+                    <% for (const employee of overtimeCtx.availableEmployees) { %>
+                        <option data-branch="<%= employee.ypokatasthma %>" value="<%= employee.kodikos %>"><%= employee.kodikos %> · <%= employee.eponymo %> <%= employee.onoma %></option>
+                    <% } %>
+                </select>
+            </label>
+            <label>Περίοδος από <input name="from" type="date" class="form-control"></label>
+            <label>Περίοδος έως <input name="through" type="date" class="form-control"></label>
+            <label>Κατάσταση απόφασης
+                <select name="status" class="form-select">
+                    <option value="">Όλες</option><option value="PENDING">Σε επαλήθευση</option>
+                    <option value="VERIFIED">Επαληθευμένη</option><option value="REVOKED">Ανακληθείσα</option>
+                </select>
+            </label>
+            <div class="overtime-actions overtime-wide">
+                <button class="btn btn-brown rounded-4 buttons-content" type="submit">Αναζήτηση</button>
+                <% if (overtimeCtx.can.export) { %><a id="overtimeExport" class="btn btn-outline-secondary" href="<%= approvalRoute %>/export">Εξαγωγή</a><% } %>
+                <% if (overtimeCtx.can.create) { %><button class="btn btn-outline-secondary" type="button" id="newOvertimeDecision">Νέα απόφαση</button><% } %>
+                <% if (overtimeCtx.can.verify) { %><button class="btn btn-outline-secondary" type="button" id="newOvertimeAbsence">Επιβεβαίωση απουσίας κάλυψης</button><% } %>
+            </div>
+        </form>
+        <p id="overtimeStatus" role="status" aria-live="polite" class="mt-2 mb-2"></p>
+
+        <div class="overtime-scroll" role="region" aria-label="Αποτελέσματα υπουργικών αποφάσεων" tabindex="0">
+            <table class="table table-sm table-striped align-middle mb-0">
+                <caption class="visually-hidden">Υπουργικές αποφάσεις υπερωρίας και υπόλοιπα</caption>
+                <thead><tr><th>Απόφαση</th><th>Πεδίο εφαρμογής</th><th>Ισχύς</th><th>Κατάσταση</th>
+                    <th>Εγκεκριμένες ώρες</th><th>Χρησιμοποιημένες ώρες</th><th>Διαθέσιμες ώρες</th><th>Ενέργειες</th></tr></thead>
+                <tbody id="overtimeDecisionRows"></tbody>
+            </table>
+        </div>
+
+        <h2 class="h5 mt-4">Έλεγχοι απουσίας ειδικής κάλυψης</h2>
+        <div class="overtime-scroll" role="region" aria-label="Επιβεβαιώσεις απουσίας" tabindex="0">
+            <table class="table table-sm table-striped align-middle mb-0">
+                <thead><tr><th>Εγκατάσταση</th><th>Εργαζόμενοι</th><th>Εύρος</th><th>Πηγή / Έκδοση</th>
+                    <th>Επιβεβαίωση</th><th>Ακύρωση</th><th>Ενέργειες</th></tr></thead>
+                <tbody id="overtimeAbsenceRows"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <% if (overtimeCtx.can.create || overtimeCtx.can.edit) { %>
+    <dialog id="overtimeDecisionEditor" aria-labelledby="overtimeEditorTitle">
+        <header><h2 class="h5" id="overtimeEditorTitle">Υπουργική απόφαση</h2></header>
+        <form id="overtimeDecisionForm" class="overtime-fields" data-no-loader>
+            <label>Αριθμός απόφασης <input name="decisionNumber" class="form-control" maxlength="180" required></label>
+            <label>Πρωτόκολλο <input name="protocolNumber" class="form-control" maxlength="180" required></label>
+            <label>Εκδούσα αρχή <input name="authority" class="form-control" maxlength="180" required></label>
+            <label>Ημερομηνία έκδοσης <input name="issuedAt" type="date" class="form-control" required></label>
+            <label>Έναρξη ισχύος <input name="validFrom" type="date" class="form-control" required></label>
+            <label>Λήξη ισχύος <input name="validThrough" type="date" class="form-control" required></label>
+            <label>Καλυπτόμενες εγκαταστάσεις
+                <select name="establishmentIds" class="form-select" multiple size="4" required>
+                    <% for (const branch of overtimeCtx.availableBranches) { %><option value="<%= branch.kodikos %>"><%= branch.kodikos %> · <%= branch.perigrafh || branch.titlos || '' %></option><% } %>
+                </select>
+            </label>
+            <label>Καλυπτόμενοι εργαζόμενοι
+                <select name="employeeIds" class="form-select" multiple size="4">
+                    <% for (const employee of overtimeCtx.availableEmployees) { %><option value="<%= employee.kodikos %>"><%= employee.kodikos %> · <%= employee.eponymo %> <%= employee.onoma %></option><% } %>
+                </select>
+                <small>Κενή επιλογή σημαίνει όλη την εγκατάσταση και απαιτεί αντίστοιχη εξουσιοδότηση.</small>
+            </label>
+            <label>Τύπος ορίου
+                <select name="limitType" class="form-select">
+                    <option value="shared">Κοινό όριο και τυχόν ατομικά όρια</option>
+                    <option value="individual">Ατομικά όρια ανά εργαζόμενο</option>
+                </select>
+            </label>
+            <label>Κοινό εγκεκριμένο όριο <input name="approved" class="form-control" placeholder="Ώρες:λεπτά:δευτερόλεπτα"></label>
+            <label class="overtime-wide">Ατομικά εγκεκριμένα όρια
+                <textarea name="employeeLimits" class="form-control" rows="2" placeholder="0001  02:30:00"></textarea>
+                <small>Μία γραμμή ανά εργαζόμενο με κωδικό και διάρκεια.</small>
+            </label>
+            <label class="form-check"><input name="allowAnnualExcess" type="checkbox" class="form-check-input" checked> Καλύπτει ετήσια υπέρβαση</label>
+            <label class="form-check"><input name="allowDailyExcess" type="checkbox" class="form-check-input"> Καλύπτει ημερήσια υπέρβαση</label>
+            <label>Αναφορά τεκμηρίου <input name="proofRef" class="form-control" maxlength="300"></label>
+            <label>Τεκμήριο PDF έως 2 MB <input name="document" class="form-control" type="file" accept="application/pdf"></label>
+            <label class="overtime-wide">Αιτιολογία καταχώρισης <input name="reason" class="form-control" maxlength="500" required></label>
+            <p class="overtime-wide overtime-dialog-status" role="status"></p>
+            <footer class="overtime-wide overtime-actions"><button class="btn btn-brown rounded-4 buttons-content">Αποθήκευση προς επαλήθευση</button>
+                <button type="button" data-close class="btn btn-outline-secondary">Κλείσιμο</button></footer>
+        </form>
+    </dialog>
+    <% } %>
+
+    <% if (overtimeCtx.can.verify) { %>
+    <dialog id="overtimeAbsenceEditor" aria-labelledby="overtimeAbsenceTitle">
+        <header><h2 class="h5" id="overtimeAbsenceTitle">Επιβεβαίωση απουσίας ειδικής κάλυψης</h2></header>
+        <form id="overtimeAbsenceForm" class="overtime-fields" data-no-loader>
+            <label>Ελεγμένη εγκατάσταση
+                <select name="establishmentId" class="form-select" required><option value="">Επιλέξτε</option>
+                    <% for (const branch of overtimeCtx.availableBranches) { %><option value="<%= branch.kodikos %>"><%= branch.kodikos %></option><% } %>
+                </select>
+            </label>
+            <label>Ελεγμένοι εργαζόμενοι
+                <select name="employeeIds" class="form-select" multiple size="4" required>
+                    <% for (const employee of overtimeCtx.availableEmployees) { %><option data-branch="<%= employee.ypokatasthma %>" value="<%= employee.kodikos %>"><%= employee.kodikos %> · <%= employee.eponymo %> <%= employee.onoma %></option><% } %>
+                </select>
+            </label>
+            <label>Έλεγχος από <input name="from" type="date" class="form-control" required></label>
+            <label>Έλεγχος έως <input name="through" type="date" class="form-control" required></label>
+            <label>Πηγή ή αναφορά ελέγχου <input name="source" class="form-control" maxlength="400" required></label>
+            <label>Έκδοση τεκμηρίου <input name="evidenceVersion" class="form-control" maxlength="100" required></label>
+            <label>Τεκμήριο PDF έως 2 MB <input name="document" class="form-control" type="file" accept="application/pdf"></label>
+            <label class="form-check overtime-wide"><input name="reviewed" type="checkbox" class="form-check-input" required>
+                Επιβεβαιώνω την τεκμηριωμένη απουσία εφαρμοστέας ειδικής έγκρισης για ολόκληρες τις επιλεγμένες ημέρες.</label>
+            <p class="overtime-wide overtime-dialog-status" role="status"></p>
+            <footer class="overtime-wide overtime-actions"><button class="btn btn-brown rounded-4 buttons-content">Καταχώριση επιβεβαίωσης</button>
+                <button type="button" data-close class="btn btn-outline-secondary">Κλείσιμο</button></footer>
+        </form>
+    </dialog>
+    <% } %>
+
+    <dialog id="overtimeDetail" aria-labelledby="overtimeDetailTitle">
+        <header><h2 class="h5" id="overtimeDetailTitle">Στοιχεία απόφασης</h2></header>
+        <div id="overtimeDetailContent"></div>
+        <p class="overtime-dialog-status" role="status"></p>
+        <footer class="overtime-actions"><button type="button" data-close class="btn btn-outline-secondary">Κλείσιμο</button></footer>
+    </dialog>
+    <dialog id="overtimeAction" aria-labelledby="overtimeActionTitle">
+        <header><h2 class="h5" id="overtimeActionTitle"></h2></header>
+        <form id="overtimeActionForm" class="overtime-fields" data-no-loader>
+            <label id="overtimeEffectiveDate" hidden>Ημερομηνία έναρξης ανάκλησης <input name="effectiveDate" type="date" class="form-control"></label>
+            <label id="overtimeReviewed" class="form-check overtime-wide" hidden><input name="reviewed" type="checkbox" class="form-check-input">
+                Εξέτασα το τεκμήριο και επιβεβαιώνω την εγκυρότητά του.</label>
+            <label class="overtime-wide">Αιτιολογία <input name="reason" class="form-control" maxlength="500" required></label>
+            <p class="overtime-wide overtime-dialog-status" role="status"></p>
+            <footer class="overtime-wide overtime-actions"><button class="btn btn-brown rounded-4 buttons-content">Επιβεβαίωση</button>
+                <button type="button" data-close class="btn btn-outline-secondary">Κλείσιμο</button></footer>
+        </form>
+    </dialog>
+</section>
+<script defer src="/static/js/ergazomenoi/programmata/employmentOvertimeApprovals.js"></script>

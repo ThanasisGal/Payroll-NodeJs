@@ -168,8 +168,27 @@ function buildWeeklyRepoPostCheckWritePlan({
     sameRunDailyCalculatedRowIds = new Set(),
     resolveProfileForDate = null,
     resolveHolidayContextForDate = null,
+    employmentTimeResults = null,
     buildWeeklyIllegalOvertimeUpdate
 }) {
+    if (employmentTimeResults) {
+        const diagnostics = [];
+        const seen = new Set();
+        for (const row of rows) {
+            const result = employmentTimeResults.get(String(row._id));
+            if (!result) continue;
+            const week = result.weeklySettlement;
+            const key = JSON.stringify([row.kodikos, week.week]);
+            if (seen.has(key) || week.status !== 'PENDING') continue;
+            seen.add(key);
+            diagnostics.push({ code: 'EMPLOYMENT_TIME_WEEKLY_SETTLEMENT_PENDING',
+                employee_kodikos: row.kodikos, week_start: week.week, target_month: week.targetMonth,
+                missing_dates: week.missingDates, reasons: week.reasons });
+        }
+        // The daily plans already contain the complete classified result.
+        return { bulkOps: [], deviations: [], diagnostics,
+            compensationBreakdowns: { ready: 0, needsHrDecision: 0, daysWithRejectedCompanyRule: 0 } };
+    }
     if (typeof buildWeeklyIllegalOvertimeUpdate !== 'function') {
         throw new TypeError('buildWeeklyIllegalOvertimeUpdate must be a function');
     }

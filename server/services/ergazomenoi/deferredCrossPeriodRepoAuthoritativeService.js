@@ -70,6 +70,7 @@ function sessionModels(models, dbSession) {
 }
 
 function indexBoundarySnapshot(snapshot, cache) {
+    const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
     if (!snapshot) return null;
     if (cache?.has(snapshot)) return cache.get(snapshot);
     const profilesById = new Map(), profilesByCode = new Map();
@@ -81,6 +82,7 @@ function indexBoundarySnapshot(snapshot, cache) {
         if (!profilesByCode.has(code)) profilesByCode.set(code, employee);
     }
     for (const [index, row] of (snapshot.daily_results || []).entries()) {
+        if (isReceivedLoan(row)) continue;
         const id = String(row.effective_profile_employee_id || row.employee_id || row.effective_profile_resolved?.profile_employee_id || '');
         if (id && !firstById.has(id)) firstById.set(id, { row, index });
         const code = String(row.kodikos);
@@ -149,7 +151,10 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         period_start: deferredWeek.week_start, period_end: deferredWeek.week_end,
         employee: { ...employee, employment_history: history }
     });
-    const employmentDates = employmentScope.employment_owned_dates;
+    const employmentDates = models.erganiLoanIntervals ? employmentScope.employment_owned_dates.filter(hmeromhnia =>
+        !require('./employmentReviewLoanOwnershipService').isErganiLoanDay({
+            kodikos: workflow.employee_kodikos, hmeromhnia
+        }, employee, models.erganiLoanIntervals)) : employmentScope.employment_owned_dates;
     // Submission readiness combines existing evidence only; HR mutation callers keep their original reads.
     let availableRows = weekRows.filter(row => employmentDates.includes(dateKey(row.hmeromhnia)));
     if (availableSnapshot) {
@@ -176,7 +181,8 @@ async function loadAuthoritativeWeekContext({ deferredWeek, models = {}, dbSessi
         rows: availableRows, scope: deferredWeek, from: deferredWeek.week_start, to: deferredWeek.week_end,
         cache: models.authoritativeReadCache || new Map(), models, session: dbSession
     })).rows;
-    require('./erganiResultFreshnessService').assertErganiResultsCurrent(availableRows);
+    require('./erganiResultFreshnessService').assertErganiResultsCurrent(availableRows.filter(row =>
+        row.authoritative_source !== 'FROZEN_FINALIZED'));
     const rows = availableRows.map((row) => ({ ...row, row_id: String(row._id), employee_id: String(workflow.employee_id), employee_kodikos: workflow.employee_kodikos }));
     const borrowedContexts = models.borrowedContexts || await preloadBorrowedEmploymentProfileContexts({ team: deferredWeek.team,
         employees: [employee], session: dbSession, models: { employeeModel, historyModel, companiesModel: models.companiesModel } });

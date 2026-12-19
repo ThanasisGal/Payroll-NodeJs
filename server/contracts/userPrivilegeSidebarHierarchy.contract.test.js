@@ -74,8 +74,8 @@ const nonNavigationCatalogForms = visibleCatalog
     .map((entry) => entry.form)
     .filter((form) => !sidebarFormNames.includes(form));
 
-assert.strictEqual(sidebarForms.length, 29);
-assert.strictEqual(sortedHierarchy.length, 29);
+assert.strictEqual(sidebarForms.length, 30);
+assert.strictEqual(sortedHierarchy.length, 30);
 const expectedNonNavigationForms = [
     'ErgazomenoiApodoxes',
     'ErgazomenoiKrathseis',
@@ -87,6 +87,8 @@ const expectedNonNavigationForms = [
     'ErgazomenoiTabDiafora',
     'ErgazomenoiTabOraria',
     'ErgazomenoiTabIstoriko',
+    'EmploymentOvertimeApprovalsVerify',
+    'EmploymentOvertimeApprovalsRevoke',
     'ApologistikosPinakasOrarion'
 ];
 assert.deepStrictEqual(nonNavigationCatalogForms, expectedNonNavigationForms);
@@ -124,8 +126,9 @@ assert.strictEqual(new Set(sortedHierarchy.map((entry) => entry.sidebarNodeId)).
 assert.ok(visibleCatalog.every((entry) => entry.sidebarOrder >= 1000));
 
 const employmentReviewIndex = sidebarFormNames.indexOf('ElegxosApasxolhseonPeriodoy');
-assert.deepStrictEqual(sidebarFormNames.slice(employmentReviewIndex + 1, employmentReviewIndex + 4), [
+assert.deepStrictEqual(sidebarFormNames.slice(employmentReviewIndex + 1, employmentReviewIndex + 5), [
     'EmploymentLoanTransfer',
+    'EmploymentOvertimeApprovals',
     'KatastashElegxouApologistikouPinaka',
     'EktyposhOristikouApologistikouPinaka'
 ]);

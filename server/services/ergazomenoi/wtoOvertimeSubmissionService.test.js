@@ -105,7 +105,7 @@ for (const invalidInterval of [
 
 result = buildWtoOvertimeCanonicalDataset({ sourceRows: [row('2026-08-15')], employees: [employee({
     karta_ergasias: false, afora_daneismo_ergazomenoy: true,
-    typos_ergodoth_daneismoy: false })] });
+    typos_ergodoth_daneismoy: false, hmnia_enarxhs_daneismoy: '2026-08-15' })] });
 assert.equal(result.rows.length, 0, 'η ακριβής lending-side εξαίρεση διατηρείται');
 assert.equal(result.blockers.length, 0);
 
@@ -157,13 +157,13 @@ assert.deepStrictEqual({ ...mayKnownRows.rows[0], warnings: undefined }, {
     result_validity: 'DOCUMENTED', source_record_id: 'may-0004', employee_code: '0004', afm: '111111111',
     eponymo: 'ΤΣΙΤΟΓΛΟΥ', onoma: 'ΧΡΗΣΤΟΣ', date: '2026-05-01',
     legal_overwork_minutes: 0, legal_overtime_minutes: 1, submitted_overtime_minutes: 1, excess_minutes: 0,
-    f_type: 'ΥΠ', f_from: '22:18', f_to: '22:19', warnings: undefined
+    f_type: 'ΥΠ', f_from: '22:18', f_to: '22:19', certified_to: '22:19', warnings: undefined
 });
 assert.deepStrictEqual({ ...mayKnownRows.rows[1], warnings: undefined }, {
     result_validity: 'DOCUMENTED', source_record_id: 'may-0017', employee_code: '0017', afm: '222222222',
     eponymo: 'ΜΕΛΑΧΡΟΙΝΑΚΗΣ', onoma: 'ΑΝΑΡΓΥΡΟΣ', date: '2026-05-09',
     legal_overwork_minutes: 0, legal_overtime_minutes: 216, submitted_overtime_minutes: 180,
-    excess_minutes: 36, f_type: 'ΥΠ', f_from: '22:08', f_to: '01:08', warnings: undefined
+    excess_minutes: 36, f_type: 'ΥΠ', f_from: '22:08', f_to: '01:08', certified_to: '01:44', warnings: undefined
 });
 assert.equal(mayKnownRows.warnings.length, 1);
 assert.equal(mayKnownRows.blockers.length, 0);
@@ -197,7 +197,14 @@ assert.notEqual(correctedFingerprint,
 
 console.log('PASS WTOOvA legal-only canonical projection, time rules, cap, identity, dates and parity');
 
-for (const [source, expected] of [[row(), 'DOCUMENTED'], [row(undefined, {compensation_breakdown_apologistika:{history_terms_unavailable:true}}), 'PROVISIONAL'], [row(undefined, {ores_nominhs_yperorias_nyxtas_apologistika:null}), 'UNAVAILABLE']]) {
+for (const [source, expected] of [
+    [row(), 'DOCUMENTED'],
+    [row(undefined, { compensation_breakdown_apologistika: { history_terms_unavailable: true } }), 'PROVISIONAL'],
+    [row(undefined, { authoritative_source: 'FROZEN_FINALIZED', is_locked: false,
+        compensation_breakdown_apologistika: { history_terms_unavailable: true } }), 'DOCUMENTED'],
+    [row(undefined, { authoritative_source: 'FROZEN_FINALIZED',
+        ores_nominhs_yperorias_nyxtas_apologistika: null }), 'UNAVAILABLE']
+]) {
  const result=buildWtoOvertimeCanonicalDataset({sourceRows:[source],employees:[employee()]});
  assert.equal(result.rows[0].result_validity,expected);
  assert.equal(result.rows[0].legal_overtime_minutes,60);

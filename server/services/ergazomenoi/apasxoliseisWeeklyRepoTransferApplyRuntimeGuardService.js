@@ -6,4 +6,11 @@ function getWeeklyRepoTransferApplyRuntimeState(env = process.env) {
     return Object.freeze({ enabled, code: enabled ? null : 'APPLY_RUNTIME_DISABLED' });
 }
 
-module.exports = { getWeeklyRepoTransferApplyRuntimeState };
+function approvedRepoTransferReassessmentEnabled(env = process.env) {
+    const setting = env.PAYROLL_CROSS_PERIOD_REST_ENABLED;
+    return env.NODE_ENV === 'development' &&
+        (setting === undefined || setting === 'true') &&
+        getWeeklyRepoTransferApplyRuntimeState(env).enabled;
+}
+
+module.exports = { getWeeklyRepoTransferApplyRuntimeState, approvedRepoTransferReassessmentEnabled };

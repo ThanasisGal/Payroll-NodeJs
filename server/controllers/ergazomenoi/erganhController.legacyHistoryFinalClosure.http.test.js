@@ -94,6 +94,8 @@ async function start({snapshotType=null,finalized=false,badCard=false}={}){
  completeWeeklyHrWorkflowStage2:args=>stage2.completeWeeklyHrWorkflowStage2({...args,stateModel,auditModel,writeDaily}),
  executeWeeklyHrStage3Day:args=>stage3.resolveWeeklyHrStage3Day({...args,stateModel,auditModel,writeDaily}),
  createStage1BulkPeriodAccessResolver:require('../../services/ergazomenoi/apasxoliseisWeeklyHrWorkflowStage1BulkCompletionService').createStage1BulkPeriodAccessResolver,
+ serializeStage1Writes:require('../../services/ergazomenoi/apasxoliseisStage1DailyClassificationBulkService').serializeStage1Writes,
+ assertReviewReadablePeriod:periodAccess,
  completeWeeklyHrWorkflowStage1Bulk:args=>require('../../services/ergazomenoi/apasxoliseisWeeklyHrWorkflowStage1BulkCompletionService').completeWeeklyHrWorkflowStage1Bulk({...args,indexGuard:async()=>{}}),
  buildWeeklyHrStage3BulkPreview:preview3.buildWeeklyHrStage3BulkPreview,
  normalizeStage3BulkApplyCommand:bulk3.normalizeStage3BulkApplyCommand,
