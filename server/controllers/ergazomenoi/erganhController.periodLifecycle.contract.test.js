@@ -26,7 +26,14 @@ assert.match(controller, /generateWTOApologistiko[\s\S]*xmlType:\s*'wto_variable
 assert.ok(!/submitWTOWeekToErganh[\s\S]*employment_period_start/.test(controller));
 const finalize = controller.slice(controller.indexOf('static finalizeEmploymentReviewPeriod'),
     controller.indexOf('static previewWtoDailySubmissionRevision'));
-assert.match(finalize, /await finalizeEmploymentPeriod\(\{[\s\S]*requireMonthlyCalculation: true[\s\S]*loadSnapshotInput: async \(\{ control \}\) => \{\s*await assertIncrementalMonthlyRevision\(scope, control, null\);\s*return loadEmploymentPeriodFrozenSnapshotInput\(req, scope, null, \{ segmented: true \}\);/);
+assert.match(finalize, /const loadInput = async \(\{ control, session, verificationOnly \}\) => \{([\s\S]*?)\n\s*\};/);
+const loadInput = finalize.match(/const loadInput = async[^\n]*\n([\s\S]*?)\n\s*\};/)[1];
+assert.match(loadInput, /certification\.assertNormalResultCertification\(\{\s*scope, control, session, dependencies: \{ loadInterimFrozenContext \}/);
+assert.match(loadInput, /normalEvidence \? normalEvidence\.boundary\s*: await certification\.assertResultCertification\(scope, control, session\)/);
+assert.match(loadInput, /if \(!normalEvidence\) await assertIncrementalMonthlyRevision\(scope, control, session\);/);
+assert.match(loadInput, /return loadEmploymentPeriodFrozenSnapshotInput\(req, scope, session, \{ segmented: true, verificationOnly,\s*normalEvidence, certifiedResult: Boolean\(control\?\.historical_result_certification\), certifiedBoundary \}\);/);
+assert.match(finalize, /await finalizeEmploymentPeriod\(\{[\s\S]*requireMonthlyCalculation: true/);
+assert.match(finalize, /loadSnapshotInput: \(\{ control \}\) => certification\.requiresNormalResultCertificate\(scope, control\)\s*\? certification\.mongoTransaction\(async session => loadInput\(\{\s*control: await require\('\.\.\/\.\.\/models\/apasxoliseisPeriodControl'\)\.findOne\(scope\)\.session\(session\)\.lean\(\),\s*session\s*\}\), false\)\s*: loadInput\(\{ control, session: null \}\)/);
 assert.match(controller, /async function loadStoredFinalizedReview[\s\S]*stored_status !== 'FINALIZED'[\s\S]*projectStoredFrozenReview/);
 assert.match(controller, /const storedRead = await timeReviewRead\(req, 'review_initial_period_gate', \(\) => loadStoredFinalizedReview\(req, req\.query, \{ deferValidation: true \}\)\);\s*presentationPeriodState = storedRead\?\.state \|\| null;\s*if \(storedRead\?\.projection\)/);
 assert.match(controller, /async function getReviewRowsForExport[\s\S]*const storedRead = await loadStoredFinalizedReview\(req, groupOptions \? req\.query : \{ \.\.\.req\.query, employee_limit: undefined \}\);\s*if \(storedRead\?\.projection\) return storedRead\.projection\.rows;/);
@@ -44,6 +51,6 @@ assert.ok(browser.includes("FINALIZED: 'Οριστικοποιημένη περ�
 assert.ok(!browser.includes("textContent = state?.frozen_snapshot_fingerprint"));
 assert.match(browser, /payload\.finalized !== true[\s\S]*fetchScenarioClassifications/);
 assert.match(browser, /if \(payload\.finalized !== true\) \{[\s\S]*Promise\.allSettled/);
-assert.match(finalize, /loadFreshSnapshotInput: async \(\{ session, control, verificationOnly \}\) => \{\s*await assertIncrementalMonthlyRevision\(scope, control, session\);\s*return loadEmploymentPeriodFrozenSnapshotInput\(req, scope, session, \{ segmented: true, verificationOnly \}\);/);
+assert.match(finalize, /loadFreshSnapshotInput: loadInput,/);
 assert.match(finalize, /claimSnapshotInputs: claimEmploymentPeriodFrozenSnapshotInputs/);
 console.log('employment period lifecycle controller/UI contracts: PASS');
