@@ -1,1 +1,1 @@
-document['addEventListener']('DOMContentLoaded',function(){document['querySelectorAll']('input[type=\x22text\x22]')['forEach'](f=>{f['addEventListener']('blur',function(){let y=this['maxLength'],b=this['value'];y>0x0&&b['length']<y&&(this['value']=b['padStart'](y,'0'));});});});
+document['addEventListener']('DOMContentLoaded',function(){document['querySelectorAll']('input[type=\x22text\x22]')['forEach'](T=>{T['addEventListener']('blur',function(){let B=this['maxLength'],M=this['value'];B>0x0&&M['length']<B&&(this['value']=M['padStart'](B,'0'));});});});
