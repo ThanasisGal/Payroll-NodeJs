@@ -20,11 +20,13 @@ function searchHandlerExpression() {
 const { completeControllerDependencies } = require('../fixtures/erganhControllerSyntheticDependencies');
 const bind = (body, dependencies) => {const deps = completeControllerDependencies(body, dependencies);return Function(...Object.keys(deps), body)(...Object.values(deps));};
 function query(value) {
-    return { select() { return this; }, sort() { return this; }, skip() { return this; }, limit() { return this; },
+    return { select() { return this; }, sort() { return this; }, skip() { return this; }, limit() { return this; }, session() { return this; },
         async lean() { return structuredClone(value); } };
 }
 function configureSearch(deps) {
     const empty = { find: () => query([]), findOne: () => query(null) };
+    deps.employmentReviewDailySelection = bind(section('const loanReviewSelection =',
+        'function projectReceivedLoanReviewRow(') + '; return employmentReviewDailySelection;', {});
     deps.erganhController ||= { stage3CorrectionBackendValidated:
         require('../../server/controllers/ergazomenoi/erganhController').stage3CorrectionBackendValidated };
     deps.assertErganiScopeCurrent ||= (model, filter, options) =>
@@ -72,7 +74,7 @@ function configureSearch(deps) {
     deps.weeklyHrStage2LifecycleProfileFromRow = bind(section('function weeklyHrStage2LifecycleProfileFromRow(',
         'function resolveWeeklyHrSearchDailyProfile(') + '; return weeklyHrStage2LifecycleProfileFromRow;', deps);
     deps.stage3DecisionAuditsByEmployeeWeek = bind(section('function stage3DecisionAuditsByEmployeeWeek(',
-        'async function buildPreparedReviewLifecycleContext(') + '; return stage3DecisionAuditsByEmployeeWeek;', deps);
+        'const { normalReviewV2,') + '; return stage3DecisionAuditsByEmployeeWeek;', deps);
     deps.buildPreparedReviewLifecycleContext = bind(section('async function buildPreparedReviewLifecycleContext(',
         'async function loadStoredFinalizedReview(') + '; return buildPreparedReviewLifecycleContext;', deps);
     Object.assign(deps, completeControllerDependencies(searchHandlerExpression(), deps));
@@ -97,7 +99,6 @@ async function storedHistorySearchResponse() {
         finalizedEmployeeFilter: value => value,
         activeEmploymentReviewPeriodDates: async () => scope, activeEmploymentReviewPeriodScope: async () => scope,
         loadStoredFinalizedReview: async () => ({ scope, state: { stored_status: 'OPEN' }, projection: null }),
-        applyEmploymentDepartureScopeToFilters: async () => ({ employees: [employee] }),
         ProdhlomenaOrariaModel: { find: () => query(rows), countDocuments: async () => rows.length },
         ErgazomenoiModel: { find: () => query([employee]) }, CompaniesModel: { findOne: () => query({}) },
         IstorikoProslhpseonAllagonModel: { find: () => query(fixture.completeHistoryRows) },
@@ -115,6 +116,15 @@ async function storedHistorySearchResponse() {
         detectSuspiciousShortCardInterval: () => null, resolveReviewNoCardsDisplayStatus: () => '',
         buildReviewHolidayResponseFields: () => ({}), clampDateStartUtc: value => new Date(value),
         clampDateEndUtc: value => new Date(value), asDateOnlyUtc: value => new Date(value) };
+    const lifecycleScope = require('../../server/services/ergazomenoi/employmentReviewLifecycleScopeService');
+    deps.applyEmploymentDepartureScopeToFilters = async ({ filters = [], includeReceivedLoans, ...identity }) => {
+        const lifecycle = await lifecycleScope.loadEmploymentReviewLifecycleScope(identity, {
+            employeeModel: deps.ErgazomenoiModel, historyModel: deps.IstorikoProslhpseonAllagonModel
+        });
+        for (const filter of filters) lifecycleScope.applyEmploymentReviewLifecycleScope(
+            filter, lifecycle.employmentScope, { includeReceivedLoans });
+        return lifecycle;
+    };
     deps.resolveWeeklyHrSearchDailyProfile = bind(section('function resolveWeeklyHrSearchDailyProfile(',
         'function findReviewOperationalPhaseForDate') + '; return resolveWeeklyHrSearchDailyProfile;', {
         getDailyRepoProfileInfo: require('../../server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferAuthoritativeContextService').getDailyRepoProfileInfo });

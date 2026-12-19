@@ -14915,8 +14915,26 @@ window.addEventListener?.('resize', refreshEmploymentReviewStickyLayout);
 
 
 function renderEmploymentReviewReadWarnings(warnings = []) {
-    document.getElementById('employmentReviewReadWarnings')?.remove();
-    if (warnings.length) console.warn('[employmentReviewReadWarnings]', warnings);
+    let holder = document.getElementById('employmentReviewReadWarnings');
+    if (!warnings.length) { holder?.remove(); return; }
+    const actions = document.querySelector('.employment-review-search-actions');
+    if (!actions) return;
+    if (!holder) {
+        holder = document.createElement('span');
+        holder.id = 'employmentReviewReadWarnings';
+        holder.setAttribute('data-review-guidance-content', '');
+        actions.append(holder);
+    }
+    // Keep every diagnostic, including warnings outside the displayed weeks.
+    // Template content occupies no space and is shown only by explicit activation.
+    holder.innerHTML = `<button type="button" class="btn btn-brown rounded-4 ms-2"
+        data-review-guidance-open aria-haspopup="dialog" aria-controls="employmentReviewGuidancePopover" aria-expanded="false"
+        aria-label="Οδηγίες ανάγνωσης αποθηκευμένων στοιχείων">Οδηγίες</button>
+        <template data-review-guidance-details><h3>Πληροφορίες ανάγνωσης</h3>
+        <p>Η προβολή δεν αποθήκευσε αλλαγές. Οι ιστορικές προειδοποιήσεις δεν απαιτούν επαναχαρακτηρισμό ήδη αποθηκευμένων ημερών.</p>
+        ${warnings.map(warning => `<article><p>${escapeHtml(warning.message || 'Προειδοποίηση ανάγνωσης αποθηκευμένων στοιχείων.')}</p>
+            <details><summary>Διαγνωστικά στοιχεία</summary><pre class="text-break" style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(warning, null, 2))}</pre></details></article>`).join('')}
+        </template>`;
 }
 
 function recordEmploymentSearchTiming(started, generation, domMs, current) {

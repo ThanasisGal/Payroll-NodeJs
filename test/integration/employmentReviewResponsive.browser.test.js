@@ -72,6 +72,18 @@ test('vertical scrolling and focus remain reachable in the real review layout', 
                     document.getElementById('employmentReviewStage1Collapse').classList.add('show');
                 });
                 await settleLayout(page);
+                const layout = await page.locator('.employment-review-page-shell').evaluate(shell => {
+                    const status = shell.querySelector(':scope > #employmentPeriodControlPanel');
+                    const workspace = shell.querySelector(':scope > #employmentReviewWorkspace');
+                    const css = getComputedStyle(shell);
+                    return {
+                        display: css.display, direction: css.flexDirection, overflow: css.overflow,
+                        statusBeforeWorkspace: status.getBoundingClientRect().bottom <= workspace.getBoundingClientRect().top + 1,
+                        fits: workspace.getBoundingClientRect().bottom <= shell.getBoundingClientRect().bottom + 1
+                    };
+                });
+                assert.deepEqual(layout, { display: 'flex', direction: 'column', overflow: 'hidden',
+                    statusBeforeWorkspace: true, fits: true });
                 const scroller = page.locator(await page.evaluate(() =>
                     getComputedStyle(document.querySelector('.review-card-body')).display === 'block'
                         ? '.review-card-body' : '.employment-review-scroll-container'));

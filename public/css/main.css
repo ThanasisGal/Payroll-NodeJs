@@ -20897,6 +20897,11 @@ body:has(.employment-review-page-shell) {
         gap: .4rem;
     }
     @layer application-buttons {
+        #employmentReviewWorkspace #employmentReviewStagesAccordion > .accordion-item > .accordion-header > .accordion-button {
+            --bs-accordion-btn-icon-width: 1rem;
+            padding-inline: .4rem !important;
+            column-gap: .25rem;
+        }
         #employmentReviewWorkspace :is(.employment-review-action-btn, .employment-review-return-btn, .accordion-button),
         #employmentReviewWorkspace .employment-review-search-actions > .btn {
             min-width: 0 !important;

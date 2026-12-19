@@ -194,6 +194,7 @@ async function createGuidanceFixture(uri, vendorDir, { employmentScenarios = fal
     const wrap = fn => async (req, res) => { try { await fn(req, res); } catch (error) { res.status(error.statusCode || 500).json(reviewErrorResponse(error)); } };
     app.get('/api/prodhlomena-oraria/review/period-control/current', (_req,res) => res.json({ success: true,
         effective_mode: 'NORMAL', stored_status: 'OPEN', calculation: { authoritative_result: false },
+        scope: { ...base, period_start: '2026-09-01', period_end: '2026-09-30' },
         final_submission_summary: { period_start: '2026-09-01', period_end: '2026-09-30', branch: '0000' },
         allowed_actions: {} }));
     app.get('/api/prodhlomena-oraria/review', wrap(async (req,res) => {

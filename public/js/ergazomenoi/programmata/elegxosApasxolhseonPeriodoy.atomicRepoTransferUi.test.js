@@ -1563,16 +1563,18 @@ function setupApplyBehavior({ response, networkError, refreshError } = {}) {
 async function testApplyPostSuccessAndRefreshSuccess() {
     const calls = setupApplyBehavior();
     const button = { disabled: false };
-    await sandbox.submitRepoTransferApply(applyGroup(), '507f191e810c19729de860ea', button);
+    const group = applyGroup();
+    group.items[0].proposed_values.ores_pragmatikhs_ergasias_apologistika = 7.5;
+    await sandbox.submitRepoTransferApply(group, '507f191e810c19729de860ea', button);
     assert.strictEqual(calls.post, 1);
     assert.strictEqual(calls.refresh, 1);
     assert.strictEqual(calls.render, 1);
     const confirmation = calls.swal.find((call) => call.showCancelButton === true);
-    assert.ok(confirmation.html.includes('Κατηγορία: ΑΝ → ΕΡΓ'));
-    assert.ok(confirmation.html.includes('Ώρες: 7,5'));
+    assert.ok(confirmation.html.includes('ΡΕΠΟ → Εργασία'));
+    assert.ok(confirmation.html.includes('Πραγματική εργασία: 07:30'));
     assert.ok(confirmation.html.includes('08:00–12:00'));
     assert.ok(confirmation.html.includes('12:30–16:00'));
-    assert.ok(confirmation.html.includes('Κατηγορία: ΕΡΓ → ΑΝ'));
+    assert.ok(confirmation.html.includes('Εργασία → ΡΕΠΟ'));
     assert.ok(!confirmation.html.includes('→ -'));
     assert.ok(calls.swal.some((call) => call.title === 'Η μεταφορά ρεπό εφαρμόστηκε επιτυχώς.' && call.icon === 'success'));
     assert.strictEqual(button.disabled, true);
@@ -1590,12 +1592,16 @@ async function testApplyPostSuccessAndRefreshFailure() {
 }
 
 async function testApplyServerAndNetworkFailures() {
-    const serverCalls = setupApplyBehavior({ response: { ok: false, json: async () => ({ success: false, message: 'Ασφαλές μήνυμα server.' }) } });
+    const serverCalls = setupApplyBehavior({ response: { ok: false, json: async () => ({
+        success: false, save_state: 'NOT_SAVED', message: 'private server detail'
+    }) } });
     const serverButton = { disabled: false };
     await sandbox.submitRepoTransferApply(applyGroup(), '507f191e810c19729de860ec', serverButton);
     assert.strictEqual(serverCalls.post, 1);
     assert.strictEqual(serverCalls.refresh, 0);
-    assert.ok(serverCalls.swal.some((call) => call.title === 'Δεν εφαρμόστηκε η πρόταση' && call.text === 'Ασφαλές μήνυμα server.'));
+    assert.ok(serverCalls.swal.some((call) => call.title === 'Δεν εφαρμόστηκε η πρόταση' &&
+        call.text.includes('Η μεταφορά δεν αποθηκεύτηκε.')));
+    assert.ok(!serverCalls.swal.some((call) => String(call.text || '').includes('private server detail')));
     assert.strictEqual(serverButton.disabled, false);
 
     const networkCalls = setupApplyBehavior({ networkError: true });
@@ -1603,7 +1609,7 @@ async function testApplyServerAndNetworkFailures() {
     await sandbox.submitRepoTransferApply(applyGroup(), '507f191e810c19729de860ed', networkButton);
     assert.strictEqual(networkCalls.post, 1);
     assert.strictEqual(networkCalls.refresh, 0);
-    assert.ok(networkCalls.swal.some((call) => call.title === 'Δεν εφαρμόστηκε η πρόταση' && call.text.includes('Δεν είναι βέβαιο αν η αποστολή ολοκληρώθηκε.')));
+    assert.ok(networkCalls.swal.some((call) => call.title === 'Δεν εφαρμόστηκε η πρόταση' && call.text.includes('Η αποθήκευση της μεταφοράς δεν επιβεβαιώθηκε.') && call.text.includes('πριν επαναλάβετε')));
     assert.ok(!networkCalls.swal.some((call) => String(call.text || '').includes('private network detail')));
 }
 
@@ -2190,6 +2196,7 @@ function renderViewForRole(userRole) {
     return ejs.render(viewSource, {
         userRole,
         csrfToken: 'csrf-test',
+        nonce: 'synthetic-employment-review',
         companyId: 'company-test',
         periodRec: { apo: '2026-07-01', eos: '2026-07-31' },
         dateInputValue: (value) => value,
@@ -2980,7 +2987,8 @@ function testPreAndPostCalculationWorkflowGating() {
     assert.ok(loadResultsSource.includes(
         'if (payload.finalized !== true && !hasAuthoritativeResult)'
     ));
-    assert.ok(loadResultsSource.includes('renderPreCalculationDataIssues(rows);'));
+    assert.ok(loadResultsSource.includes('const workingRows = rows.filter(row => row.employment_loan_received !== true);'));
+    assert.ok(loadResultsSource.includes('renderPreCalculationDataIssues(workingRows);'));
     assert.match(loadResultsSource,
         /if \(payload\.finalized !== true && !hasAuthoritativeResult\) \{[\s\S]*?return true;\s*\}\s*if \(payload\.finalized !== true\)/);
 
@@ -3533,10 +3541,10 @@ function testMinimalWorkspaceEjsContract() {
 }
 
 function testEmploymentReviewScrollContainerContract() {
-    assert.ok(/\.employment-review-page-shell\s*\{[^}]*display:\s*grid[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\)[^}]*grid-template-areas:[^}]*"period-status"[^}]*"workspace"[^}]*overflow:\s*hidden/s.test(cssSource));
+    assert.ok(/\.employment-review-page-shell\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*height:\s*calc\(100dvh[^}]*overflow:\s*hidden/s.test(cssSource));
     assert.ok(/\.employment-review-page-shell\s*\{[^}]*--employment-review-footer-gap:\s*5px[^}]*padding-bottom:\s*var\(--employment-review-shadow-clearance\)/s.test(cssSource));
-    assert.ok(/#employmentPeriodControlPanel\s*\{[^}]*grid-area:\s*period-status/s.test(cssSource));
-    assert.ok(/\.employment-review-workspace\s*\{[^}]*grid-area:\s*workspace[^}]*overflow:\s*visible/s.test(cssSource));
+    assert.ok(/#employmentPeriodControlPanel\s*\{[^}]*flex:\s*0 0 auto/s.test(cssSource));
+    assert.ok(/\.employment-review-workspace\s*\{[^}]*flex:\s*1 1 0[^}]*min-height:\s*0[^}]*overflow:\s*visible/s.test(cssSource));
     assert.ok(/\.employment-review-card\s*\{[^}]*display:\s*flex[^}]*height:\s*100%[^}]*min-height:\s*0[^}]*overflow:\s*hidden[^}]*border-radius:/s.test(cssSource));
     assert.ok(/\.employment-review-card\.z-depth-5\s*\{[^}]*box-shadow:/s.test(cssSource));
     assert.ok(/\.review-card-body\s*\{[^}]*display:\s*flex[^}]*flex:\s*1 1 auto[^}]*min-height:\s*0[^}]*overflow:\s*hidden/s.test(cssSource));
@@ -3693,8 +3701,8 @@ function testSharedLifecyclePanelAndActiveWorkspaceScopeContract() {
 
 function testEmploymentReviewBranchActionLayoutContract() {
     testUnifiedEmploymentReviewWorkspaceContract();
-    assert.ok(viewSource.includes('class="col-md-4 employment-review-advanced-branch"'));
-    assert.ok(viewSource.includes('employment-review-search-actions'));
+    assert.match(viewSource, /class="employment-review-advanced-branch employment-review-branch-filter">\s*<label\b[^>]*for="ypokatasthma"[^>]*>[\s\S]*?<select\s+id="ypokatasthma"/);
+    assert.match(viewSource, /class="employment-review-search-actions">\s*<button\b[^>]*id="searchBtn"/);
     assert.ok(!viewSource.includes('id="hrReviewStartBtn"'));
 }
 

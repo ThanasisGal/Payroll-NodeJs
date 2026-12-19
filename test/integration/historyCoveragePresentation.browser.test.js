@@ -151,7 +151,8 @@ test('Chromium: nonblocking Search keeps weekly history guidance, separate daily
         await page.setContent(`<!doctype html><style>body{margin:0}main{margin-left:var(--sidebar,0px);padding:12px;min-width:0}</style>
             <main><div class="p-2 mb-3"><input id="ypokatasthma_stathera_advanced" value="0000">
             <input id="apo_hmeromhnia" value="2026-09-01"><input id="eos_hmeromhnia" value="2026-09-30">
-            <input id="kodikos" value="0015"><span class="employment-review-search-actions"><button id="searchBtn">Αναζήτηση</button></span></div>
+            <input id="kodikos" value="0015"><span class="employment-review-search-actions"><button id="searchBtn">Αναζήτηση</button></span>
+            <div id="employmentEmployeeCoverageWarning" hidden></div><div id="employmentEmployeeCoverage" popover></div></div>
             <div class="review-card-body"><div class="employment-review-scroll-container"><div class="accordion" id="employmentReviewStagesAccordion"><div class="accordion-item" data-workflow-stage="STAGE1"><h2 class="accordion-header"><button class="accordion-button collapsed"
                 data-bs-toggle="collapse" data-bs-target="#employmentReviewStage1Collapse">Στάδιο 1</button></h2>
             <div id="employmentReviewStage1Collapse" class="accordion-collapse collapse"><div class="accordion-body"><div id="weeklyHrStage1Container"></div></div></div></div></div></div></div></main>`);
