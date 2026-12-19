@@ -16,10 +16,11 @@ test('Unavailable daily hours keep an accessible unknown marker and preserve ori
     for (const value of [null, undefined, 'UNAVAILABLE', NaN, Infinity, '', 'invalid']) {
         const row = Object.freeze({ ores_ergasias_apologistika: value });
         const html = sandbox.renderHoursCell(row);
-        assert.match(html, />—</);
+        assert.match(html, /<span aria-hidden="true">ⓘ<\/span>/);
         assert.match(html, /stage4-hours-unavailable/);
         assert.match(html, /tabindex="0"/);
-        assert.match(html, /role="note"/);
+        assert.match(html, /role="img"/);
+        assert.doesNotMatch(html, />—<|>0[.,]00</);
         assert.match(html, /aria-label="[^"]*δεν είναι τεκμηριωμένη/);
         assert.match(html, /title="[^"]*δεν είναι τεκμηριωμένη/);
         assert.doesNotMatch(html, /stage4-hours-clock/);

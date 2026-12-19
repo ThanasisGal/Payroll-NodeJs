@@ -97,12 +97,15 @@ test('date-effective AN/ME agrees between Stage 1, search, Stage 2 preview and a
             const searchResponse = await searched;
             assert.equal(searchResponse.status(), 200, await searchResponse.text());
             const preview = await page.evaluate(() => currentWeeklyHrStage2BulkPreview);
-            assert.ok(preview, 'successful search must provide the Stage 2 preview');
+            assert.ok(preview, 'successful search must provide the day classification preview');
+            const stage3 = page.locator('[data-workflow-stage="STAGE3"]');
+            const previewButton = stage3.getByRole('button', { name: 'Προεπισκόπηση χαρακτηρισμών ημερών' });
+            assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').count(), 0);
             if (classification === 'REST_REPO') {
                 assert.equal(preview.safe_automatic_count, 0);
                 assert.equal(preview.safe_day_change_count, 0);
                 assert.equal(preview.manual_exception_count, 1);
-                assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').isDisabled(), true);
+                assert.equal(await previewButton.count(), 0);
                 const fresh = await (await fetch(prefix + '/weekly-hr-workflow/stage1?' +
                     new URLSearchParams(data.scope))).json();
                 assert.equal(fresh.lifecycle_projection.stages.stage3.pending_count, 2);
@@ -115,11 +118,11 @@ test('date-effective AN/ME agrees between Stage 1, search, Stage 2 preview and a
             assert.equal(preview.safe_automatic_count, 1, JSON.stringify(preview));
             assert.equal(preview.technical_conflict_count, 0);
             assert.equal(preview.safe_day_change_count, 2);
-            assert.equal(await page.locator('[data-workflow-stage="STAGE2"] .accordion-button')
-                .isDisabled(), false);
-            assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').isDisabled(), false);
-            await page.locator('[data-workflow-stage="STAGE2"] .accordion-button').click();
-            await page.locator('.weekly-hr-stage2-bulk-complete').click();
+            const stage3Header = stage3.locator('.accordion-button');
+            assert.equal(await stage3Header.isDisabled(), false);
+            if (await stage3Header.getAttribute('aria-expanded') !== 'true') await stage3Header.click();
+            assert.equal(await previewButton.isDisabled(), false);
+            await previewButton.click();
             await page.locator('#weeklyHrStage2BulkPreviewModal').waitFor({ state: 'visible' });
             const modal = await page.locator('#weeklyHrStage2BulkPreviewModal').innerText();
             assert.match(modal, category === 'ΑΝ' ? /Ρεπό|ΡΕΠΟ|ΑΝΑΠΑΥΣΗ/ : /Μη εργασία|ΜΗ ΕΡΓΑΣΙΑ/);

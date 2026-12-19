@@ -23,7 +23,14 @@ const reviewSearch = controller.slice(
     controller.indexOf('static getProdhlomenaOrariaScenarioClassifications')
 );
 assert.match(reviewSearch, /employee_id: erg\?\._id \|\| null/);
-assert.match(reviewSearch, /astheneia_apologistika apousia_apologistika/);
+const reviewSelection = controller.match(/const employmentReviewDailySelection = [\s\S]*?;/)?.[0];
+assert.ok(reviewSelection);
+for (const field of ['astheneia_apologistika', 'apousia_apologistika']) {
+    assert.match(reviewSelection, new RegExp(`\\b${field}\\b`));
+}
+assert.match(reviewSearch, /readPendingHistoricalV2Review\(\{ scope, filter, selection: employmentReviewDailySelection,/);
+assert.match(reviewSearch, /const dailySelection = employmentReviewDailySelection;[\s\S]*?ProdhlomenaOrariaModel\.find\(filter\)\s*\.select\(dailySelection\)/);
+assert.match(reviewSearch, /const displayFields = new Set\(\['_id', \.\.\.dailySelection\.split\(\/\\s\+\/\)\]\);[\s\S]*?displayFields\.has\(field\)/);
 assert.match(controller, /buildWeeklyHrWorkflowProjection/);
 assert.match(controller, /static completeWeeklyHrWorkflowStage1/);
 assert.match(controller, /static completeWeeklyHrWorkflowStage1Bulk/);
@@ -94,8 +101,9 @@ assert.match(stage1Read, /buildWeeklyLifecycleWithStage2State/);
 assert.match(stage1Read, /loadFinalizedWeeklyHrPresentationSnapshot/);
 assert.match(stage1Read, /presentationSnapshot/);
 assert.match(stage1Read, /buildFinalizedWeeklyHrLifecyclePresentation/);
-assert.match(stage1Read, /resolveWeeklyRepoTransferDecisionFromPreparedWeek/);
-assert.match(stage1Read, /preparedStage2ByWeek/);
+assert.match(stage1Read, /resolveWeeklyRepoTransferStage2StateFromPreparedBatch\(\{\s*records: batch\.records \|\| \[\], scope: \{/);
+assert.match(stage1Read, /const resolved = await resolveWeeklyRepoTransferWithRecordedDecision\(\{[\s\S]*?if \(resolved\.record\) preparedStage2ByWeek\.set\(key, resolved\.record\);/);
+assert.match(stage1Read, /persistedStage2DecisionState: preparedStage2ByWeek\.get\(key\) \|\| null/);
 const weeklyContext = controller.slice(controller.indexOf('async function loadWeeklyHrContext'),
     controller.indexOf('async function loadWeeklyHrStage3DecisionContext'));
 assert.match(weeklyContext, /presentationSnapshot\?\.weekly_calculation_context\?\.rows/);

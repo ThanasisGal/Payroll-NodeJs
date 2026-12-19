@@ -121,9 +121,13 @@ test('Stage 2 reconciles participation, dated approvals and real conflicts throu
     await load();
     for (const width of [1280, 1440]) {
         await page.setViewportSize({ width, height: 1000 });
-        await page.evaluate(() => document.getElementById('employmentReviewStage2Collapse').classList.add('show'));
-        assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').isDisabled(), false);
-        await page.locator('.weekly-hr-stage2-bulk-complete').click();
+        assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').count(), 0);
+        const stage3Header = page.locator('[data-workflow-stage="STAGE3"] .accordion-button');
+        if (await stage3Header.getAttribute('aria-expanded') !== 'true') await stage3Header.click();
+        const previewButton = page.locator('#employmentReviewStage3Collapse')
+            .getByRole('button', { name: 'Προεπισκόπηση χαρακτηρισμών ημερών' });
+        assert.equal(await previewButton.isDisabled(), false);
+        await previewButton.click();
         const modal = page.locator('#weeklyHrStage2BulkPreviewModal');
         await modal.waitFor({ state: 'visible' });
         await page.waitForFunction(() => getComputedStyle(document.getElementById(
@@ -209,18 +213,15 @@ test('Stage 2 reconciles participation, dated approvals and real conflicts throu
     assert.ok(conflicted.stage2BulkPreview.exceptions[0].diagnostics.some(d =>
         d.code === 'REST_CLASSIFICATION_WORK_CONFLICT'));
     await load();
-    assert.equal(await page.evaluate(() => currentEmploymentReviewLifecyclePresentation.stages.STAGE3.enabled), true);
-    await page.evaluate(() => document.getElementById('employmentReviewStage2Collapse').classList.add('show'));
-    await page.locator('.employment-review-stage2-bulk details').first().evaluate(node => node.open = true);
-    const exception = page.locator('.weekly-hr-stage2-exception');
-    assert.match(await exception.innerText(), /REST_CLASSIFICATION_REVIEW_REQUIRED/);
-    assert.match(await exception.innerText(), /Προβολή 08\/09\/2026/);
-    // The conflict remains visible for review; applying it is still forbidden.
-    assert.equal(await page.locator('#policyPreviewGroupsContainer').evaluate(node => node.hidden), false);
-    const instructions = await exception.locator('template[data-stage2-guidance-details]')
-        .evaluate(template => template.content.textContent);
-    assert.match(instructions, /Απαιτείται ανθρώπινη απόφαση/);
-    assert.match(instructions, /Φόρτωση ιστορικού/);
+    const blocked = await page.evaluate(() => currentEmploymentReviewLifecyclePresentation.stages);
+    assert.equal(blocked.STAGE1.business_status, 'BLOCKED');
+    assert.ok(blocked.STAGE1.pending_reasons.includes('CATEGORY_REPO_CONFLICT'));
+    assert.equal(blocked.STAGE2.business_status, 'BLOCKED');
+    assert.ok(blocked.STAGE2.pending_reasons.includes('REST_CLASSIFICATION_REVIEW_REQUIRED'));
+    assert.equal(blocked.STAGE3.enabled, false);
+    assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').count(), 0);
+    assert.equal(await page.locator('.weekly-hr-stage2-exception-review').count(), 0);
+    assert.equal(await page.locator('#policyPreviewGroupsContainer').evaluate(node => node.hidden), true);
     for (const width of [1280, 1440]) {
         await page.setViewportSize({ width, height: 1000 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);

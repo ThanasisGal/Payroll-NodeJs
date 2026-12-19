@@ -4,6 +4,7 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { frontendSyntheticFunctions } = require('../../../../test/fixtures/frontendSyntheticFunctions');
 const source = fs.readFileSync(path.join(__dirname, 'elegxosApasxolhseonPeriodoy.js'), 'utf8');
 const guidanceHelpers = ['employmentReviewGuidanceAttributes', 'employmentReviewGuidanceInfo']
     .map(name => source.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n}'))?.[0]).join('\n');
@@ -58,7 +59,10 @@ assert.match(source, /bulk-classify-days/);
 assert.match(source, /function updateAuthoritativeReviewDailyRow/);
 assert.match(source, /if \(item\.record\) \{[\s\S]*updateAuthoritativeReviewDailyRow\(item\.record\)/);
 assert.match(source, /if \(reviewRowsUpdated\) renderCurrentReviewRows\(\)/);
-assert.match(source, /\$\{renderHoursCell\(row\)\}/);
+const renderDetailRow = source.match(/function createReviewDetailRow\([\s\S]*?\n}/)?.[0];
+assert.ok(renderDetailRow);
+assert.match(renderDetailRow, /const \{ exact, analysis, display \} = stage4DayValues\(row, argiaHoursValue\);/);
+assert.match(renderDetailRow, /row\.normal_v2_review && \(!exact \|\| display\.payable\.seconds === 0\)\s*\? stage4DurationHtml\(display\.payable, true\) : renderHoursCell\(row, exact, display\.payable\.reason\)/);
 assert.match(source, /await refreshWeeklyHrStage1Scope\(affectedScope\)/);
 assert.match(source, /showDetailsModal\(row\)/);
 assert.match(source, /weekly-hr-bulk-complete/);
@@ -752,7 +756,15 @@ let bulkResponse = { ok: true, body: { success: true, requested_count: 1,
 let loadResultsCalls = 0;
 let scopeRefreshCalls = 0;
 let loadResultsOutcome = true;
+const searchFilters = {
+    ypokatasthma: { value: '0000' }, apo_hmeromhnia: { value: '2026-06-01' },
+    eos_hmeromhnia: { value: '2026-06-30' }, kodikos: { value: '0014' },
+    employmentEmployeeLimit: { value: '200' }
+};
 const bulkSandbox = {
+    document: { getElementById: id => searchFilters[id] },
+    loadedEmploymentReviewFilters: null,
+    employmentReviewSearchLoading: false,
     weeklyHrStage1BulkSubmitting: false,
     weeklyHrStage1DaySaving: false,
     weeklyHrStage1Selected: new Set(['week-1']),
@@ -782,7 +794,12 @@ const bulkSandbox = {
     },
     console
 };
-vm.runInNewContext(`${bulkFunctionSource}\nthis.runBulk = completeWeeklyHrStage1BulkFromUi;`, bulkSandbox);
+const writeGuard = frontendSyntheticFunctions(source, ['fetchEmploymentReviewWrite'],
+    ['loadedEmploymentReviewFilters', 'employmentReviewSearchLoading']);
+vm.runInNewContext(`${writeGuard}\n${bulkFunctionSource}\n
+    loadedEmploymentReviewFilters = employmentReviewFilterKey();
+    this.runBulk = completeWeeklyHrStage1BulkFromUi;`, bulkSandbox);
+assert.equal(bulkSandbox.loadedEmploymentReviewFilters, '0000|2026-06-01|2026-06-30|0014|200');
 (async () => {
     await bulkSandbox.runBulk();
     editedReason = 'Νέα αιτιολογία HR';

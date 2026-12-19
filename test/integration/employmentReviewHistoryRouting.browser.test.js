@@ -96,18 +96,24 @@ test('legacy history: normal Search, single/bulk Stage1, real conflicts, provisi
     const page = await browser.newPage();
     await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await page.goto(origin + '/review');
-    await page.waitForFunction(() => typeof loadResults === 'function');
+    await page.waitForFunction(() => {
+        const branch = document.getElementById('ypokatasthma')?.tomselect;
+        return typeof loadResults === 'function' && branch?._preselectDone && !branch._preselectAbort;
+    });
     const ui = await page.evaluate(async () => {
-        document.getElementById('apo_hmeromhnia').value = '2026-09-07';
-        document.getElementById('eos_hmeromhnia').value = '2026-09-13';
+        document.getElementById('apo_hmeromhnia').value = '2026-09-01';
+        document.getElementById('eos_hmeromhnia').value = '2026-09-30';
         document.getElementById('ypokatasthma_stathera_advanced').value = '0000';
-        await loadResults(); await loadPreparedWeeklyHrStage1();
+        const loaded = await loadResults();
+        await loadPreparedWeeklyHrStage1();
         return {
+            loaded,
             stage1: [...weeklyHrStage1Payloads.values()].map(p => ({ code: p.scope.employee_kodikos, write: p.write_enabled })),
             lifecycle: currentCanonicalLifecyclePayloads.find(p => p.scope.employee_kodikos === '0015'),
             rows: currentReviewRows.filter(r => r.kodikos === '0015')
         };
     });
+    assert.equal(ui.loaded, true, 'the browser must complete the real Search');
     assert.ok(ui.stage1.some(p => p.code === '0015' && p.write));
     assert.ok(ui.stage1.some(p => p.code === '0039' && p.write));
     assert.ok(!ui.lifecycle.lifecycle_projection.stages.stage1.blockers.includes('CATEGORY_REPO_CONFLICT'));

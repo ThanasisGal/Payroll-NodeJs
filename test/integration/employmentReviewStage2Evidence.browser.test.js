@@ -222,14 +222,20 @@ test('Stage 2 requires evidence and explicit bounded HR decisions through produc
     const beforeBrowser = await data.snapshot();
     for (const width of [1280, 1440]) {
         await page.setViewportSize({ width, height: 1000 });
-        await page.evaluate(() => document.getElementById('employmentReviewStage2Collapse').classList.add('show'));
-        await page.locator('.employment-review-stage2-bulk details').first().evaluate(node => node.open = true);
-        assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').isDisabled(), true);
+        const stage3 = page.locator('[data-workflow-stage="STAGE3"]');
+        const stage3Header = stage3.locator('.accordion-button');
+        if (await stage3Header.getAttribute('aria-expanded') !== 'true') await stage3Header.click();
+        assert.equal(await page.locator('.weekly-hr-stage2-bulk-complete').count(), 0);
+        assert.equal(await stage3.getByRole('button', { name: 'Προεπισκόπηση χαρακτηρισμών ημερών' }).count(), 0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
         const dir = process.env.PAYROLL_VISUAL_ARTIFACT_DIR;
         if (dir) { fs.mkdirSync(dir, { recursive: true }); await page.screenshot({
             path: path.join(dir, `stage2-evidence-${width}.png`), fullPage: true, animations: 'disabled' }); }
-        const info = page.locator('.weekly-hr-stage2-exception [data-review-guidance-open]').first();
+        assert.match(await stage3.locator('.stage3-weekly-rest-summary').first().innerText(), /ελλείπουσες 2/);
+        await stage3.locator('.stage3-week-summary .stage3-open-week').first().click();
+        const weekModal = page.locator('.employment-review-stage3-week-popup');
+        await weekModal.waitFor({ state: 'visible' });
+        const info = weekModal.locator('.stage3-decision-reason [data-review-guidance-open]').first();
         await info.hover();
         const explanation = page.locator('#employmentReviewGuidancePopover');
         assert.equal(await explanation.isVisible(), false, 'hover alone does not open instructions');
@@ -256,13 +262,8 @@ test('Stage 2 requires evidence and explicit bounded HR decisions through produc
         if (dir) await page.screenshot({ path: path.join(dir, `stage2-explanation-${width}.png`),
             fullPage: false, animations: 'disabled' });
         await page.keyboard.press('Escape');
-        await page.locator('.weekly-hr-stage2-exception-review').click();
-        await page.locator('.swal2-confirm').click();
-        await page.locator('#employmentReviewStage3Collapse').waitFor({ state: 'visible' });
-        await page.waitForFunction(() => document.getElementById('employmentReviewStage3Collapse')
-            .classList.contains('show'));
-        await page.locator('.stage3-week-group').first().scrollIntoViewIfNeeded();
-        const wrapper = page.locator('.stage3-decisions-table-wrapper').first();
+        assert.equal(await weekModal.isVisible(), true);
+        const wrapper = weekModal.locator('.stage3-decisions-table-wrapper');
         const geometry = await wrapper.evaluate(node => ({
             width: node.clientWidth, scroll: node.scrollWidth,
             table: node.firstElementChild.getBoundingClientRect().width,
@@ -303,10 +304,14 @@ test('Stage 2 requires evidence and explicit bounded HR decisions through produc
         await select.selectOption('REST_REPO');
         await page.locator('.weekly-hr-stage3-resolve').first().click();
         await page.locator('.swal2-popup').waitFor({ state: 'visible' });
-        assert.match(await page.locator('.swal2-popup').innerText(), /επιβεβαίωση HR/);
+        const approval = page.locator('.swal2-popup');
+        assert.match(await approval.innerText(), /Ρεπό προς επιβεβαίωση/);
+        assert.match(await approval.innerText(), /Αιτιολογία/);
+        assert.equal(await approval.getByRole('button', { name: 'Εφαρμογή χαρακτηρισμού' }).isVisible(), true);
         if (dir) await page.screenshot({ path: path.join(dir, `stage2-human-preview-${width}.png`),
             fullPage: true, animations: 'disabled' });
         await page.locator('.swal2-cancel').click();
+        if (await weekModal.isVisible()) await page.evaluate(() => Swal.close());
     }
     assert.equal(await data.snapshot(), beforeBrowser); assert.deepEqual(errors, []);
     // Explicit batch confirmation remains available when every selected rest

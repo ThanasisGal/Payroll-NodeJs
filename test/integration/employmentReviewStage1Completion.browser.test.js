@@ -127,11 +127,12 @@ test('Stage 1 completion, pending 12–13 September, approved NON_WORK and fresh
         await page.locator('.swal2-confirm').click();
         const result = await (await posted).json();
         assert.equal(result.completed_count, 1);
-        await page.waitForFunction(() => document.querySelector('.swal2-html-container')?.textContent.includes('Παραμένουν 2 πιθανές άδειες'));
+        await page.getByText('Αποθηκεύτηκε η επιβεβαίωση του ελέγχου.', { exact: true }).waitFor();
         const text = await page.locator('.swal2-html-container').innerText();
+        assert.match(text, /Ημέρες προς εξέταση\s*2/);
         assert.match(text, /Αποθηκεύτηκε η επιβεβαίωση/);
         assert.match(text, /Στάδιο 2/);
-        assert.equal(await page.locator('.swal2-warning').isVisible(), true);
+        assert.equal(await page.locator('.swal2-success').isVisible(), true);
         await page.locator('.swal2-confirm').click();
         assert.equal(JSON.stringify(await weekRows()), before, 'attestation must not classify or lock daily rows');
         const after = await readWeek();
@@ -149,18 +150,18 @@ test('Stage 1 completion, pending 12–13 September, approved NON_WORK and fresh
         assert.equal(result.completed_count, 0);
         assert.equal(result.already_completed_count, 1);
         const presentation = await page.evaluate(result => renderWeeklyHrStage1BulkResult(result), result);
-        assert.match(presentation.text, /Ήδη ολοκληρωμένες εβδομάδες: 1/);
-        assert.match(presentation.text, /Δεν αποθηκεύτηκε καμία νέα ολοκλήρωση/);
-        assert.match(presentation.text, /Παραμένουν 2 πιθανές άδειες/);
+        assert.match(presentation.html, /Ήδη ολοκληρωμένες: 1/);
+        assert.match(presentation.html, /Δεν αποθηκεύτηκε νέα ολοκλήρωση/);
+        assert.match(presentation.html, /Ημέρες προς εξέταση<\/dt><dd>2/);
         const posted = stalePage.waitForResponse(response => response.url().endsWith('/stage1/bulk-complete'));
         await stalePage.locator('.weekly-hr-stage1-card').filter({ hasText: '07/09–13/09' })
             .locator('.weekly-hr-stage1-select').check();
         await stalePage.locator('.weekly-hr-bulk-complete').click();
         await stalePage.locator('.swal2-confirm').click();
         assert.equal((await (await posted).json()).already_completed_count, 1);
-        await stalePage.waitForFunction(() => document.querySelector('.swal2-html-container')?.textContent.includes('Ήδη ολοκληρωμένες εβδομάδες: 1'));
-        assert.match(await stalePage.locator('.swal2-html-container').innerText(), /Δεν αποθηκεύτηκε καμία νέα ολοκλήρωση/);
-        assert.match(await stalePage.locator('.swal2-html-container').innerText(), /Παραμένουν 2 πιθανές άδειες/);
+        await stalePage.waitForFunction(() => document.querySelector('.swal2-html-container')?.textContent.includes('Ήδη ολοκληρωμένες: 1'));
+        assert.match(await stalePage.locator('.swal2-html-container').innerText(), /Δεν αποθηκεύτηκε νέα ολοκλήρωση/);
+        assert.match(await stalePage.locator('.swal2-html-container').innerText(), /Ημέρες προς εξέταση\s*2/);
         await stalePage.locator('.swal2-confirm').click();
         await stalePage.close();
         assert.equal(await data.snapshot(), before);
@@ -263,12 +264,12 @@ test('Stage 1 completion, pending 12–13 September, approved NON_WORK and fresh
         assert.equal(conflict.results[0].code, 'STAGE1_INPUT_CHANGED');
         assert.equal(await data.Audit.countDocuments({ ...data.base, week_start: new Date('2026-09-21') }), 0);
         const presentation = await page.evaluate(result => renderWeeklyHrStage1BulkResult(result), conflict);
-        assert.match(presentation.text, /Δεν αποθηκεύτηκε καμία νέα ολοκλήρωση/);
+        assert.match(presentation.html, /Δεν αποθηκεύτηκε νέα ολοκλήρωση/);
         assert.match(presentation.html, /Αναζήτηση/);
         const unavailable = await page.evaluate(result => renderWeeklyHrStage1BulkResult(result,
             { refreshSucceeded: false }), partial);
-        assert.match(unavailable.text, /Η νέα κατάσταση των ημερών δεν επιβεβαιώθηκε/);
-        assert.ok(unavailable.needsReview > 0);
+        assert.match(unavailable.html, /Ημέρες προς εξέταση<\/dt><dd>Εκκρεμεί επιβεβαίωση/);
+        assert.match(unavailable.html, /Η νέα κατάσταση των ημερών δεν επιβεβαιώθηκε|Για τις εβδομάδες που απέτυχαν δεν αποθηκεύτηκε ολοκλήρωση/);
     });
 
     await t.test('historical periods and nonselectable leave categories remain protected', async () => {
