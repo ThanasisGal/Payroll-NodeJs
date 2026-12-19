@@ -74,7 +74,7 @@ function browserApp({ session, vendorDir, periodRec = { apo: '2026-09-01', eos: 
     });
     app.get('/review', auth, authorizeSessionCompany, (_req, res) => {
         const body = ejs.render(fs.readFileSync(path.join(root, 'views/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.ejs'), 'utf8'), {
-            userRole: 'HR', companyId: session.companyInUse, csrfToken: 'isolated',
+            userRole: 'HR', companyId: session.companyInUse, csrfToken: 'isolated', nonce: 'synthetic-employment-review',
             periodRec,
             script: name => '/static/js/' + name.replace(/\.js$/, '') + '.js'
         });

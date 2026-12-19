@@ -170,17 +170,28 @@
         hideHelpTooltip();
         rowsBody.innerHTML = data.rows?.length ? data.rows.map(renderSubmissionRow).join('') :
             '<tr><td colspan="13" class="text-center text-muted">Δεν βρέθηκαν υπερωρίες στο επιλεγμένο διάστημα.</td></tr>';
-        validPreview = data.submission_eligible && data.parity?.exact &&
+        const coverage = data.submission_coverage;
+        const previousCoverage = coverage && !['NEW', 'EMPTY'].includes(coverage.status);
+        validPreview = !previousCoverage && data.submission_eligible && data.parity?.exact &&
             /^[a-f0-9]{64}$/.test(String(data.preview_fingerprint || '')) ? data : null;
         submitButton.disabled = !validPreview || !canExport;
-        const coverage = data.submission_coverage;
         status.className = 'alert mt-3 mb-0 ' + (validPreview ? 'alert-success' : 'alert-info');
-        if (validPreview) status.textContent = 'Η προεπισκόπηση περιλαμβάνει τα ακριβή υποβλητέα διαστήματα.';
+        if (previousCoverage) {
+            const submitted = coverage.status === 'SUBMITTED';
+            const labels = {
+                PARTIAL: 'Μερική κάλυψη από προηγούμενες υποβολές',
+                OVERLAP_CHANGED: 'Επικάλυψη με διαφορετικά ήδη υποβληθέντα αποτελέσματα',
+                UNKNOWN: 'Μη επιβεβαιωμένη προηγούμενη προσπάθεια'
+            };
+            const protocols = coverage.protocols?.length ? ' · Πρωτόκολλο: ' + coverage.protocols.join(', ') : '';
+            status.className = 'alert mt-3 mb-0 ' + (submitted ? 'alert-success' : 'alert-warning');
+            status.textContent = (submitted ? 'ΥΠΟΒΛΗΘΗΚΕ' :
+                labels[coverage.status] || 'Απαιτείται έλεγχος προηγούμενης υποβολής') + protocols;
+            if (data.history_documentation_pending) status.textContent += ' · Εκκρεμεί τεκμηρίωση Ιστορικού.';
+        } else if (validPreview) status.textContent = 'Η προεπισκόπηση περιλαμβάνει τα ακριβή υποβλητέα διαστήματα.';
         else if (data.submission_mode === 'READ_ONLY' && data.total_submittable_seconds > 0)
             status.textContent = 'Τα υποβλητέα διαστήματα είναι διαθέσιμα για έλεγχο. Η δοκιμαστική υποβολή απαιτεί απομονωμένη προσομοίωση.';
         else if (data.submission_past_deadline) status.textContent = 'Η απολογιστική προθεσμία έληξε για τις επισημασμένες εγγραφές.';
-        else if (coverage?.status === 'SUBMITTED') status.textContent = 'Κάλυψη από πρωτόκολλα ' + coverage.protocols.join(', ');
-        else if (coverage?.status === 'UNKNOWN') status.textContent = 'Υπάρχει μη επιβεβαιωμένη προηγούμενη προσπάθεια.';
         else status.textContent = 'Δεν υπάρχουν διαθέσιμα διαστήματα προς υποβολή.';
         if (data.warning_count || data.blocker_count)
             status.textContent += ' Οι εκκρεμότητες εμφανίζονται στις αντίστοιχες γραμμές.';

@@ -151,8 +151,16 @@ const index = field => result.editableCells.findIndex(entry => entry.canonicalFi
 
 test('six exact groups retain every field once and preserve source events independently of proposed business values', () => {
     assert.deepEqual(PROPOSAL_GROUPS, ['Χρονικά Στοιχεία', 'Στοιχεία Σύμβασης', 'Στοιχεία Σύμβασης / Ποσά', 'Αποδοχές', 'Κρατήσεις / Ασφάλιση', 'Λοιπά Στοιχεία']);
-    const gap = F.employee0002HistoryProposalFixture(); gap.completeHistoryRows[0].eidikothta_symbashs = '01';
+    const gap = F.employee0002HistoryProposalFixture();
+    const first = gap.completeHistoryRows[0];
+    first.eidikothta_symbashs = '01';
+    const undocumented = buildEmployeeHistoryProposalComparisons(gap, coordinateEmployeeHistorySettlement(gap));
+    assert.ok(undocumented.caseSelection.cases.every(item => item.operation !== 'INSERT'));
+    first.hmeromhnia_isxyos_oron_ergasias_eos = first.hmeromhnia_allaghs_orarioy_eos;
     const before = A.stringify(gap), projection = buildEmployeeHistoryProposalComparisons(gap, coordinateEmployeeHistorySettlement(gap));
+    assert.equal(projection.caseSelection.selectedCase.operation, 'INSERT');
+    assert.equal(projection.caseSelection.selectedCase.period.missing, true);
+    assert.equal(projection.comparisons.length, 1);
     for (const item of projection.comparisons) {
         assert.deepEqual([...new Set(item.values.map(value => value.group))], PROPOSAL_GROUPS);
         assert.equal(new Set(item.values.map(value => value.field)).size, item.values.length);

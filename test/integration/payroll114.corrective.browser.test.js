@@ -8,7 +8,8 @@ const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'../..');
 const source=fs.readFileSync(path.join(root,'public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js'),'utf8');
 const names=new Set(['employmentReviewSwalCommonClasses','mergeEmploymentReviewSwalClasses','employmentReviewSwal',
- 'escapeHtml','correctiveDeltaLabels','buildCorrectiveDerivedPreviewHtml', 'correctiveRowKey', 'correctiveDate', 'correctiveTime',
+ 'escapeHtml','employmentInterimBranch','employmentReviewFilterKey','employmentReviewResultsMatchFilters',
+ 'fetchEmploymentReviewWrite','correctiveDeltaLabels','buildCorrectiveDerivedPreviewHtml', 'correctiveRowKey', 'correctiveDate', 'correctiveTime',
     'correctiveMinutes', 'correctivePayableMinutes', 'correctiveIntervals', 'correctiveComparison',
     'renderIntervalCell', 'intervalTextHtml', 'pairNo', 'hasMeaningfulValue','correctiveFormContext','calculateCorrectivePayroll','postCorrectivePayroll']);
 const extracted=acorn.parse(source,{ecmaVersion:'latest',sourceType:'script'}).body
@@ -26,18 +27,33 @@ test('1.11.4 real WTOOvertime/WTOLeave views show prior protocols in green and n
    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'');
   await page.setContent('<!doctype html><html lang="el"><body>'+html+'</body></html>');
   await page.evaluate(()=>{
-   window.__calls=[];window.fetch=async url=>{window.__calls.push(url);if(!url.endsWith('/preview'))throw Error('Forbidden submission');
+   window.__calls=[];window.__coverage='SUBMITTED';window.fetch=async url=>{window.__calls.push(url);if(!url.endsWith('/preview'))throw Error('Forbidden submission');
     return {ok:true,json:async()=>({success:true,rows:[],blockers:[],employee_count:0,employee_day_count:0,analytics_count:0,
-     payload:{synthetic:true},parity:{exact:true},submission_eligible:false,
-     history_documentation_pending:true,submission_coverage:{status:'SUBMITTED',protocols:['ΣΥΝΘΕΤΙΚΟ-114']}})};};
+     payload:{synthetic:true},parity:{exact:true},submission_eligible:true,preview_fingerprint:'a'.repeat(64),
+     history_documentation_pending:true,submission_coverage:{status:window.__coverage,protocols:['ΣΥΝΘΕΤΙΚΟ-114']}})};};
   });
+  await page.addScriptTag({path:path.join(root,'public/js/ergazomenoi/programmata/employmentTimeReadProjection.js')});
   await page.addScriptTag({path:path.join(root,'public',folder,'ergazomenoi/programmata',name+'.js')});
   await page.locator('#'+name+'Branch').selectOption('0000');await page.locator('#'+name+'PreviewButton').click();
   await page.waitForFunction(name=>document.getElementById(name+'Status').textContent.includes('ΣΥΝΘΕΤΙΚΟ-114'),name);
   assert.match(await page.locator('#'+name+'Status').textContent(),/ΥΠΟΒΛΗΘΗΚΕ.*Πρωτόκολλο.*Ιστορικού/);
   assert.match(await page.locator('#'+name+'Status').getAttribute('class'),/alert-success/);
   assert.equal(await page.locator('#'+name+'SubmitButton').isDisabled(),true);
-  assert.equal(await page.evaluate(()=>window.__calls.length),1);await page.close();
+  assert.equal(await page.evaluate(()=>window.__calls.length),1);
+  for (const [index,[coverage,message]] of Object.entries([
+   ['PARTIAL',/Μερική κάλυψη/],['OVERLAP_CHANGED',/Επικάλυψη/],['UNKNOWN',/Μη επιβεβαιωμένη/]
+  ])) {
+   await page.evaluate(value=>{window.__coverage=value;},coverage);
+   await page.locator('#'+name+'PreviewButton').click();
+   await page.waitForFunction(({name,count})=>window.__calls.length===count &&
+    document.getElementById(name+'Status').classList.contains('alert-warning'),{name,count:Number(index)+2});
+   const status=page.locator('#'+name+'Status');
+   assert.match(await status.textContent(),message);
+   assert.doesNotMatch(await status.getAttribute('class'),/alert-success/);
+   assert.equal(await page.locator('#'+name+'SubmitButton').isDisabled(),true);
+  }
+  assert.equal(await page.evaluate(()=>window.__calls.length),4);
+  await page.close();
  }
 });
 
@@ -52,7 +68,17 @@ test('1.11.4 corrective form and before/after preview remain usable in Chromium 
  await page.addStyleTag({content:'#sidebarMenu{position:fixed;left:0;top:0;width:230px;height:100vh}main{margin-left:230px;width:calc(100% - 230px)}'});
  await page.addScriptTag({path:path.join(root,'node_modules/sweetalert2/dist/sweetalert2.all.min.js')});
  await page.addScriptTag({path:path.join(root,'public/js/ergazomenoi/programmata/employmentReviewNumbers.js')});
- await page.addScriptTag({content:'let currentReviewRowsScope=null,currentReviewRows=[];let currentEmploymentPeriodControl={corrective_case:{case_id:"synthetic"}};'+extracted});
+ await page.addScriptTag({content:'let currentReviewRowsScope=null,currentReviewRows=[];let currentEmploymentPeriodControl={corrective_case:{case_id:"synthetic"}};'+extracted+
+  '\nconst employmentReviewSearchLoading=false; let loadedEmploymentReviewFilters;'});
+ await page.evaluate(() => {
+  for (const [id, value] of Object.entries({ ypokatasthma:'0000', apo_hmeromhnia:'2026-11-01',
+   eos_hmeromhnia:'2026-11-30', kodikos:'0001', employmentEmployeeLimit:'200' })) {
+   const input=document.createElement('input'); input.type='hidden'; input.id=id; input.value=value;
+   document.body.append(input);
+  }
+  loadedEmploymentReviewFilters=employmentReviewFilterKey();
+ });
+ assert.equal(await page.evaluate(()=>loadedEmploymentReviewFilters),'0000|2026-11-01|2026-11-30|0001|200');
  async function geometry(label){
   await page.evaluate(()=>document.getAnimations().forEach(a=>a.finish()));
   const m=await page.locator('.swal2-popup').evaluate(node=>{
@@ -138,8 +164,8 @@ test('1.11.4 corrective form and before/after preview remain usable in Chromium 
   await page.locator('.swal2-cancel').click();
  }
  await page.evaluate(()=>{
-  window.__requests=[];window.__urls=[];window.csrfToken='synthetic';window.currentCorrectiveBranch=()=> '0000';
-  window.fetch=async(url,options)=>{window.__urls.push(url);window.__requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({
+  window.__requests=[];window.__urls=[];window.__headers=[];window.csrfToken='synthetic';window.currentCorrectiveBranch=employmentInterimBranch;
+  window.fetch=async(url,options)=>{window.__urls.push(url);window.__headers.push([options.method,options.headers['CSRF-Token']]);window.__requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({
    success:true,before:[],after:[],delta:{totals:{}},result_status:'PARTIAL',can_approve:false,
    pending_weeks:[{employee_kodikos:'0001',week_start:'2026-11-30',week_end:'2026-12-06',missing_dates:['2026-12-01']}],
    message:'Η προεπισκόπηση είναι μερική. Δεν αποθηκεύτηκε καμία αλλαγή.'})};};
@@ -155,6 +181,7 @@ test('1.11.4 corrective form and before/after preview remain usable in Chromium 
  assert.equal(await page.locator('.swal2-confirm').isVisible(),false);
  const requests=await page.evaluate(()=>window.__requests);
  assert.equal(requests.length,1);assert.equal(requests[0].preview_only,true);
+ assert.deepEqual(await page.evaluate(()=>window.__headers),[['POST','synthetic']]);
  assert.equal(requests[0].corrections.length,30);
  assert.ok(requests[0].corrections.every(c=>c.type==='RECALCULATE_DERIVED_RESULTS'&&!Object.hasOwn(c,'intervals')));
  await page.locator('.swal2-cancel').click();await page.evaluate(()=>window.__form);
