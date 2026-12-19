@@ -103,7 +103,7 @@ function testLongDescriptionCannotInjectRawHtmlOrHandlers() {
 }
 
 function testRenderRowsUsesHelperOnlyForFirstCell() {
-    assert.ok(source.includes('<td>${renderReviewDateCell(row)}</td>'));
+    assert.match(source, /tr\.innerHTML = `\s*<td>\$\{renderReviewDateCell\(row\)\}/);
     assert.strictEqual((source.match(/renderReviewDateCell\(row\)/g) || []).length, 1);
 }
 

@@ -43,7 +43,7 @@ const contracts = [
     ['GET', '/api/prodhlomena-oraria/review/period-control/submission/final/document', "requireUserPrivilegeAction('EktyposhOristikouApologistikouPinaka', 'export')", 'authorizeProgrammataSessionCompany'],
     ['GET', '/ergazomenoi/programmata/calcApasxolhseisPeriodoy', "requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'read')", 'authorizeProgrammataSessionCompany'],
     ['POST', '/ergazomenoi/programmata/calcApasxolhseisPeriodoy', "requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'update')", 'authorizeProgrammataCalculation'],
-    ['GET', '/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy', "requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'read')", 'authorizeProgrammataSessionCompany']
+    ['GET', '/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy', 'requireEmploymentReviewRead', 'authorizeProgrammataSessionCompany']
 ];
 
 for (const [method, route, privilege, scope] of contracts) {
@@ -56,6 +56,14 @@ for (const [method, route, privilege, scope] of contracts) {
     assert.ok(block.includes(privilege), `${method} ${route}: action privilege middleware missing`);
     assert.ok(block.includes(scope), `${method} ${route}: scope middleware missing`);
 }
+assert.ok(routes.includes("const requireEmploymentReviewRead = requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'read');"));
+const v2RouteStart = routes.indexOf("router.route('/api/prodhlomena-oraria/review/period-control/v2-review')");
+assert.ok(v2RouteStart >= 0);
+const v2Route = routes.slice(v2RouteStart, routes.indexOf('router.', v2RouteStart + 10));
+for (const method of ['get', 'post']) {
+    assert.ok(v2Route.includes(`.${method}(checkAuth, requireUserPrivilegeAction('ElegxosApasxolhseonPeriodoy', 'update'),`));
+}
+assert.equal(v2Route.match(/authorizeProgrammataSessionCompany, requireCriticalEmploymentDecisionRole/g)?.length, 2);
 
 for (const route of [
     '/ergazomenoi/programmata/ypovoliAdeion',

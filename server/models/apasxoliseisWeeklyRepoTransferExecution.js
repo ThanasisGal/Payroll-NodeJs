@@ -15,10 +15,23 @@ const compensationComponentSchema = new Schema({
     policyStatus: String, appliedRuleId: String
 }, { _id: false, strict: 'throw' });
 const compensationAmountsSchema = new Schema({
-    baseActualWorkAmount: Number, premiumTotalAmount: Number, grossWorkAmount: Number
+    baseActualWorkAmount: Number, premiumTotalAmount: Number, grossWorkAmount: Number,
+    paidAbsenceAmount: Number
+}, { _id: false, strict: 'throw' });
+const compensationPayableSchema = new Schema({
+    policyVersion: String,
+    actualMinutes: Number, recognizedWorkMinutes: Number, breakToleranceCreditMinutes: Number,
+    payableMinutes: Number, actualHours: Number, payableHours: Number,
+    actualAbsenceHours: Number, deductibleAbsenceHours: Number, paidAbsenceHours: Number,
+    reducesPay: Boolean
 }, { _id: false, strict: 'throw' });
 const compensationBreakdownSchema = new Schema({
     policyVersion: String,
+    calculation_semantics_version: String,
+    calculation_executed: Boolean,
+    all_results_documented: Boolean,
+    unavailable_fields: { type: [String], default: undefined },
+    unavailable_reason: String,
     status: String,
     reasons: [String],
     warnings: [String],
@@ -26,6 +39,7 @@ const compensationBreakdownSchema = new Schema({
     rates: compensationRatesSchema,
     components: [compensationComponentSchema],
     amounts: compensationAmountsSchema,
+    payable: compensationPayableSchema,
     accumulationRule: String
 }, { _id: false, strict: 'throw' });
 const authorizationMetadataSchema = new Schema({

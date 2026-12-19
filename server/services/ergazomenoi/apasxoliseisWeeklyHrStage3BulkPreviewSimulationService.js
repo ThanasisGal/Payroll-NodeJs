@@ -104,10 +104,14 @@ function makeSimulation(source) {
             rebaseTrustedStage1(state, after, source);
             after = projection(source, rows, state);
             const remaining = after.stages.stage3.pending_dates || [];
+            const stage2 = after.stages.stage2;
+            const transferStillPending = stage2.business_status === 'OPEN' &&
+                stage2.stage2_applicability === 'ACTIONABLE' && stage2.has_transferable_pair === true &&
+                !(stage2.blockers || []).length;
             if (remaining.includes(item.decision_date) ||
                 after.stages.stage1.business_status !== 'COMPLETED' ||
-                (after.stages.stage2.business_status !== 'COMPLETED' &&
-                    after.stages.stage2.resolution_route !== 'STAGE3_HUMAN_DECISION')) fail(
+                (stage2.business_status !== 'COMPLETED' && !transferStillPending &&
+                    stage2.resolution_route !== 'STAGE3_HUMAN_DECISION')) fail(
                 'STAGE3_PREVIEW_SIMULATION_DIVERGED',
                 'Η διαδοχική προεπισκόπηση δεν μπορεί να ολοκληρωθεί με ασφάλεια.');
             state.stage3 = { ...state.stage3,

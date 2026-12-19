@@ -215,6 +215,20 @@ test('serialization rejects unknown catalog-only forms and missing hierarchy for
     );
 });
 
+test('a pre-1.12 loan catalog loads existing grants without adding a permission row', () => {
+    const active = USER_PRIVILEGE_FORM_CATALOG_SEED.filter(entry => entry.active && entry.showInPrivileges);
+    const legacy = active.filter(entry => entry.form !== 'EmploymentLoanTransfer');
+    const grant = privilegeDoc(1, 'user-1', 'ElegxosApasxolhseonPeriodoy');
+    const loan = 'EmploymentLoanTransfer';
+    const serialized = serializePrivilegeDocuments(legacy, [grant]);
+    assert.strictEqual(serialized.rows.length, legacy.length);
+    assert.strictEqual(serialized.rows.find(row => row.form === grant.form).privileges.read, true);
+    assert.strictEqual(serialized.rows.some(row => row.form === loan), false);
+    const seeded = serializePrivilegeDocuments(active, [grant]).rows.find(row => row.form === loan);
+    assert.strictEqual(seeded.exists, false);
+    assert.ok(Object.values(seeded.privileges).every(value => value === false));
+});
+
 test('seed catalog validates unique forms and visible orders', () => {
     assert.strictEqual(validateCatalogSeed(), USER_PRIVILEGE_FORM_CATALOG_SEED);
     assert.throws(() => validateCatalogSeed([

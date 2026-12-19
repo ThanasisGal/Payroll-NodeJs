@@ -88,6 +88,14 @@ async function preview(contexts, input, options = {}) {
         { value: 'ΑΔΚΑΝ', label: 'ΑΔΚΑΝ - Κανονική άδεια' });
     assert.match(valid.result.preview_fingerprint, /^[a-f0-9]{64}$/);
 
+    const prepareSelection = context => itemFor(context, {
+        expected_input_fingerprint: undefined, expected_stage3_version: undefined });
+    const prepared = await preview([first, second], command([
+        prepareSelection(first), prepareSelection(second)
+    ]), { prepareItems: true, loadConcurrency: 1 });
+    assert.equal(prepared.loads, 2);
+    assert.deepEqual(prepared.result, valid.result);
+
     const stale = makeContext({ index: 2 });
     const staleItem = itemFor(stale, { expected_input_fingerprint: 'a'.repeat(64) });
     const staleResult = (await preview([stale], command([staleItem]))).result;

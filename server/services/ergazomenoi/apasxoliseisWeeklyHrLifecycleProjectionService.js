@@ -31,7 +31,7 @@ const { resolveDailyActualWorkFacts } = require('./apasxoliseisDailyActualWorkFa
 const { normalizeEmploymentType, resolveNoWorkDaySemanticForDate } = require(
     './apasxoliseisReviewEmploymentProfileService');
 const { buildStage2ResolutionFingerprint,
-    buildStage3InputFingerprint } = require('./apasxoliseisStage3FingerprintService');
+    buildStage3InputFingerprint, positiveClassification } = require('./apasxoliseisStage3FingerprintService');
 const { deriveStage1PeriodSlice, buildStage1PeriodSliceFingerprints,
     findStage1PeriodSlice, resolveStage1PeriodSliceStatus } = require(
     './apasxoliseisStage1PeriodSliceService'
@@ -62,7 +62,9 @@ function resolveWeeklyAnalysisPresentationStatus(projection = {}) {
     if (projection.finalized_authoritative === true) {
         return WEEKLY_ANALYSIS_PRESENTATION_STATUS.FINAL;
     }
-    if (projection.history_pending === true) return WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL;
+    if (projection.history_pending === true ||
+        projection.stages?.stage4?.stored_v2 && projection.stages.stage4.business_status !== BUSINESS_STATUS.COMPLETED)
+        return WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL;
     const stages = projection.stages || {};
     return ['stage1', 'stage2', 'stage3'].every((key) =>
         stages[key]?.business_status === BUSINESS_STATUS.COMPLETED)
@@ -89,6 +91,43 @@ function unique(values = []) {
 function stage3FingerprintResolvedDates(stage3 = {}) {
     return unique(stage3.stage2_automatic_resolved_dates || []).map(dateKeyUtc)
         .filter(Boolean).sort();
+}
+
+function stage3DecisionsRequireFullWeek({ state, audits, rows, slice }) {
+    if (!state) return false;
+    if (!Array.isArray(audits) || !audits.length || audits.length !== Number(state.version)) return true;
+
+    const actionableDates = new Set(slice.actionable_dates);
+    const contextDates = new Set(slice.context_only_dates);
+    const versions = new Set();
+    const latestByDate = new Map();
+    for (const audit of audits) {
+        if (!audit) return true;
+        const date = dateKeyUtc(audit.decision_date);
+        const version = Number(audit.stage_version);
+        if (!Number.isInteger(version) || version < 1 || version > audits.length || versions.has(version)) return true;
+        versions.add(version);
+        if (!actionableDates.has(date)) {
+            if (!contextDates.has(date) || date <= slice.period_end) return true;
+            continue;
+        }
+        if (version > (latestByDate.get(date)?.stage_version || 0)) latestByDate.set(date, audit);
+    }
+
+    // Future daily decisions belong to the next review. For this period, the
+    // latest decision must still match the locked daily result.
+    for (const [date, audit] of latestByDate) {
+        const matches = rows.filter(row => dateKeyUtc(row.hmeromhnia) === date);
+        const [row] = matches;
+        if (matches.length !== 1 || !audit.prodhlomena_oraria_id ||
+            String(row._id) !== String(audit.prodhlomena_oraria_id) || row.is_locked !== true) return true;
+        const restState = resolveReviewRestState(row);
+        if (restState.status === 'REVIEW_REQUIRED') return true;
+        const classification = row.repo_apologistika === true && row.kathgoria_ergasias_apologistika === 'ΑΝ'
+            ? 'REST_REPO' : positiveClassification(row);
+        if (!classification || classification !== audit.final_classification || isPossibleLeave(row)) return true;
+    }
+    return false;
 }
 
 function stage2ProposalForScope(state = null, scope = {}) {
@@ -119,12 +158,13 @@ function displayStage2Classification(value) {
         : classification === 'ΕΡΓ' ? 'ΕΡΓΑΣΙΑ' : classification || 'ΑΧΑΡΑΚΤΗΡΙΣΤΟ';
 }
 
-function dailyStage2Item(row = {}, currentClassification = '') {
+function dailyStage2Item(row = {}, currentClassification = '', normalV2 = false) {
     const intervals = (prefix) => [1, 2, 3].map((index) => ({
         start: String(row?.[`${prefix}apo_ora_0${index}`] || ''),
         end: String(row?.[`${prefix}eos_ora_0${index}`] || '')
     })).filter((interval) => interval.start || interval.end);
     const facts = resolveDailyActualWorkFacts(row);
+    const stored = normalV2 ? require('./employmentNormalReviewV2Service').storedReviewV2(row) : null;
     return Object.freeze({
         date: dateKeyUtc(row.hmeromhnia),
         declaration_classification: displayStage2Classification(
@@ -135,9 +175,9 @@ function dailyStage2Item(row = {}, currentClassification = '') {
         card_hours: Number(facts.cardHours || 0),
         actual_classification: row.repo_apologistika === true ||
             String(row.kathgoria_ergasias_apologistika || '').trim() === 'ΑΝ' ? 'ΡΕΠΟ'
-            : facts.countsAsActualWorkDay === true ? 'ΕΡΓΑΣΙΑ'
+            : (stored?.actual != null ? stored.actual > 0 : facts.countsAsActualWorkDay === true) ? 'ΕΡΓΑΣΙΑ'
                 : String(row.kathgoria_ergasias_apologistika || '').trim() || 'ΑΧΑΡΑΚΤΗΡΙΣΤΟ',
-        actual_work_hours: Number(facts.actualWorkHours || 0)
+        actual_work_hours: stored?.actual != null ? stored.actual / 3600 : Number(facts.actualWorkHours || 0)
     });
 }
 
@@ -283,6 +323,46 @@ function isSingleDayEmploymentWithoutReviewableActivity(rows = [], employmentDat
 }
 
 function buildWeeklyHrLifecycleProjection(input = {}) {
+    const projection = buildWeeklyHrLifecycle(input);
+    if (!input.normalV2 || projection.next_required_source_stage) return projection;
+    const ownership = input.employmentDateScope || {};
+    const periodEnd = dateKeyUtc(ownership.period_end);
+    const week = dateKeyUtc(input.scope?.week_start || ownership.natural_week_start);
+    const dates = ownership.authoritative_date_set || [];
+    const rows = (input.weekRows || []).filter(row => dates.includes(dateKeyUtc(row.hmeromhnia)));
+    const { projectVerifiedWeeklyCheck } = require('./apasxoliseisStoredReviewReadService');
+    const stored = periodEnd && projectVerifiedWeeklyCheck(rows, dates, week, periodEnd, { normalV2: true });
+    const upstreamComplete = ['stage1', 'stage2', 'stage3'].every(key =>
+        projection.stages[key]?.business_status === BUSINESS_STATUS.COMPLETED &&
+        !projection.stages[key]?.pending_count);
+    const deferred = stored === BUSINESS_STATUS.DEFERRED_TO_NEXT_PERIOD &&
+        !['stage1', 'stage2', 'stage3'].some(key => projection.stages[key]?.pending_count);
+    const status = deferred ? stored : upstreamComplete
+        ? stored || BUSINESS_STATUS.BLOCKED : BUSINESS_STATUS.OPEN;
+    const blocked = status === BUSINESS_STATUS.BLOCKED ||
+        (!stored && projection.deferred_week?.status === DEFERRED_WEEK_STATUS);
+    const businessStatus = blocked ? BUSINESS_STATUS.BLOCKED : status;
+    const locked = !upstreamComplete && !deferred && !(blocked && !projection.requires_hr_action);
+    const reason = 'EMPLOYMENT_WEEKLY_V2_EVIDENCE_PENDING';
+    const stage4 = stageResult('STAGE4', {
+        stored_v2: true, business_status: businessStatus,
+        presentation_status: locked ? PRESENTATION_STATUS.LOCKED : businessStatus,
+        enabled: !locked, open_by_default: blocked && !locked,
+        pending_count: blocked && !locked ? 1 : 0,
+        pending_reasons: blocked ? [reason] : [], blockers: blocked ? [reason] : [],
+        diagnostics: blocked ? [diagnostic(reason, dates)] : [],
+        final_weekly_analysis_available: businessStatus === BUSINESS_STATUS.COMPLETED,
+        final_weekly_analysis: null
+    });
+    const active = blocked && !locked;
+    return withWeeklyAnalysisPresentationStatus({ ...projection,
+        current_stage: active ? 'STAGE4' : projection.current_stage === 'STAGE4' ? null : projection.current_stage,
+        requires_hr_action: active || projection.requires_hr_action && projection.current_stage !== 'STAGE4',
+        total_pending_count: active ? 1 : projection.current_stage === 'STAGE4' ? 0 : projection.total_pending_count,
+        stages: { ...projection.stages, stage4 } });
+}
+
+function buildWeeklyHrLifecycle(input = {}) {
     const { pendingSourceStage } = require('./erganiDataPipelineService');
     const pending = pendingSourceStage(Array.isArray(input.weekRows) ? input.weekRows : []);
     if (pending) {
@@ -382,6 +462,7 @@ function buildWeeklyHrLifecycleProjection(input = {}) {
 
 function buildCurrentWeeklyHrLifecycleProjection({
     weekRows = [],
+    normalV2 = false,
     effectiveProfile = {},
     effectiveProfilesByDate = {},
     persistedStage1State = null,
@@ -389,7 +470,7 @@ function buildCurrentWeeklyHrLifecycleProjection({
     persistedStage2DecisionState = null,
     stage2StateDiagnostic = null,
     persistedStage3State = null,
-    stage3AuditDecisionDates = null,
+    stage3DecisionAudits = null,
     canonicalDecisionResolution = null,
     scope = {},
     periodScope = null,
@@ -398,6 +479,9 @@ function buildCurrentWeeklyHrLifecycleProjection({
     companySettings = {}
 } = {}) {
     const rows = Array.isArray(weekRows) ? weekRows : [];
+    const normalStage3Evidence = normalV2
+        ? require('./employmentNormalReviewV2Service').normalStage3Evidence(rows, periodScope || employmentDateScope)
+        : undefined;
     const historyUnavailable = effectiveProfile.history_terms_unavailable === true ||
         effectiveProfile.resolution_source === 'LEGACY_HISTORY_UNAVAILABLE' ||
         Object.values(effectiveProfilesByDate || {}).some(profile => profile?.history_terms_unavailable === true ||
@@ -561,7 +645,7 @@ function buildCurrentWeeklyHrLifecycleProjection({
             pending_items: residual.map(row => {
                 const date = dateKeyUtc(row.hmeromhnia);
                 const dailyProfile = effectiveProfilesByDate[date] || effectiveProfile;
-                const input = { scope, row, dailyProfile, isResidual: true,
+                const input = { scope, row, dailyProfile, isResidual: true, normalStage3Evidence,
                     stage2: { fingerprint: stage2Fingerprint, status: stage2Status, resolution: stage2Resolution,
                         resolved_dates: automaticItems.map(item => item.date) },
                     upstream: { stage1_attestation_scope: stages.stage1.attestation_scope,
@@ -585,6 +669,8 @@ function buildCurrentWeeklyHrLifecycleProjection({
         return { read_only: true, scope, employment_date_scope: employmentDateScope,
             stages, current_stage: activeStage?.stage || null,
             requires_hr_action: Boolean(activeStage), total_pending_count: activeStage?.pending_count || 0,
+            weekly_rest_candidate_presentation: { recognized_count: restEvidence.recognized_count,
+                dates: restEvidence.confirmable_dates },
             weekly_analysis_presentation_status: WEEKLY_ANALYSIS_PRESENTATION_STATUS.PROVISIONAL,
             history_pending: true, all_results_documented: false,
             stage1_no_classification_preview_items: [] };
@@ -619,7 +705,7 @@ function buildCurrentWeeklyHrLifecycleProjection({
             persisted_slice: persistedSlice }) : resolveStage1Status({
             current_fingerprint: fingerprint, persisted_stage1_state: persistedStage1State });
         // Keep known calculation-configuration failures; repo classification itself is deferred.
-        const diagnostics = analyzeWeeklySixthSeventhDay({ weekRows: rows, effectiveProfile,
+        const diagnostics = normalV2 ? {} : analyzeWeeklySixthSeventhDay({ weekRows: rows, effectiveProfile,
             effectiveProfilesByDate, companySettings,
             expectedDateKeys: employmentDateScope?.employment_owned_dates || null,
             actionableDateKeys: boundary.current_period_writable_dates,
@@ -627,19 +713,11 @@ function buildCurrentWeeklyHrLifecycleProjection({
         const configurationBlockers = (diagnostics.reasons || []).filter(reason =>
             ['MISSING_OR_INVALID_SIXTH_DAY_PREMIUM_RATE',
                 'ZERO_SIXTH_DAY_PREMIUM_RATE_WITHOUT_EXEMPTION'].includes(reason));
-        const currentPeriodDates = new Set(boundary.current_period_writable_dates || []);
-        const auditedStage3Dates = Array.isArray(stage3AuditDecisionDates)
-            ? stage3AuditDecisionDates.map((value) => dateKeyUtc(value)) : null;
-        const completeStage3AuditEvidence = auditedStage3Dates?.length > 0 &&
-            auditedStage3Dates.length === Number(persistedStage3State?.version || 0) &&
-            auditedStage3Dates.every(Boolean);
-        const stage3DecisionInThisPeriod = persistedStage3State &&
-            (!completeStage3AuditEvidence || auditedStage3Dates.some((date) =>
-                currentPeriodDates.has(date)));
+        const stage3NeedsFullWeek = stage3DecisionsRequireFullWeek({
+            state: persistedStage3State, audits: stage3DecisionAudits, rows: fingerprintRows, slice
+        });
         const blockers = unique([...(workflow.blocking_reasons || []), ...configurationBlockers,
-            // An audited Stage-3 decision in the next period cannot block this
-            // period's deferred slice. Missing audit evidence still fails closed.
-            ...(persistedStage2DecisionState || stage3DecisionInThisPeriod
+            ...(persistedStage2DecisionState || stage3NeedsFullWeek
                 ? ['EXISTING_WEEKLY_DECISION_REQUIRES_FULL_WEEK_VALIDATION'] : [])]);
         // A new read evaluates today's evidence. An obsolete attestation remains
         // metadata, not a concurrent-write conflict or a new business blocker.
@@ -833,8 +911,8 @@ function buildCurrentWeeklyHrLifecycleProjection({
             reason_code: 'REPO_TRANSFER_DECISION_REQUIRED',
             reasons: Object.freeze(['REPO_TRANSFER_DECISION_REQUIRED', ...repoReasons,
                 ...stage2Diagnostics]),
-            source: dailyStage2Item(sourceRow, repoTransfer.source?.current_category),
-            target: dailyStage2Item(targetRow, repoTransfer.target?.current_category),
+            source: dailyStage2Item(sourceRow, repoTransfer.source?.current_category, normalV2),
+            target: dailyStage2Item(targetRow, repoTransfer.target?.current_category, normalV2),
             proposal: Object.freeze({
                 source_new_classification: String(currentStage2Proposal?.source
                     ?.proposed_classification || repoTransfer.source?.semantic_target_category || ''),
@@ -969,7 +1047,7 @@ function buildCurrentWeeklyHrLifecycleProjection({
         const employmentType = normalizeEmploymentType(
             dailyProfile?.kathestos_apasxolhshs ?? dailyProfile?.typos_apasxolhshs
         );
-        const context = { scope: stage3Scope, row, dailyProfile, actualFacts,
+        const context = { scope: stage3Scope, row, dailyProfile, actualFacts, normalStage3Evidence,
             isResidual: true, remaining_dates: remainingDates,
             stage2: { fingerprint: stage2Fingerprint, status: stage2DecisionStatus,
                 resolution: stage2.stage2_applicability,
@@ -1066,7 +1144,7 @@ function buildCurrentWeeklyHrLifecycleProjection({
     const canonicalAnalysis = canonicalDecisionResolution?.applicability === 'APPLICABLE' ||
         canonicalDecisionResolution?.analysis?.status === 'NEEDS_HR_DECISION'
         ? canonicalDecisionResolution.analysis : null;
-    const finalAnalysis = canonicalAnalysis || analyzeWeeklySixthSeventhDay({
+    const finalAnalysis = normalV2 ? {} : canonicalAnalysis || analyzeWeeklySixthSeventhDay({
         weekRows: rows,
         effectiveProfile,
         effectiveProfilesByDate,

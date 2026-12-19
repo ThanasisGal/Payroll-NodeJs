@@ -195,16 +195,24 @@ test('contextual explanations in isolated Chromium: days, multiple causes, weeks
     for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 1000 });
         await page.locator('[data-guidance-stage="STAGE4"] [data-guidance-move="first"]').click();
-        const finalWeekButton = page.locator(
-            '.review-guidance-highlight[data-review-guidance-stage="STAGE4"] [data-review-guidance-open]');
-        await finalWeekButton.waitFor();
+        const finalDay = page.locator('#resultsTable .employee-detail-row.actionable-issue-target-highlight');
+        await finalDay.waitFor();
+        assert.equal(await finalDay.getAttribute('data-date'), '2026-09-19');
+        assert.equal(await finalDay.evaluate(row => row === document.activeElement), true);
         assert.equal(await panel.isVisible(), false, 'final-stage navigation only locates the case');
-        await finalWeekButton.click();
-        await panel.waitFor({ state: 'visible' });
-        assert.match(await panel.innerText(), /προσαύξηση|προσαύξησης/);
-        assert.match(await panel.innerText(), /19\/09\/2026/);
-        await checkGeometry(width, 'final-week');
-        await panel.locator('[data-review-guidance-close]').click();
+        const detail = page.locator('[data-guidance-stage="STAGE4"] .review-guidance-detail');
+        assert.match(await detail.innerText(), /προσαύξηση|προσαύξησης/);
+        assert.match(await detail.innerText(), /19\/09\/2026/);
+        await detail.scrollIntoViewIfNeeded();
+        const geometry = await detail.evaluate(node => {
+            const bounds = node.getBoundingClientRect();
+            return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
+                horizontalOverflow: node.scrollWidth > node.clientWidth + 1 };
+        });
+        assert.ok(geometry.left >= -1 && geometry.right <= width + 1 &&
+            geometry.top >= -1 && geometry.bottom <= 1001 && !geometry.horizontalOverflow, JSON.stringify(geometry));
+        const artifactDir = process.env.PAYROLL_VISUAL_ARTIFACT_DIR;
+        if (artifactDir) await page.screenshot({ path: path.join(artifactDir, `final-week-${width}.png`), animations: 'disabled' });
     }
     // Real touch events use the explicit information control; day editing stays available.
     const touchContext = await browser.newContext({ viewport: { width: 390, height: 1000 }, isMobile: true, hasTouch: true });

@@ -23,6 +23,7 @@ const schema = new Schema({
     successful_calculation_version: { type: Number, min: 0, default: 0 },
     incremental_month_revision: { type: String },
     incremental_month_calculation_id: { type: String },
+    weekly_time_settlements: { type: [Schema.Types.Mixed], default: undefined },
     last_successful_calculation_id: { type: String, trim: true, default: '' },
     last_successful_calculation_at: { type: Date, default: null },
     historical_reconstruction_status: {
@@ -53,6 +54,29 @@ const schema = new Schema({
     historical_dependency_window_start: { type: Date, default: null },
     historical_dependency_window_end: { type: Date, default: null },
     historical_result_fingerprint: { type: String, trim: true, default: '' },
+    normal_result_certification: {
+        type: new Schema({
+            preview_hash: { type: String, required: true },
+            evidence_fingerprint: { type: String, required: true },
+            calculation_version: { type: Number, required: true },
+            calculation_id: { type: String, required: true },
+            write_fence_version: { type: Number, required: true },
+            active_days: { type: Number, required: true },
+            at: { type: Date, required: true }
+        }, { _id: false }),
+        default: undefined
+    },
+    historical_result_certification: {
+        type: new Schema({
+            preview_hash: { type: String, required: true },
+            reconstruction_version: { type: Number, required: true },
+            result_fingerprint: { type: String, required: true },
+            daily_fingerprint: { type: String, required: true },
+            active_days: { type: Number, required: true },
+            at: { type: Date, required: true }
+        }, { _id: false }),
+        default: undefined
+    },
     last_historical_reconstruction_request_id: { type: String, trim: true, default: '' },
     last_historical_reconstruction_command_identity: { type: String, trim: true, default: '' },
     frozen_snapshot_id: { type: Schema.Types.ObjectId, ref: 'ApasxoliseisPeriodFrozenSnapshot', default: null },

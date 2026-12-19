@@ -8,6 +8,7 @@ const {
     MAX_COMMAND_BYTES
 } = require('./apasxoliseisWeeklyRepoTransferDecisionService');
 const { canonicalSerialize, fingerprintSnapshot } = require('./apasxoliseisWeeklyRepoTransferDecisionReconstructionService');
+const { isWeeklyRepoTransferWithinPeriod } = require('./apasxoliseisPeriodControlService');
 
 const SOURCE = '507f1f77bcf86cd799439011';
 const TARGET = '507f1f77bcf86cd799439012';
@@ -21,7 +22,8 @@ function reconstruction(fingerprint = 'a'.repeat(64)) {
             snapshot_version: 'weekly-repo-transfer-decision-snapshot:v1', proposal_id: command.proposal_id,
             canonical_group_key: 'safe-key', ypokatasthma: '0001', employee_id: '507f191e810c19729de860eb',
             employee_kodikos: '001', week_start: '2026-06-15', week_end: '2026-06-21',
-            source: { prodhlomena_oraria_id: SOURCE }, target: { prodhlomena_oraria_id: TARGET }
+            source: { prodhlomena_oraria_id: SOURCE, hmeromhnia: '2026-06-16' },
+            target: { prodhlomena_oraria_id: TARGET, hmeromhnia: '2026-06-17' }
         }
     };
 }
@@ -218,8 +220,28 @@ async function run() {
         periodGuard: async (context) => { guardedContext = context; }
     });
     assert.deepStrictEqual(guardedContext, {
-        ypokatasthma: '0001', week_start: '2026-06-15', week_end: '2026-06-21'
+        ypokatasthma: '0001', week_start: '2026-06-15', week_end: '2026-06-21',
+        source_date: '2026-06-16', target_date: '2026-06-17'
     });
+    const september = reconstruction();
+    Object.assign(september.snapshot, { week_start: '2026-08-31', week_end: '2026-09-06' });
+    september.snapshot.source.hmeromhnia = '2026-09-01';
+    september.snapshot.target.hmeromhnia = '2026-09-02';
+    const month = { period_start: '2026-09-01', period_end: '2026-09-30' };
+    const septemberModel = fakeModel();
+    const write = septemberModel.create.bind(septemberModel);
+    const transaction = { inTransaction: () => true };
+    septemberModel.create = async (rows, options) => {
+        assert.strictEqual(options.session, transaction);
+        return [await write(rows[0])];
+    };
+    const approval = { session, payload: { ...command, request_id: 'request-september' },
+        decisionModel: septemberModel, reconstruct: async () => september,
+        periodGuard: async proposal => assert.ok(isWeeklyRepoTransferWithinPeriod({ ...month, ...proposal })),
+        mutationRunner: async work => work(transaction), revalidateInTransaction: true };
+    assert.strictEqual((await createWeeklyRepoTransferDecision(approval)).idempotent, false);
+    assert.strictEqual((await createWeeklyRepoTransferDecision(approval)).idempotent, true);
+    assert.strictEqual(septemberModel.records.length, 1);
     let blockedCreate = false;
     const periodBlockedModel = fakeModel();
     periodBlockedModel.create = async () => { blockedCreate = true; };

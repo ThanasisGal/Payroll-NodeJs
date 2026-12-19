@@ -25,7 +25,8 @@ const {
 
 function testRowFieldEquivalence() {
     const authoritative = new Set(ATOMIC_REPO_TRANSFER_ROW_FIELDS.split(/\s+/).filter(Boolean));
-    assert.deepStrictEqual(new Set(ROW_FIELDS), authoritative);
+    assert.ok(!ROW_FIELDS.includes('employment_time_result'));
+    assert.deepStrictEqual(new Set([...ROW_FIELDS, 'employment_time_result']), authoritative);
     [
         'argia_apologistika',
         'ores_nyxtas_apologistika',

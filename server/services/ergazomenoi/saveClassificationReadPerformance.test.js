@@ -4,9 +4,32 @@ const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const { invocationReadModel } = require('../../utils/invocationReadModels');
 const { withConcurrentIndexReads, readOperationIndexes } = require('../../utils/operationIndexReads');
-const { saveStage1DailyClassificationsBulk } = require('./apasxoliseisStage1DailyClassificationBulkService');
+const { saveStage1DailyClassificationsBulk, serializeStage1Writes } = require('./apasxoliseisStage1DailyClassificationBulkService');
 const { getPeriodControlIndexState, REQUIRED_INDEX } = require('./apasxoliseisPeriodControlIndexGuardService');
 const tick = () => new Promise(resolve => setImmediate(resolve));
+test('thirteen classifications prepare concurrently and share one writer without sharing transactions', async () => {
+    let active = 0;
+    const attempts = [];
+    const write = serializeStage1Writes(async ({ row_id }) => {
+        assert.equal(++active, 1);
+        attempts.push(row_id);
+        try {
+            await tick();
+            if (row_id === '5') throw Object.assign(new Error('Synthetic stale record'), {
+                code: 'DAILY_REVIEW_INPUT_CHANGED', statusCode: 409
+            });
+            return { record: { _id: row_id } };
+        } finally { active--; }
+    });
+    const result = await saveStage1DailyClassificationsBulk({ reason: 'Synthetic benchmark',
+        changes: Array.from({ length: 13 }, (_, index) => ({ row_id: String(index),
+            classification: 'LEAVE', kathgoria_adeias_apologistika: 'ΑΔΚΑΝ' })),
+        applyOne: (item) => write(item) });
+    assert.equal(new Set(attempts).size, 13);
+    assert.equal(result.saved_count, 12);
+    assert.equal(result.results[5].status, 'REVIEW_REQUIRED');
+    assert.equal(result.results[12].status, 'SAVED');
+});
 test('index reads coalesce only while pending, within one operation; every guard still validates; failures retry fresh', async () => {
     let calls = 0, present = true;
     const collection = { async indexes() { calls++; await tick(); return present ? [{ ...REQUIRED_INDEX, unique: true }] : []; } };

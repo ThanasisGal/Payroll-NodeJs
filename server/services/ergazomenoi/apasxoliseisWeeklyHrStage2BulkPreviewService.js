@@ -62,10 +62,45 @@ function canonicalPreviewScope(scope = {}) {
         ypokatasthma: text(scope.ypokatasthma),
         period_start: dateKeyUtc(scope.period_start), period_end: dateKeyUtc(scope.period_end) };
 }
+
+function reviewAction(context) {
+    const { stage1, stage2, stage3 } = context.lifecycle.stages;
+    if (stage1?.business_status !== 'COMPLETED' || stage2?.business_status !== 'OPEN') return {};
+    const record = context.preparedStage2Record;
+    const proposal = record?.current_proposal;
+    const command = proposal?.command;
+    const item = (stage2.pending_items || [])[0];
+    if (context.period_writable && item?.source && item?.target && command?.proposal_id &&
+        command.expected_source_id && command.expected_target_id &&
+        command.expected_source_id !== command.expected_target_id &&
+        command.expected_proposal_version && command.expected_choice_code &&
+        dateKeyUtc(item.source.date) === dateKeyUtc(context.rows.find(row =>
+            String(row._id) === String(command.expected_source_id))?.hmeromhnia) &&
+        dateKeyUtc(item.target.date) === dateKeyUtc(context.rows.find(row =>
+            String(row._id) === String(command.expected_target_id))?.hmeromhnia) &&
+        !record.current_execution && record.current_decision?.decision_code !== 'REJECT_PROPOSAL') {
+        return { transfer: { source: item.source, target: item.target, command,
+            canonical_source: proposal.source, canonical_target: proposal.target,
+            decision_id: record.current_decision?.id || '',
+            approved: record.current_decision?.decision_code === 'APPROVE_PROPOSAL',
+            approval_unverified: record.apply_state === 'STALE_DECISION',
+            can_apply: record.can_apply === true, apply_state: record.apply_state,
+            apply_context: record.apply_context } };
+    }
+    const dates = stage3?.pending_dates || [];
+    if (stage2.resolution_route === 'STAGE3_HUMAN_DECISION' ||
+        (!record && item?.target?.date && dates.includes(item.target.date))) {
+        return { resolution_route: 'STAGE3_HUMAN_DECISION',
+            dates: stage2.resolution_route ? stage2.pending_dates || dates : [item.target.date] };
+    }
+    return {};
+}
+
 function buildWeeklyHrStage2BulkPreview({ contexts = [], preview_scope = {}, exception_page = 1,
     exception_page_size = EXCEPTION_PAGE_SIZE } = {}) {
     if (!Array.isArray(contexts)) throw new TypeError('contexts must be an array.');
     const safe = []; const resolved = []; const exceptions = [];
+    const transferCases = []; const stage3Referrals = [];
     const alreadyMaterialized = []; const noLongerApplicable = []; const technicalConflicts = [];
     let safePairCount = 0; let safeAutomaticCount = 0; let safeDayChangeCount = 0;
     let validDeclaredRestCount = 0;
@@ -89,6 +124,9 @@ function buildWeeklyHrStage2BulkPreview({ contexts = [], preview_scope = {}, exc
             continue;
         }
         const lifecycleStage2 = context.lifecycle?.stages?.stage2 || {};
+        const action = reviewAction(context);
+        if (action.transfer) transferCases.push({ ...identity, ypokatasthma: context.scope?.ypokatasthma, ...action });
+        if (action.resolution_route) stage3Referrals.push({ ...identity, ...action });
         if (lifecycleStage2.resolution_route === 'STAGE3_HUMAN_DECISION') {
             exceptions.push({ ...exceptionSummary(context, lifecycleStage2.pending_reasons?.[0]),
                 resolution_route: lifecycleStage2.resolution_route,
@@ -174,6 +212,8 @@ function buildWeeklyHrStage2BulkPreview({ contexts = [], preview_scope = {}, exc
         deferred_scope_count: contexts.filter(context => context.lifecycle?.stages?.stage2
             ?.business_status === 'DEFERRED_TO_NEXT_PERIOD').length,
         safe_bulk_count: safe.length,
+        transfer_cases: transferCases,
+        stage3_referrals: stage3Referrals,
         valid_declared_rest_count: validDeclaredRestCount,
         safe_pair_count: safePairCount, safe_automatic_count: safeAutomaticCount,
         safe_employee_count: new Set(safe.map((item) => item.employee_id)).size,

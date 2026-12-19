@@ -30,7 +30,7 @@ function readProtectedSource(entry) {
     return matches[0][0];
 }
 
-assert.equal(active.version, 3);
+assert.equal(active.version, 4);
 assert.deepEqual(Object.keys(active.historical_manifests).sort(), [originalName, interimName].sort());
 const original = readHistoricalManifest(originalName);
 const interim = readHistoricalManifest(interimName);
@@ -46,24 +46,61 @@ assert.match(transition.after, /^[0-9a-f]{64}$/);
 const retained = original.checks.filter(check => check.path !== service);
 assert.equal(retained.length, 12);
 assert.deepEqual(interim.checks.filter(check => check.path !== service), retained);
+const { phase, approval, files, sections: approvedSections } = active.approved_v2_transition;
+assert.equal(phase, 'Α.8.3β');
+assert.equal(approval, 'Ρητή έγκριση χρήστη');
+assert.deepEqual(Object.keys(files).sort(), [
+    'server/controllers/ergazomenoi/erganhController.js#calculateAdditionalAndOverworkForDay',
+    'server/services/ergazomenoi/apasxoliseisEmploymentDailyCalculationAdapterService.js',
+    'server/services/ergazomenoi/apasxoliseisWeeklyPostCheckWritePlanService.js',
+    service,
+    'server/services/kinhseis/workFactsPrecalcService.js'
+].sort());
+assert.deepEqual(Object.keys(approvedSections).sort(), [
+    'Επιλογή εργαζομένων',
+    'διατήρηση εγκεκριμένων χαρακτηρισμών',
+    'κοινός εβδομαδιαίος συγκεντρωτής',
+    'κοινός ημερήσιος προγραμματισμός'
+].sort());
+
+
+const payrollWorkFacts = 'server/services/kinhseis/workFactsPrecalcService.js';
+const contractExcess = active.approved_contract_excess_transition;
+assert.equal(contractExcess.phase, 'Β.5β');
+assert.equal(contractExcess.approval, 'Ρητή έγκριση χρήστη');
+assert.deepEqual(Object.keys(contractExcess.files), [payrollWorkFacts]);
+
+function approvedDigest(approvals, entry, previous) {
+    if (!Object.hasOwn(approvals, entry)) return previous;
+    const { before, after } = approvals[entry];
+    assert.equal(before, previous, entry);
+    assert.match(after, /^[0-9a-f]{64}$/, entry);
+    assert.notEqual(after, previous, entry);
+    return after;
+}
+
 for (const check of retained) {
     assert.equal(check.unchanged, true, check.path);
     assert.equal(check.before, check.after, check.path);
-    assert.equal(sha256(readProtectedSource(check.path)), check.after, check.path);
+    const approvedPhaseA = approvedDigest(files, check.path, check.after);
+    const expected = approvedDigest(contractExcess.files, check.path, approvedPhaseA);
+    assert.equal(sha256(readProtectedSource(check.path)), expected, check.path);
 }
 
 const source = readProtectedSource(service);
-assert.equal(sha256(source), transition.after, service);
+const expectedService = approvedDigest(files, service, transition.after);
+assert.equal(sha256(source), expectedService, service);
 const { path, sections } = interim.protected_calculation_sections;
 assert.equal(path, service);
 assert.equal(sections.length, 6);
 const text = source.toString('utf8');
-for (const { start, end, lastStart, sha256: expected, purpose } of sections) {
+for (const { start, end, lastStart, sha256: previous, purpose } of sections) {
     const endIndex = text.indexOf(end);
     const startIndex = lastStart ? text.lastIndexOf(start, endIndex) : text.indexOf(start);
     assert.ok(startIndex >= 0 && endIndex > startIndex, purpose);
+    const expected = approvedDigest(approvedSections, purpose, previous);
     assert.equal(sha256(text.slice(startIndex, endIndex)), expected, purpose);
 }
 
-console.log(`SHA-256 ${transition.after}`);
-console.log('PASS 12/12 αρχικά αποτυπώματα και 6/6 προστατευόμενα υπολογιστικά τμήματα');
+console.log(`SHA-256 ${expectedService}`);
+console.log('PASS 21/21 — 2 ιστορικά μητρώα, 13 αποτυπώματα πηγαίου κώδικα και 6 προστατευόμενα υπολογιστικά τμήματα');

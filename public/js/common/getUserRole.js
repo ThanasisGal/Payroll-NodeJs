@@ -38,9 +38,11 @@
             });
         root.querySelectorAll('a[data-privilege-form]').forEach((link) => {
             const form = link.dataset.privilegeForm;
-            const featureAvailable = link.dataset.requiresBorrowedTransfer !== 'true' ||
-                availability.borrowedEmployeeTransfers === true;
-            setLinkEnabled(link, canOpenForm(permissions?.[form]) && featureAvailable);
+            const featureAvailable = (link.dataset.requiresBorrowedTransfer !== 'true' || hasBorrowedTransfers) &&
+                (form !== 'EmploymentLoanTransfer' || availability.employmentLoanTransfer === true);
+            const enabled = canOpenForm(permissions?.[form]) && featureAvailable;
+            if (link.dataset.hideWithoutPermission === 'true') link.closest('li').hidden = !enabled;
+            setLinkEnabled(link, enabled);
         });
         root.querySelectorAll('a[data-sidebar-special]').forEach((link) => {
             setLinkEnabled(link, link.dataset.sidebarAuthorized === 'true');
@@ -49,7 +51,10 @@
     }
 
     function disableProtectedLinks(root) {
-        root.querySelectorAll('a[data-privilege-form]').forEach((link) => setLinkEnabled(link, false));
+        root.querySelectorAll('a[data-privilege-form]').forEach((link) => {
+            if (link.dataset.hideWithoutPermission === 'true') link.closest('li').hidden = true;
+            setLinkEnabled(link, false);
+        });
         updateParentLinks(root);
     }
 

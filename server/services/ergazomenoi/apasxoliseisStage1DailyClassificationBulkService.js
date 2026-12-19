@@ -175,6 +175,15 @@ async function mapLimited(items, limit, worker) {
     return results;
 }
 
+function serializeStage1Writes(write) {
+    let tail = Promise.resolve();
+    return (options) => {
+        const result = tail.then(() => write(options));
+        tail = result.catch(() => {});
+        return result;
+    };
+}
+
 async function saveStage1DailyClassificationsBulk({ changes, reason, applyOne,
     concurrency = BULK_DAILY_CLASSIFICATION_CONCURRENCY } = {}) {
     const normalizedReason = String(reason || '').trim();
@@ -219,4 +228,4 @@ module.exports = { BULK_DAILY_CLASSIFICATION_CONCURRENCY,
     resolveEffectiveAbsenceMetrics,
     buildEffectiveAbsenceDaysAggregationExpression,
     buildEffectiveAbsenceHoursAggregationExpression,
-    saveStage1DailyClassificationsBulk };
+    saveStage1DailyClassificationsBulk, serializeStage1Writes };

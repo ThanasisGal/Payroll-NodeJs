@@ -40,6 +40,7 @@ const phaseDetectorService = require('../../services/kinhseis/phaseDetectorServi
 const {
     generateAndSaveWorkFactsForEmployeePeriod,
     findWorkFactsSnapshot,
+    loadPayrollWeeklyTimeSettlements,
     resolveWorkFactsAsOfContext
 } = require('../../services/kinhseis/workFactsPrecalcService');
 const {
@@ -733,6 +734,17 @@ class kinhseisController {
                 matchFilter.ypokatasthma = String(ypokatasthma).trim();
             }
 
+            const payroll = require('../../services/kinhseis/payrollEmploymentHoursService');
+            if (endDate >= payroll.FIRST) {
+                const rows = await ProdhlomenaOrariaModel.collection.find(matchFilter).toArray();
+                const evidence = await payroll.resolvePayrollEvidence({ ...matchFilter, from: start, through: end, rows });
+                if (evidence.projected.size || evidence.settlements.length || evidence.frozenScopes.length) {
+                    if (!evidence.frozenScopes.length) await assertErganiScopeCurrent(ProdhlomenaOrariaModel, matchFilter);
+                    else require('../../services/ergazomenoi/erganiResultFreshnessService').assertErganiResultsCurrent(evidence.rows);
+                    return payroll.buildPayrollHourTotals(evidence);
+                }
+            }
+
             await assertErganiScopeCurrent(ProdhlomenaOrariaModel, matchFilter);
 
             // Δημιουργία του aggregation pipeline από ProdhlomenaOrariaModel.
@@ -1107,19 +1119,17 @@ class kinhseisController {
                 });
             }
 
-            const snapshot = await findWorkFactsSnapshot({
-                team,
-                company_kod,
-                kodikos,
-                apo,
-                eos,
-                scope
-            });
+            const [snapshot, weeklyTimeSettlements] = await Promise.all([
+                findWorkFactsSnapshot({ team, company_kod, kodikos, apo, eos, scope }),
+                loadPayrollWeeklyTimeSettlements({ team, company_kod, kodikos, apo, eos, ypokatasthma })
+            ]);
+            const weeklyEvidence = weeklyTimeSettlements.length ? { weeklyTimeSettlements } : {};
 
             if (!snapshot) {
                 return res.json({
                     success: true,
                     found: false,
+                    ...weeklyEvidence,
                     source: 'none',
                     usable: false,
                     reason: 'not_found'
@@ -1133,6 +1143,7 @@ class kinhseisController {
                 return res.json({
                     success: true,
                     found: true,
+                    ...weeklyEvidence,
                     source: 'snapshot',
                     usable: false,
                     reason: 'status_not_ready',
@@ -1153,6 +1164,7 @@ class kinhseisController {
                 return res.json({
                     success: true,
                     found: true,
+                    ...weeklyEvidence,
                     source: 'snapshot',
                     usable: false,
                     reason: 'ypokatasthma_mismatch',
@@ -1170,6 +1182,7 @@ class kinhseisController {
             return res.json({
                 success: true,
                 found: true,
+                ...weeklyEvidence,
                 usable: true,
                 source: 'snapshot',
                 status: 'READY',

@@ -37,7 +37,7 @@ assert.equal(buildWtoLeaveCanonicalDataset({ sourceRows: [row('2026-08-10')],
 'εργαζόμενος με κάρτα και lending eligibility περιλαμβάνεται');
 assert.equal(buildWtoLeaveCanonicalDataset({ sourceRows: [row('2026-08-10')],
     employees: [employee({ karta_ergasias: false, afora_daneismo_ergazomenoy: true,
-        typos_ergodoth_daneismoy: false })] }).rows.length, 0,
+        typos_ergodoth_daneismoy: false, hmnia_enarxhs_daneismoy: '2026-08-10' })] }).rows.length, 0,
 'η υπάρχουσα lending-side εξαίρεση διατηρείται ανεξάρτητα από την κάρτα');
 
 const sicknessRow = row('2026-08-11', { adeia_apologistika: false,
@@ -77,8 +77,9 @@ for (const [label, profile, expected] of [
 const missingEmploymentType = buildWtoLeaveCanonicalDataset({ sourceRows: [row('2026-08-10', {
     kathgoria_adeias_apologistika: 'ΑΔΚΑΝ' })], employees: [employee({
     kathestos_apasxolhshs: '', typos_apasxolhshs: '' })] });
-assert.equal(missingEmploymentType.rows.length, 0);
-assert.equal(missingEmploymentType.blockers[0].code, 'WTOLEAVE_INVALID_EMPLOYMENT_TYPE');
+assert.equal(missingEmploymentType.rows.length, 1);
+assert.equal(missingEmploymentType.rows[0].required_days, '');
+assert.equal(missingEmploymentType.warnings[0].code, 'WTOLEAVE_INVALID_EMPLOYMENT_TYPE');
 
 let result = buildWtoLeaveCanonicalDataset({ sourceRows: [row('2026-08-10')], employees: [employee()] });
 assert.equal(result.rows.length, 1, 'επιβεβαιωμένη ολοήμερη άδεια');

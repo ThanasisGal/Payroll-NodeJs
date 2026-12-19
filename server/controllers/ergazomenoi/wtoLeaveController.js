@@ -139,9 +139,7 @@ function createWtoLeaveController(dependencies = {}) {
         preview: async (req, res) => {
             try {
                 assertBrowserInput(req.body);
-                // This read route uses stored results; submit keeps the default freshness checks.
-                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body,
-                    requireCurrentResults: false });
+                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body });
                 const coverage = await loadCoverage({Log,code:'WTOLeave',scope:dataset.authorized,
                     branch:String(dataset.branch.kodikos),payload:dataset.payload});
                 return res.json({...dataset.response,submission_coverage:coverage,

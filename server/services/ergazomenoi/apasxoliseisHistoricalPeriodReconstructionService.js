@@ -299,7 +299,8 @@ async function calculateHistoricalFingerprints(args) {
 }
 async function calculateHistoricalFingerprintsCore({ scope, prodhlomenaModel = ProdhlomenaOrariaModel,
     session = null, models = {}, holidayDependencyResolver = calculateHolidayDependencies,
-    measureRead = (name, work) => work(), requestReadCache = null, reuseSnapshotReads = true, transactionReadContext = null }) {
+    measureRead = (name, work) => work(), requestReadCache = null, reuseSnapshotReads = true, transactionReadContext = null,
+    attestedLoanRows = null }) {
     const callerMeasure = measureRead;
     measureRead = (name, work) => operationTiming.measure(name, () => callerMeasure(name, work));
     const periodStart = dateOnly(scope.period_start), periodEnd = dateOnly(scope.period_end);
@@ -319,10 +320,15 @@ async function calculateHistoricalFingerprintsCore({ scope, prodhlomenaModel = P
         () => loadRows({ scope, start: window.start, end: window.end, fields: DEPENDENCY_FIELDS, prodhlomenaModel, session }),
         () => loadRows({ scope, start: periodStart, end: periodEnd, fields: RESULT_FIELDS, prodhlomenaModel, session })
     ];
+    const readAttestedRows = async load => {
+        const rows = await load();
+        return attestedLoanRows?.size ? rows.map(row =>
+            attestedLoanRows.has(String(row._id)) ? attestedLoanRows.get(String(row._id)) : row).filter(Boolean) : rows;
+    };
     const loaded = [];
     if (session) {
-        for (const load of rowLoads) loaded.push(await measureRead('fp_daily_reads', load));
-    } else loaded.push(...await measureRead('fp_daily_reads', () => Promise.all(rowLoads.map((load) => load()))));
+        for (const load of rowLoads) loaded.push(await measureRead('fp_daily_reads', () => readAttestedRows(load)));
+    } else loaded.push(...await measureRead('fp_daily_reads', () => Promise.all(rowLoads.map(readAttestedRows))));
     const sourceRows = reuseReads ? loaded[0].filter(row =>
         +new Date(row.hmeromhnia) >= +periodStart) : loaded[0];
     const dependencyRows = reuseReads ? loaded[0].filter(row =>
@@ -345,8 +351,8 @@ async function calculateHistoricalFingerprintsCore({ scope, prodhlomenaModel = P
                 if (a > b) return 1;
             }
             return 0;
-        }) : await loadRows({ scope, start: dependencyStart, end: periodEnd,
-            fields: ['_id', 'kodikos', 'hmeromhnia'], prodhlomenaModel, session });
+        }) : await readAttestedRows(() => loadRows({ scope, start: dependencyStart, end: periodEnd,
+            fields: ['_id', 'kodikos', 'hmeromhnia'], prodhlomenaModel, session }));
     const holiday = await measureRead('fp_holiday_dependencies', () => holidayDependencyResolver({ scope, start: dependencyStart,
         end: periodEnd, rows: holidayRows, models, session, measureRead, requestReadCache, reuseSnapshotReads, transactionReadContext }));
     return measureRead('fp_hash_cpu', () => {

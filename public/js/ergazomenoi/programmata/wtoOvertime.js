@@ -14,7 +14,19 @@
     const rowsBody = document.getElementById('wtoOvertimeRows');
     const helpTooltip = document.getElementById('wtoOvertimeHelpTooltip');
     const canExport = app.dataset.canExport === 'true';
-    const excessTooltipText = 'Η απολογιστική νόμιμη υπερωρία της ημέρας υπερβαίνει τις 3 ώρες. Στην αυτόματη υποβολή θα συμπεριληφθούν έως 3 ώρες. Ο επιπλέον χρόνος δεν περιλαμβάνεται στην αυτόματη υποβολή.';
+    const display = value => EmploymentTimeReadProjection.display(value);
+    const states = {
+        SUBMITTABLE: 'Προς υποβολή', SUBMITTED: 'Υποβλήθηκε', SUBMITTED_TIMELY: 'Εμπρόθεσμη κάλυψη',
+        UNKNOWN_PROTOCOL: 'Άγνωστη έκβαση υποβολής', CONFIRMED_VIOLATION: 'Επιβεβαιωμένη παράβαση',
+        DEADLINE_EXPIRED: 'Εκπρόθεσμη εκκρεμότητα', PRECISION_SCHEMA_PENDING: 'Ακρίβεια δευτερολέπτων',
+        MIDNIGHT_SCHEMA_PENDING: 'Τεχνικός έλεγχος μεσονυκτίου', SPECIAL_SCHEMA_PENDING: 'Διαδικασία ειδικής έγκρισης',
+        GENERAL_LIMIT_UNVERIFIED: 'Ανεπιβεβαίωτο όριο', LEGALITY_PENDING: 'Εκκρεμεί τεκμηρίωση',
+        HISTORICAL_RECEIPT_UNVERIFIED: 'Ανεπιβεβαίωτο ιστορικό πρωτόκολλο',
+        LOCAL_TIME_SCHEMA_PENDING: 'Αμφίσημη τοπική ώρα'
+    };
+    const legality = { CONFIRMED_LEGAL: '40%', SPECIAL_APPROVAL: '60%', CONFIRMED_ILLEGAL: '120%',
+        BUSINESS_RULE_ILLEGAL: '120%', AWAITING_DECLARATION: 'Εκκρεμεί δήλωση',
+        EXPIRED_UNVERIFIED: 'Εκπρόθεσμη εκκρεμότητα', INSUFFICIENT_EVIDENCE: 'Άγνωστη νομιμότητα' };
     let validPreview = null;
     let inputRevision = 0;
     let layoutFrame = null;
@@ -51,10 +63,6 @@
     function formatGreekDate(value) {
         const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? '').trim());
         return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value ?? '');
-    }
-    function formatMinutes(value) {
-        const minutes = Math.max(0, Number.parseInt(value, 10) || 0);
-        return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
     }
     function csrfHeaders() {
         const token = document.getElementById('wtoOvertimeCsrf')?.value || '';
@@ -120,74 +128,73 @@
         helpTooltip.style.opacity = '1';
     }
     function renderSubmissionRow(row) {
-        const requiresAttention = Number(row.excess_minutes) > 0;
-        const statusCell = row.result_validity === 'PROVISIONAL'
-            ? '<td class="text-warning fw-semibold">ΠΡΟΣΩΡΙΝΟ ΑΠΟΤΕΛΕΣΜΑ</td>'
-            : row.result_validity === 'UNAVAILABLE'
-            ? '<td class="text-warning fw-semibold">ΜΗ ΔΙΑΘΕΣΙΜΟ ΑΠΟΤΕΛΕΣΜΑ</td>'
-            : requiresAttention
-            ? `<td class="wto-overtime-status-attention fw-semibold" tabindex="0"
-                data-wto-overtime-tooltip="${escapeHtml(excessTooltipText)}">ΠΡΟΣΟΧΗ</td>`
-            : '<td class="text-success fw-semibold">ΕΤΟΙΜΟ</td>';
+        const spans = row.spans || [];
+        const timeline = spans.map(span => {
+            const endDate = span.endDate !== row.date ? ' ' + formatGreekDate(span.endDate) : '';
+            const variant = { NIGHT: ' νύχτας', HOLIDAY: ' αργίας', HOLIDAY_NIGHT: ' νύχτας αργίας' };
+            return '<div>' + escapeHtml(span.from + '–' + span.to + endDate + (variant[span.premiumVariant] || '')) +
+                ' · ' + display(span.seconds) + '</div>';
+        }).join('');
+        const submission = spans.map(span => {
+            const label = (legality[span.legalStatus] || 'Άγνωστο') + ' · ' + (states[span.state] || 'Εκκρεμότητα');
+            const detail = [...(span.protocols || []), span.statusReason].filter(Boolean).join(' · ');
+            return '<div>' + escapeHtml(label) + (detail ? '<small class="d-block text-muted">' + escapeHtml(detail) + '</small>' : '') + '</div>';
+        }).join('');
+        const group = row.grouped_seconds || {};
+        const legacy = row.legacyRecorded || {};
+        const visible = (kind, key) => row.legacy
+            ? (legacy[key] == null ? '—' : escapeHtml(legacy[key]) + ' ώρ.') : display(group[kind]);
+        const recorded = row.legacyInterval;
+        const oldTimeline = recorded ? escapeHtml(recorded.from + '–' + recorded.to) : '—';
+        const pending = row.legacy ? '—' : '<div>Ταξινόμηση ' + display(row.classification_pending_seconds) +
+            '</div><div>Νομιμότητα ' + display(row.legality_pending_seconds) + '</div>';
         return `<tr>
-            <td>${escapeHtml(row.employee_code)}</td><td>${escapeHtml(row.afm)}</td>
-            <td>${escapeHtml(`${row.eponymo} ${row.onoma}`)}</td><td>${escapeHtml(formatGreekDate(row.date))}</td>
-            <td>${escapeHtml(formatMinutes(row.submitted_overtime_minutes))}</td>
-            <td>${escapeHtml(row.f_type)}</td><td>${escapeHtml(row.f_from)}</td>
-            <td>${escapeHtml(row.f_to)}</td>${statusCell}
-        </tr>`;
-    }
-    function renderBlockingRow(item) {
-        return `<tr>
-            <td>${escapeHtml(item.employee_code || '—')}</td><td>—</td><td>—</td>
-            <td>${escapeHtml(formatGreekDate(item.date || ''))}</td>
-            <td>—</td><td>—</td><td>—</td><td>—</td>
-            <td class="text-danger fw-semibold" tabindex="0"
-                data-wto-overtime-tooltip="${escapeHtml(item.message || '')}">ΑΠΑΙΤΕΙ ΕΛΕΓΧΟ</td>
+            <td>${escapeHtml(row.employee_code)}</td><td>${escapeHtml(row.afm || '—')}</td>
+            <td>${escapeHtml((row.eponymo + ' ' + row.onoma).trim() || '—')}</td><td>${escapeHtml(formatGreekDate(row.date))}</td>
+            <td>${visible('general', 'ores_nominhs_yperorias_apologistika')}</td>
+            <td>${visible('special', 'ores_eidika_egkekrimenhs_yperorias_apologistika')}</td>
+            <td>${visible('illegal', 'ores_paranomhs_yperorias_apologistika')}</td><td>${pending}</td>
+            <td>${timeline || oldTimeline}</td><td>${display(row.submittable_seconds)}</td>
+            <td>${display(row.covered_seconds)}</td><td>${display(row.uncovered_seconds)}</td>
+            <td>${submission || (row.warning ? 'Εκκρεμεί τεκμηρίωση διαστήματος' : '—')}</td>
         </tr>`;
     }
     function render(data) {
         summary.hidden = false;
         document.getElementById('wtoOvertimeEmployeeCount').textContent = data.employee_count;
         document.getElementById('wtoOvertimeDayCount').textContent = data.employee_day_count;
-        document.getElementById('wtoOvertimeSubmittedTotal').textContent = formatMinutes(data.total_submitted_overtime_minutes);
+        document.getElementById('wtoOvertimeSubmittedTotal').textContent = display(data.total_submittable_seconds);
+        document.getElementById('wtoOvertimeCoveredTotal').textContent = display(data.total_covered_seconds);
         hoveredTooltipTarget = null;
         focusedTooltipTarget = null;
         hideHelpTooltip();
-        const visibleRows = [
-            ...(Array.isArray(data.rows) ? data.rows.map(renderSubmissionRow) : []),
-            ...(Array.isArray(data.blockers) ? data.blockers.map(renderBlockingRow) : [])
-        ];
-        rowsBody.innerHTML = visibleRows.length ? visibleRows.join('') :
-            '<tr><td colspan="9" class="text-center text-muted">Δεν βρέθηκαν υποβλητέες νόμιμες υπερωρίες.</td></tr>';
-        validPreview = data.submission_eligible && data.parity?.exact &&
+        rowsBody.innerHTML = data.rows?.length ? data.rows.map(renderSubmissionRow).join('') :
+            '<tr><td colspan="13" class="text-center text-muted">Δεν βρέθηκαν υπερωρίες στο επιλεγμένο διάστημα.</td></tr>';
+        const coverage = data.submission_coverage;
+        const previousCoverage = coverage && !['NEW', 'EMPTY'].includes(coverage.status);
+        validPreview = !previousCoverage && data.submission_eligible && data.parity?.exact &&
             /^[a-f0-9]{64}$/.test(String(data.preview_fingerprint || '')) ? data : null;
         submitButton.disabled = !validPreview || !canExport;
-        status.className = validPreview ? (data.warning_count ? 'alert alert-warning mt-3 mb-0' :
-            'alert alert-success mt-3 mb-0') : data.blocker_count ? 'alert alert-danger mt-3 mb-0' :
-            'alert alert-info mt-3 mb-0';
-        status.textContent = data.submission_past_deadline
-            ? `Η προεπισκόπηση είναι διαθέσιμη για έλεγχο. Η προθεσμία υποβολής έληξε στις ${formatGreekDate(data.submission_deadline)}. Η τελική υποβολή δεν επιτρέπεται. Δεν αποθηκεύτηκε καμία αλλαγή.`
-            : validPreview
-            ? data.warning_count
-                ? 'Η προεπισκόπηση είναι έτοιμη για υποβολή στο ΕΡΓΑΝΗ.\nΟι ημέρες που χρειάζονται προσοχή επισημαίνονται στη στήλη «Κατάσταση».'
-                : 'Η προεπισκόπηση είναι έτοιμη για υποβολή στο ΕΡΓΑΝΗ.'
-            : data.blocker_count ? 'Η προεπισκόπηση δεν μπορεί να υποβληθεί ακόμη.\nΕλέγξτε τις γραμμές με ένδειξη στη στήλη «Κατάσταση».'
-                : 'Δεν υπάρχουν υποβλητέες νόμιμες υπερωρίες στο επιλεγμένο φίλτρο.';
-        const coverage = data.submission_coverage;
-        if (coverage && !['NEW','EMPTY'].includes(coverage.status)) {
-            validPreview = null; submitButton.disabled = true;
+        status.className = 'alert mt-3 mb-0 ' + (validPreview ? 'alert-success' : 'alert-info');
+        if (previousCoverage) {
             const submitted = coverage.status === 'SUBMITTED';
-            status.className = submitted ? 'alert alert-success mt-3 mb-0' : 'alert alert-warning mt-3 mb-0';
-            const labels = {PARTIAL:'Μερική κάλυψη από προηγούμενες υποβολές',
-                OVERLAP_CHANGED:'Επικάλυψη με διαφορετικά ήδη υποβληθέντα αποτελέσματα',
-                UNKNOWN:'Μη επιβεβαιωμένη προηγούμενη προσπάθεια'};
-            status.textContent = submitted ? 'ΥΠΟΒΛΗΘΗΚΕ · Πρωτόκολλο: ' + coverage.protocols.join(', ')
-                : (labels[coverage.status] || 'Απαιτείται έλεγχος προηγούμενης υποβολής') +
-                    '. 1. Ελέγξτε τα προηγούμενα πρωτόκολλα. 2. Ζητήστε συμφωνία πριν από νέα υποβολή. ' +
-                    'Δεν δημιουργήθηκε νέα υποβολή και δεν αποθηκεύτηκε αλλαγή. Κωδικός αναφοράς: WTO_SUBMISSION_' + coverage.status + '.';
+            const labels = {
+                PARTIAL: 'Μερική κάλυψη από προηγούμενες υποβολές',
+                OVERLAP_CHANGED: 'Επικάλυψη με διαφορετικά ήδη υποβληθέντα αποτελέσματα',
+                UNKNOWN: 'Μη επιβεβαιωμένη προηγούμενη προσπάθεια'
+            };
+            const protocols = coverage.protocols?.length ? ' · Πρωτόκολλο: ' + coverage.protocols.join(', ') : '';
+            status.className = 'alert mt-3 mb-0 ' + (submitted ? 'alert-success' : 'alert-warning');
+            status.textContent = (submitted ? 'ΥΠΟΒΛΗΘΗΚΕ' :
+                labels[coverage.status] || 'Απαιτείται έλεγχος προηγούμενης υποβολής') + protocols;
             if (data.history_documentation_pending) status.textContent += ' · Εκκρεμεί τεκμηρίωση Ιστορικού.';
-        }
+        } else if (validPreview) status.textContent = 'Η προεπισκόπηση περιλαμβάνει τα ακριβή υποβλητέα διαστήματα.';
+        else if (data.submission_mode === 'READ_ONLY' && data.total_submittable_seconds > 0)
+            status.textContent = 'Τα υποβλητέα διαστήματα είναι διαθέσιμα για έλεγχο. Η δοκιμαστική υποβολή απαιτεί απομονωμένη προσομοίωση.';
+        else if (data.submission_past_deadline) status.textContent = 'Η απολογιστική προθεσμία έληξε για τις επισημασμένες εγγραφές.';
+        else status.textContent = 'Δεν υπάρχουν διαθέσιμα διαστήματα προς υποβολή.';
+        if (data.warning_count || data.blocker_count)
+            status.textContent += ' Οι εκκρεμότητες εμφανίζονται στις αντίστοιχες γραμμές.';
     }
     rowsBody.addEventListener('mouseover', (event) => {
         const target = tooltipTarget(event.target);
@@ -244,14 +251,15 @@
             const data = await requestJson('/api/ergazomenoi/programmata/wto-overtime/preview', requestedInput);
             if (requestedRevision !== inputRevision || JSON.stringify(requestedInput) !== JSON.stringify(input())) return;
             render(data);
-            if (data.submission_past_deadline && window.Swal) await window.ErganiFormsSwal.fire({
+            if (data.submission_past_deadline && !data.frozen_interval_pending_count && window.ErganiFormsSwal) await window.ErganiFormsSwal.fire({
                 title: 'Εκπρόθεσμη περίοδος', icon: 'info',
                 text: 'Δεν είναι δυνατή η υποβολή λόγω εκπροθέσμου.', confirmButtonText: 'Κλείσιμο'
             });
         } catch (error) {
+            if (requestedRevision !== inputRevision) return;
             status.className = 'alert alert-danger mt-3 mb-0';
-            status.textContent = error.message;
-            if (window.Swal) await window.ErganiFormsSwal.fire({ title: 'Σφάλμα προεπισκόπησης', text: error.message, icon: 'error' });
+            status.textContent = error.status ? error.message :
+                'Η επικοινωνία με τον διακομιστή διακόπηκε. Επαναλάβετε την προεπισκόπηση για το ίδιο υποκατάστημα και διάστημα.';
         } finally { setBusy(false); }
     });
     submitButton.addEventListener('click', async () => {
@@ -263,12 +271,12 @@
             <p><strong>Πραγματικό διάστημα:</strong> ${escapeHtml(validPreview.actual_from)} – ${escapeHtml(validPreview.actual_to)}</p>
             <p><strong>Εργαζόμενοι:</strong> ${validPreview.employee_count}<br>
             <strong>Ημέρες υπερωρίας:</strong> ${validPreview.employee_day_count}<br>
-            <strong>Σύνολο υποβαλλόμενων υπερωριών:</strong> ${formatMinutes(validPreview.total_submitted_overtime_minutes)}</p>
-            <p class="text-danger"><strong>Η ενέργεια θα πραγματοποιήσει οριστική υποβολή WTOOvA στο ΕΡΓΑΝΗ.</strong></p></div>`;
+            <strong>Σύνολο υποβαλλόμενων υπερωριών:</strong> ${display(validPreview.total_submittable_seconds)}</p>
+            <p class="text-danger"><strong>Η ενέργεια θα χρησιμοποιήσει την τοπική προσομοίωση WTOOvA.</strong></p></div>`;
         const result = window.Swal ? await window.ErganiFormsSwal.fire({ title: 'Οριστική υποβολή υπερωριών',
             html: confirmationHtml, icon: 'warning', showCancelButton: true,
             confirmButtonText: 'Οριστική υποβολή', cancelButtonText: 'Ακύρωση', focusCancel: true }) :
-            { isConfirmed: window.confirm('Η ενέργεια θα πραγματοποιήσει οριστική υποβολή WTOOvA στο ΕΡΓΑΝΗ.') };
+            { isConfirmed: window.confirm('Η ενέργεια θα χρησιμοποιήσει την τοπική προσομοίωση WTOOvA.') };
         if (!result.isConfirmed) return;
         setBusy(true);
         try {

@@ -43,11 +43,8 @@ function resolveErganiHistoryProfile({ date, history = [], employee = {}, resolv
     const missingWorkTerms = [];
     try {
         const target = T.day(date);
-        const candidates = semanticHistoryRows(history).filter(row => {
-            if (row.afora_allagh_oron_ergasias === false && !row.afora_proslhpsh) return false;
-            const from = T.start(row), until = T.end(row);
-            return from && target && from <= target && (!until || target <= until);
-        });
+        const candidates = T.activeWorkTermsRows(target, semanticHistoryRows(history).filter(row =>
+            row.afora_allagh_oron_ergasias !== false || row.afora_proslhpsh === true), employee);
         const recordedBaseline = T.fallback(date, employee, history).source ===
             'PRE_V1_COMPATIBILITY_ANCHOR';
         // Neither schema version, sort order nor creation time proves which

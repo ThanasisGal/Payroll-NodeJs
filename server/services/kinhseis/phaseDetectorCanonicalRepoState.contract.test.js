@@ -69,7 +69,11 @@ test('canonical daily results cover phase detector repo semantics without DB imp
         },
         {
             row: { kathgoria_ergasias: 'ΜΕ', repo: false },
-            profile: { typos_apasxolhshs: 'MERIKH' },
+            profile: {
+                typos_apasxolhshs: 'MERIKH',
+                typos_ebdomadas: '5',
+                hmeres_ergasias_ebdomadas: 3
+            },
             category: 'ΜΕ',
             repo: true,
             diagnostics: []
@@ -122,6 +126,19 @@ test('canonical daily results cover phase detector repo semantics without DB imp
         assert.equal(repoState.effectiveCategory, fixture.category);
         assert.equal(repoState.effectiveRepo, fixture.repo);
         assert.deepEqual(repoState.diagnostics, fixture.diagnostics);
+    }
+});
+
+test('part-time non-work day stays unresolved without both weekly terms', () => {
+    const row = { kathgoria_ergasias: 'ΜΕ', repo: false };
+    for (const terms of [{}, { typos_ebdomadas: '5' }, { hmeres_ergasias_ebdomadas: 3 }]) {
+        const state = resolveDailyRepoCalculationState({
+            row,
+            dailyProfile: { typos_apasxolhshs: 'MERIKH', ...terms }
+        });
+        assert.equal(state.effectiveCategory, null);
+        assert.equal(state.effectiveRepo, null);
+        assert.deepEqual(state.diagnostics, ['DAILY_EMPLOYMENT_PROFILE_UNRESOLVED']);
     }
 });
 

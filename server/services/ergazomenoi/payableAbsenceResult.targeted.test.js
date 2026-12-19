@@ -66,7 +66,7 @@ test('single synthetic absence parameter comparison across shared results and ac
  assert.equal(numbers.buildPayableResult(row,{companySettings:{apoysies_meionoyn_apodoxes:false}}).paidAbsenceHours,0);
  const acorn=req('acorn'),vm=require('node:vm');
  const uiSource=fs.readFileSync(process.cwd()+'/public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js','utf8');
- const rendererNames=new Set(['num','hours','escapeHtml','effectiveWorkHoursValue','stage4WorkMinutes','formatStage4HoursMinutes','renderStage4DecimalHours','renderStage4HoursValue','renderHoursCell']);
+ const rendererNames=new Set(['num','hours','escapeHtml','effectiveWorkHoursValue','stage4WorkMinutes','formatStage4HoursMinutes','renderStage4DecimalHours','renderStage4HoursValue','renderHoursCell','searchPayableSeconds']);
  const rendererSource=acorn.parse(uiSource,{ecmaVersion:'latest'}).body.filter(node=>node.type==='FunctionDeclaration'&&rendererNames.has(node.id.name)).map(node=>uiSource.slice(node.start,node.end)).join('\n');
  const uiContext=vm.createContext({EmploymentReviewNumbers:numbers});vm.runInContext(rendererSource,uiContext);
  const scenarios=[

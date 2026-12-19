@@ -12,14 +12,15 @@ vm.runInContext(source.match(/function escapeHtml\([\s\S]*?\n}/)[0], sandbox);
 vm.runInContext(source.slice(source.indexOf('function hours('), source.indexOf('function hasMeaningfulValue(')) +
     source.slice(source.indexOf('function effectiveWorkHoursValue('), source.indexOf('function ensureReviewTableStructure(')), sandbox);
 
-test('PR381: unavailable daily hours show an accessible presentation zero and preserve original evidence', () => {
+test('Unavailable daily hours keep an accessible unknown marker and preserve original evidence', () => {
     for (const value of [null, undefined, 'UNAVAILABLE', NaN, Infinity, '', 'invalid']) {
         const row = Object.freeze({ ores_ergasias_apologistika: value });
         const html = sandbox.renderHoursCell(row);
-        assert.match(html, />0\.00</);
+        assert.match(html, /<span aria-hidden="true">ⓘ<\/span>/);
         assert.match(html, /stage4-hours-unavailable/);
         assert.match(html, /tabindex="0"/);
-        assert.match(html, /role="note"/);
+        assert.match(html, /role="img"/);
+        assert.doesNotMatch(html, />—<|>0[.,]00</);
         assert.match(html, /aria-label="[^"]*δεν είναι τεκμηριωμένη/);
         assert.match(html, /title="[^"]*δεν είναι τεκμηριωμένη/);
         assert.doesNotMatch(html, /stage4-hours-clock/);

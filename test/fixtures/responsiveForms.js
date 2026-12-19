@@ -76,6 +76,17 @@ function dataFor(file) {
                         catalog: '', parents: [], options: type === 'Boolean' ? [{ value: '0', label: 'Όχι' }, { value: '1', label: 'Ναι' }] : [] } }))
             ] }
     });
+    if (file === 'views/ergazomenoi/programmata/employmentOvertimeApprovals.ejs') Object.assign(data, {
+        approvalRoute: '/ergazomenoi/programmata/employment-overtime-approvals',
+        overtimeCsrf: 'synthetic-overtime',
+        overtimeCtx: {
+            company: record,
+            companyChoices: [record],
+            availableBranches: [{ kodikos: '0000', perigrafh: 'Δοκιμαστική εγκατάσταση' }],
+            availableEmployees: rows.slice(0, 3).map(employee => ({ ...employee, ypokatasthma: '0000' })),
+            can: { create: true, edit: true, verify: true, revoke: true, export: true }
+        }
+    });
     if (file === 'views/admin/uploadTemplates.ejs') data.bodyClass = 'upload-templates-page';
     if (['views/mainapp.ejs','views/login/login.ejs','views/login/logout.ejs','views/login/verify_email.ejs'].includes(file)) data.bodyClass = 'home-bg-cdn';
     if (file === 'views/404.ejs') data.bodyClass = 'custom-background';

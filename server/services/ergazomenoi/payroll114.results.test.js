@@ -4,6 +4,7 @@ const {execFileSync}=require('node:child_process');
 const numbers=require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
 const reports=require('./apasxoliseisEmploymentReviewReportService');
 const {buildEmploymentPeriodFrozenSnapshot,projectFrozenReview}=require('./apasxoliseisPeriodFrozenSnapshotService');
+const Period = require('../../models/apasxoliseisPeriodControl');
 const {detectPayrollPhasesForDateRange}=require('../kinhseis/phaseDetectorService');
 const {completeSyntheticEmploymentTerms}=require('../../../test/fixtures/employeeCompleteProfileFixture');
 const {CALCULATION_SEMANTICS_VERSION}=require('../../utils/ergazomenoi/payrollCalculationSemantics');
@@ -19,7 +20,8 @@ const minuteRows=()=>[...Array(15).fill(480),464,461].map((minutes,index)=>{
   payable:numbers.buildPayableResult(row,{companySettings:{apoysies_meionoyn_apodoxes:true},actualWorkMinutes:minutes,absenceMinutes:480-minutes})};
  return row;
 });
-test('8125 exact minutes aggregate once to 135.42 in shared results, Excel, PDF, new frozen snapshot and downstream payroll',async()=>{
+test('8125 exact minutes aggregate once to 135.42 in shared results, Excel, PDF, new frozen snapshot and downstream payroll',async t=>{
+ const findControls = t.mock.method(Period, 'find', () => ({ lean: async () => [] }));
  const rows=minuteRows(),before=JSON.stringify(rows),report=reports.buildEmploymentReviewReportProjection({rows});
  assert.equal(numbers.sum(rows.map(row=>numbers.payableResult(row).payableMinutes)),8125);
  assert.equal(report.summary.totals.ores_ergasias_apologistika,135.42);
@@ -31,6 +33,7 @@ test('8125 exact minutes aggregate once to 135.42 in shared results, Excel, PDF,
  const payroll=await detectPayrollPhasesForDateRange({team:'THA',company_kod:rows[0].company_kod,kodikos:'0001',
   apo:'2026-11-01',eos:'2026-11-17',asOfDate:'2026-11-30',preparedContext:{employee:{...completeSyntheticEmploymentTerms(),kodikos:'0001',karta_ergasias:true,hmeromhnia_proslhpshs:'2025-09-16'},
    contractStatusHistoryRows:[],workingTermsHistoryRows:[],rows}});
+ assert.equal(findControls.mock.callCount(), 1);
  assert.equal(Math.round(payroll.phases.flatMap(phase=>phase.daily).reduce((sum,day)=>sum+day.payHours*60,0)),8125);
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'payroll114-results-'));
  for(const dossier of [false,true]){const doc=reports.buildEmploymentReviewPdf(report,{dossier}),chunks=[];doc.on('data',chunk=>chunks.push(chunk));

@@ -35,6 +35,12 @@ assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...bas
 assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek, requirement_status: 'REQUIRED' }],
     decisions: [], periodStart: '2026-05-01', periodEnd: '2026-05-31' }).status,
     'WTODAILY_DEFERRED_BOUNDARY_RESOLUTION_REQUIRED');
+const unassessed = resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek,
+    requirement_status: 'REQUIRED', assessment_error: { code: 'ERGANI_CALCULATION_REQUIRED' } }],
+    decisions: [], periodStart: '2026-05-01', periodEnd: '2026-05-31' });
+assert.equal(unassessed.status, 'WTODAILY_DEFERRED_BOUNDARY_RESOLUTION_REQUIRED');
+assert.match(unassessed.pending[0].message, /η ανάγκη μεταφοράς ρεπό παραμένει ανεπιβεβαίωτη/);
+assert.doesNotMatch(unassessed.pending[0].message, /εκκρεμεί έγκυρη απόφαση/);
 for (const requirement_status of ['NO_VALID_REST_DAY', 'ERGANI_CORRECTION_REQUIRED']) {
     assert.equal(resolveWtoDailyDeferredBoundaryReadiness({ deferredWeeks: [{ ...baseWeek, requirement_status }],
         decisions: [], periodStart: '2026-05-01', periodEnd: '2026-05-31' }).status, 'READY');

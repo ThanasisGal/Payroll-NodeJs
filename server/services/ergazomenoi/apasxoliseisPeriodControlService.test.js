@@ -10,7 +10,7 @@ const {
     assertNormalPeriod, assertReviewReadablePeriod, runWithPeriodWriteFence,
     runWithStaleOrphanResolutionWriteFence, runWithStaleZeroLengthResolutionWriteFence,
     transitionPeriodControl, isDateInsideEmploymentPeriod,
-    isWeekAllowedForEmploymentPeriod, acquirePeriodCalculationOwnership,
+    isWeekAllowedForEmploymentPeriod, isWeeklyRepoTransferWithinPeriod, acquirePeriodCalculationOwnership,
     runWithPeriodCalculationWriteFence, releasePeriodCalculationOwnership
 } = require('./apasxoliseisPeriodControlService');
 
@@ -27,6 +27,17 @@ assert.strictEqual(isWeekAllowedForEmploymentPeriod({ ...july, week_start: '2026
 assert.strictEqual(isWeekAllowedForEmploymentPeriod({ ...july, week_start: '2026-07-27', week_end: '2026-08-02' }), false);
 assert.strictEqual(isWeekAllowedForEmploymentPeriod({ ...july, week_start: '2026-06-22', week_end: '2026-06-28' }), false);
 assert.strictEqual(isWeekAllowedForEmploymentPeriod({ ...july, week_start: '2026-06-30', week_end: '2026-07-06' }), false);
+const septemberTransfer = { period_start: '2026-09-01', period_end: '2026-09-30',
+    week_start: '2026-08-31', week_end: '2026-09-06',
+    source_date: new Date('2026-09-01'), target_date: '2026-09-02' };
+assert.strictEqual(isWeeklyRepoTransferWithinPeriod(septemberTransfer), true);
+assert.strictEqual(isWeeklyRepoTransferWithinPeriod({ ...septemberTransfer, week_start: '2026-09-07',
+    week_end: '2026-09-13', source_date: '2026-09-08', target_date: '2026-09-10' }), true);
+for (const override of [{ source_date: '2026-08-31' }, { target_date: '2026-09-07' },
+    { target_date: '2026-09-01' }, { target_date: undefined }, { week_end: '2026-09-05' },
+    { week_start: '2026-09-28', week_end: '2026-10-04', source_date: '2026-09-29', target_date: '2026-09-30' }]) {
+    assert.strictEqual(isWeeklyRepoTransferWithinPeriod({ ...septemberTransfer, ...override }), false);
+}
 const leadingJulyBoundaryPresentation = { ...july,
     week_start: '2026-06-29', week_end: '2026-07-05',
     required_authoritative_dates: ['2026-07-01', '2026-07-02', '2026-07-03',

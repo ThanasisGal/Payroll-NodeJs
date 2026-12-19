@@ -315,4 +315,22 @@ function resolveDailyActualWorkFacts(row = {}, {
     });
 }
 
-module.exports = { REASON, WARNING, nonNegativeNumber, resolveDailyActualWorkFacts };
+function resolveCertifiedHolidayCreditedSeconds(row, result) {
+    const isDuration = value => Number.isSafeInteger(value) && value >= 0;
+    if (row.ergani_pipeline?.cards_pending !== false || result.coverage !== 'CERTIFIED' ||
+        !isDuration(result.actualSeconds)) return null;
+    if (categoryOf(row) !== 'ΑΡΓΙΑ') return 0;
+    if (!isDuration(result.declaredSeconds)) return null;
+
+    const actualHours = result.actualSeconds / 3600;
+    const facts = resolveDailyActualWorkFacts({ ...row, ores_ergasias: result.declaredSeconds / 3600,
+        cards_ores_ergasias: actualHours, ores_pragmatikhs_ergasias_apologistika: actualHours },
+    { calculatedWorkHoursAuthoritative: true });
+    const approvedCardResolution = ['HR_APPROVED_ORPHAN', 'HR_APPROVED_ZERO_LENGTH']
+        .includes(facts.cardVerificationStatus);
+    if (facts.reasons.length || (facts.warnings.includes(WARNING.INCOMPLETE_CARD_INTERVAL) && !approvedCardResolution))
+        return null;
+    return Math.round(facts.holidayCreditedHours * 3600);
+}
+
+module.exports = { REASON, WARNING, nonNegativeNumber, resolveDailyActualWorkFacts, resolveCertifiedHolidayCreditedSeconds };

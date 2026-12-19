@@ -620,7 +620,8 @@ test('Maintenance preserves a sparse lifecycle anchor and selects the open moder
         afora_allagh_oron_ergasias: true };
     const current = { ...modern, _id: 'employee' };
 
-    assert.deepEqual(selectMaintenanceMode([legacy, modern], identity), {
+    const documentedLegacy = { ...legacy, hmeromhnia_isxyos_oron_ergasias_eos: new Date('2026-04-23') };
+    assert.deepEqual(selectMaintenanceMode([documentedLegacy, modern], identity), {
         mode: MODE_CORRECT_EXISTING,
         historyId: 'modern'
     });
@@ -632,8 +633,10 @@ test('Maintenance preserves a sparse lifecycle anchor and selects the open moder
     } });
     assert.equal(result.history._id, 'modern');
     assert.equal(db.state().history.length, 2);
-    assert.equal(db.state().history[0]._id, 'legacy');
+    assert.deepEqual(db.state().history[0], legacy);
     assert.equal(db.state().history[1]._id, 'modern');
+    assert.deepEqual(db.state().history[1].hmeromhnia_isxyos_oron_ergasias_eos,
+        identity.hmeromhnia_apoxorhshs);
     assert.equal(db.state().audits.length, 1);
 });
 
@@ -652,7 +655,7 @@ test('Maintenance identity keeps true equal effective boundaries ambiguous', () 
         error.code === 'EMPLOYEE_PROFILE_AMBIGUOUS_IDENTITY' && error.statusCode === 409);
 });
 
-test('Maintenance identity distinguishes missing, explicit null and finite effective ends', () => {
+test('Maintenance identity treats missing and null terms ends as open without separate end evidence', () => {
     const { IDENTITY_FIELDS } = require('../../utils/ergazomenoi/employmentProfileTransition');
     const openIdentity = Object.fromEntries(IDENTITY_FIELDS.map(field => [field, null]));
     Object.assign(openIdentity, {
@@ -668,11 +671,21 @@ test('Maintenance identity distinguishes missing, explicit null and finite effec
     const finiteEnd = { ...openIdentity, _id: 'finite',
         hmeromhnia_isxyos_oron_ergasias_eos: new Date('2026-04-30') };
 
-    assert.deepEqual(selectMaintenanceMode([missingEnd, explicitNull, finiteEnd], openIdentity), {
+    assert.throws(() => selectMaintenanceMode([missingEnd, explicitNull, finiteEnd], openIdentity),
+        error => error.code === 'EMPLOYEE_PROFILE_AMBIGUOUS_IDENTITY' && error.statusCode === 409);
+    for (const openRow of [missingEnd, explicitNull]) {
+        assert.deepEqual(selectMaintenanceMode([openRow, finiteEnd], openIdentity), {
+            mode: MODE_CORRECT_EXISTING, historyId: openRow._id
+        });
+    }
+    const contractEnd = new Date('2026-04-29');
+    const documentedLegacyEnd = { ...missingEnd, hmeromhnia_lhxhs_symbashs: contractEnd };
+    assert.deepEqual(selectMaintenanceMode([documentedLegacyEnd, explicitNull, finiteEnd], openIdentity), {
         mode: MODE_CORRECT_EXISTING, historyId: 'open'
     });
-    assert.deepEqual(selectMaintenanceMode([missingEnd, explicitNull, finiteEnd], {
-        ...openIdentity, hmeromhnia_isxyos_oron_ergasias_eos: new Date('2026-04-29')
+    assert.deepEqual(selectMaintenanceMode([documentedLegacyEnd, explicitNull, finiteEnd], {
+        ...openIdentity, hmeromhnia_lhxhs_symbashs: contractEnd,
+        hmeromhnia_isxyos_oron_ergasias_eos: contractEnd
     }), { mode: MODE_CORRECT_EXISTING, historyId: 'legacy' });
     assert.deepEqual(selectMaintenanceMode([missingEnd, explicitNull, finiteEnd], {
         ...openIdentity, hmeromhnia_isxyos_oron_ergasias_eos: new Date('2026-04-30')

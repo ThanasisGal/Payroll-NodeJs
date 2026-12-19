@@ -43,6 +43,31 @@ test('absence policy and external-break tolerance are independent; credit never 
         {companySettings:{apoysies_meionoyn_apodoxes:flag},actualWorkMinutes:476,absenceMinutes:4}).payableMinutes,flag?476:480);
 });
 
+test('30-minute break tolerance only credits an evidenced external break at the inclusive limit', () => {
+    for (const [shortage, credit] of [[0, 0], [29, 29], [30, 30], [31, 0], [235, 0]]) {
+        for (const breakTaken of [true, false]) {
+            const source = row();
+            const employee = profile(breakTaken
+                ? { dialleima_apo_ora_01: '11:00', dialleima_eos_ora_01: '11:30' }
+                : { dialleima_se_lepta: 0 });
+            const actual = 480 - shortage;
+            const recognizedCredit = breakTaken ? credit : 0;
+            const facts = resolveBaseWorkMinuteFacts({ row: source, effectiveEmployee: employee,
+                workIntervals: [{ start: 600, end: 600 + actual + (breakTaken ? 30 : 0) }], toleranceMinutes: 30 });
+            assert.equal(facts.actualWorkMinutes, actual);
+            assert.equal(facts.breakToleranceCreditMinutes, recognizedCredit);
+            const calculated = { ...source, ores_ergasias_apologistika: facts.recognizedWorkMinutes / 60,
+                ores_apoysias_apologistika: facts.absenceMinutes / 60 };
+            const payable = reducesPay => numbers.buildPayableResult(calculated, {
+                companySettings: { apoysies_meionoyn_apodoxes: reducesPay }, actualWorkMinutes: actual,
+                absenceMinutes: facts.absenceMinutes });
+            assert.equal(payable(true).payableMinutes, actual + recognizedCredit);
+            assert.equal(Math.round(payable(true).deductibleAbsenceHours * 60), shortage - recognizedCredit);
+            assert.equal(payable(false).payableMinutes, 480);
+        }
+    }
+});
+
 test('split schedules never deduct or credit a break; night and Sunday classifications do not receive tolerance credit',()=>{
     const source=row({apo_ora_01:'08:00',eos_ora_01:'12:00',apo_ora_02:'16:00',eos_ora_02:'20:00'});
     const facts=resolveBaseWorkMinuteFacts({row:source,effectiveEmployee:profile(),

@@ -51,8 +51,8 @@ function buildDurationAnchoredInterval({ row = {}, actualArrival } = {}) {
     return Object.freeze({ start, end: minutesToTime(startMinutes + durationMinutes), durationMinutes });
 }
 
-// A single daily arrival shift applies to the whole split schedule. Only the
-// existing early-departure tolerance may shorten its final interval.
+// One shift applies to all pairs. A tail on the last pair is assessed
+// separately as work beyond the comparison schedule.
 function resolveSplitScheduleFlexibilityDecision(row = {}, {
     flexibleArrivalMinutes = 0, earlyDepartureToleranceMinutes = 0
 } = {}) {
@@ -72,8 +72,8 @@ function resolveSplitScheduleFlexibilityDecision(row = {}, {
         const declaredDuration = (item.declaredEnd - item.declaredStart + 1440) % 1440;
         const cardDuration = (item.cardEnd - item.cardStart + 1440) % 1440;
         const shortfall = declaredDuration - cardDuration;
-        return declaredDuration === 0 || cardDuration === 0 || shortfall < 0 ||
-            shortfall > (index === pairs.length - 1 ? tolerance : 0);
+        return declaredDuration === 0 || cardDuration === 0 ||
+            (index === pairs.length - 1 ? shortfall > tolerance : shortfall !== 0);
     });
     return { resolved: true, requiresBook, dailyShiftMinutes: shift };
 }
@@ -135,6 +135,30 @@ function buildAutoAttendanceReset() {
     };
 }
 
+function buildFlexibleArrivalComparison(row, { flexibleArrivalMinutes, earlyDepartureToleranceMinutes = 0 }) {
+    if (!Number.isSafeInteger(flexibleArrivalMinutes) || flexibleArrivalMinutes < 0) return null;
+    const declared = DECLARED_PAIRS.map(pair => ({ pair, start: row[`apo_ora_${pair}`], end: row[`eos_ora_${pair}`] }))
+        .filter(({ start, end }) => start || end);
+    const cards = resolveCardPairVerification(row);
+    if (!declared.length || cards.hasUnresolvedCardEvidence || declared.length !== cards.completePairs.length ||
+        declared.some(({ pair, start, end }, index) => !intervalDurationMinutes(start, end) ||
+            cards.completePairs[index].pairNumber !== pair)) return null;
+
+    const arrival = resolveApologistikoArrivalDecision({ declaredStart: declared[0].start,
+        actualArrival: cards.completePairs[0].start, flexibleArrivalMinutes });
+    if (!arrival.resolved || arrival.requiresBook) return null;
+    if (declared.length > 1) {
+        const split = resolveSplitScheduleFlexibilityDecision(row, { flexibleArrivalMinutes, earlyDepartureToleranceMinutes });
+        if (!split.resolved || split.requiresBook) return null;
+    }
+    const shift = arrival.actualArrivalMinutes - arrival.declaredStartMinutes;
+    const pairs = declared.map(({ pair, start, end }) => ({
+        pair, start: minutesToTime(timeToMinutes(start) + shift), end: minutesToTime(timeToMinutes(end) + shift)
+    }));
+    return { shift, pairs };
+}
+
 module.exports = { intervalDurationMinutes, totalDeclaredDailyMinutes, minutesToTime,
     resolveApologistikoArrivalDecision, buildDurationAnchoredInterval,
-    buildValidSplitProgramCardProjection, resolveSplitScheduleFlexibilityDecision, resolveSafeStartOnlyOrphan, buildAutoAttendanceReset };
+    buildValidSplitProgramCardProjection, resolveSplitScheduleFlexibilityDecision, resolveSafeStartOnlyOrphan,
+    buildAutoAttendanceReset, buildFlexibleArrivalComparison };

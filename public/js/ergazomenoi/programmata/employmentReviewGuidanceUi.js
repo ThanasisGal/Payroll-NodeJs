@@ -6,8 +6,7 @@
     const introductions = Object.freeze({
         STAGE1: 'Ελέγξτε τις εκκρεμείς ημέρες και επιβεβαιώστε τον έλεγχο των εβδομάδων.',
         STAGE2: 'Εξετάστε τις εκκρεμείς αποφάσεις μεταφοράς ρεπό.',
-        STAGE3: 'Χαρακτηρίστε τις ημέρες που απομένουν προς τελική απόφαση.',
-        STAGE4: 'Ελέγξτε τις εκκρεμότητες του τελικού εβδομαδιαίου αποτελέσματος.'
+        STAGE3: 'Χαρακτηρίστε τις ημέρες που απομένουν προς τελική απόφαση.'
     });
     const escape = value => String(value ?? '').replace(/[&<>"']/g, ch =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch]);
@@ -15,12 +14,34 @@
         const key = guidance.dateKey(value);
         return key ? key.slice(8, 10) + '/' + key.slice(5, 7) + '/' + key.slice(0, 4) : '';
     };
+    function stage4DeferredToNextPeriod(payload) {
+        const lifecycle = payload.lifecycle_projection || {};
+        const stage = lifecycle.stages?.stage4 || {};
+        if (stage.business_status === 'DEFERRED_TO_NEXT_PERIOD') return true;
+        if (stage.business_status !== 'OPEN' || stage.history_pending !== true ||
+            stage.pending_count > 0 || stage.blockers?.length || stage.pending_reasons?.length) return false;
+        const dateScope = lifecycle.employment_date_scope || {};
+        const start = guidance.dateKey(payload.scope?.period_start || dateScope.period_start);
+        const end = guidance.dateKey(payload.scope?.period_end || dateScope.period_end);
+        if (!start?.endsWith('-01') || !end || end !== new Date(Date.UTC(Number(start.slice(0, 4)),
+            Number(start.slice(5, 7)), 0)).toISOString().slice(0, 10)) return false;
+        const history = (stage.diagnostics || []).filter(item => item.code === 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED');
+        return history.length > 0 && history.every(item => item.dates?.length &&
+            item.dates.every(date => guidance.dateKey(date) > end)) &&
+            guidance.dateKey(payload.scope?.week_start) <= end && guidance.dateKey(payload.scope?.week_end) > end &&
+            (dateScope.authoritative_date_set || []).some(date => date >= start && date <= end);
+    }
     function issues(payload = {}, stageKey = 'STAGE1') {
         const stage = payload.lifecycle_projection?.stages?.[stageKey.toLowerCase()] || {};
         if (['COMPLETED', 'DEFERRED_TO_NEXT_PERIOD'].includes(stage.business_status)) return [];
+        if (stageKey === 'STAGE4' && stage4DeferredToNextPeriod(payload)) return [];
         const codes = [...new Set([...(stage.blockers || []), ...(stage.pending_reasons || [])])];
+        if (stageKey === 'STAGE4' && stage.history_pending === true && stage.all_results_documented === false) {
+            codes.push('EMPLOYEE_HISTORY_COVERAGE_REQUIRED');
+        }
         if (stage.business_status === 'STALE') codes.unshift('STAGE1_INPUT_CHANGED');
-        if (!codes.length && stage.business_status === 'BLOCKED') codes.push('UNKNOWN');
+        if (!codes.length && (stage.business_status === 'BLOCKED' ||
+            (stageKey === 'STAGE4' && Number(stage.pending_count) > 0))) codes.push('UNKNOWN');
         return [...new Set(codes)].map(code => {
             const details = (stage.diagnostics || []).filter(item => item.code === code);
             const specificDates = details.flatMap(item => item.dates || []);
@@ -37,7 +58,15 @@
                     steps: ['Ελέγξτε τη διάγνωση της εβδομάδας και τις αναφερόμενες ημέρες.',
                         'Χρησιμοποιήστε μόνο την επιτρεπόμενη ενέργεια του ενεργού σταδίου. Αν η περίοδος είναι οριστικοποιημένη, ζητήστε έλεγχο από τον αρμόδιο υπεύθυνο.'],
                     next: 'Έλεγχος της προηγούμενης επιβεβαίωσης με διατήρηση των εγκεκριμένων αποφάσεων.' }
-                : guidance.describe(code);
+                : stageKey === 'STAGE4' && code === 'EMPLOYEE_HISTORY_COVERAGE_REQUIRED'
+                    ? { ...guidance.describe(code),
+                        message: 'Χρειάζεται επιβεβαίωση των ιστορικών όρων εργασίας.',
+                        why: 'Δεν προκύπτουν μοναδικοί και έγκυροι όροι για τις αναφερόμενες ημέρες. Το αντίστοιχο εβδομαδιαίο αποτέλεσμα παραμένει ατεκμηρίωτο.',
+                        steps: ['Πατήστε «Εντοπισμός ημέρας / εβδομάδας» και σημειώστε τον εργαζόμενο και τις ημερομηνίες.',
+                            'Στο Ιστορικό του εργαζομένου ελέγξτε τις επικαλυπτόμενες εγγραφές ή το κενό κάλυψης που αναφέρεται εδώ.',
+                            'Ζητήστε από τον αρμόδιο υπεύθυνο να επιβεβαιώσει τους ισχύοντες όρους. Οι αποθηκευμένοι ημερήσιοι χαρακτηρισμοί παραμένουν έγκυροι.'],
+                        next: 'Η προβολή δεν αποθήκευσε αλλαγές.' }
+                    : guidance.describe(code);
             return { code, ...description, dates: [...new Set(
                 [...specificDates, ...pendingDates].map(guidance.dateKey).filter(Boolean))].sort(),
             evidence: details.map(item => ({ dates: item.dates || [], facts: item.evidence || {} })),
@@ -76,6 +105,13 @@
         return payloads.flatMap(payload => {
             const reasons = issues(payload, stageKey);
             if (!reasons.length) return [];
+            if (stageKey === 'STAGE4') {
+                const dates = [...new Set(reasons.flatMap(reason => reason.dates))].sort();
+                const first = guidance.dateKey(payload.scope?.period_start ||
+                    payload.lifecycle_projection?.employment_date_scope?.period_start);
+                return [{ payload, stage: stageKey, date: dates.find(date => !first || date >= first) || null,
+                    issues: reasons }];
+            }
             const weekIssue = issue => stageKey === 'STAGE1' ? weeklyIssue(issue) : !issue.dates.length;
             const dates = [...new Set(reasons.filter(reason => !weekIssue(reason)).flatMap(reason => reason.dates))].sort();
             if (reasons.some(weekIssue)) dates.push(null);
@@ -156,6 +192,14 @@
     function detailHtml(target) {
         if (!target) return '';
         const scope = target.payload.scope || {};
+        if (target.stage === 'STAGE4') {
+            return '<section class="review-guidance-detail" tabindex="-1" aria-label="Εκκρεμότητες τελικού ελέγχου">' +
+                '<p>' + escape(scope.employee_kodikos) + ' · ' + escape(formatDate(scope.week_start)) +
+                '–' + escape(formatDate(scope.week_end)) + '</p><ul>' + target.issues.map(issue => '<li>' +
+                    (issue.dates.length ? escape(issue.dates.map(formatDate).join(', ')) + ' · ' : '') +
+                    escape(issue.code === 'UNKNOWN' ? 'Ελέγξτε τα στοιχεία της εβδομάδας.' : issue.message) + '</li>').join('') +
+                '</ul></section>';
+        }
         return '<section class="review-guidance-detail" tabindex="-1" aria-label="Συγκεκριμένες εκκρεμότητες εβδομάδας">' +
             '<p><strong>Εργαζόμενος:</strong> ' + escape(scope.employee_kodikos) + ' · ' + escape(target.payload.employee_name || 'Το ονοματεπώνυμο δεν είναι διαθέσιμο.') +
             '<br><strong>Εβδομάδα:</strong> ' + escape(formatDate(scope.week_start)) + '–' + escape(formatDate(scope.week_end)) +
@@ -172,26 +216,29 @@
                 '</strong> ' + escape(issue.why) + '</p>' +
                 '<strong>Τι πρέπει να κάνετε:</strong><ol>' + issue.steps.map(step => '<li>' + escape(step) + '</li>').join('') + '</ol>' +
                 '<p><strong>Επόμενο βήμα:</strong> ' + escape(issue.next) + '</p>' +
-                (issue.category === 'TECHNICAL' ? '<p class="small text-muted">Αναφορά τεχνικής υποστήριξης: ' + escape(issue.reference) + '</p>' : '') + '</article>').join('') +
-            (target.payload.lifecycle_projection?.history_pending ? '<p><strong>Ιστορική προειδοποίηση:</strong> Οι παλιοί όροι δεν έχουν επαληθευτεί. Η προειδοποίηση δεν απαιτεί νέα δήλωση των ημερών. Τα αναλυτικά διαγνωστικά διατηρούνται στις «Οδηγίες» ανάγνωσης.</p>' : '') +
+                (issue.category === 'TECHNICAL' && target.stage !== 'STAGE2' ? '<p class="small text-muted">Αναφορά τεχνικής υποστήριξης: ' + escape(issue.reference) + '</p>' : '') + '</article>').join('') +
+            (target.stage !== 'STAGE4' && target.payload.lifecycle_projection?.history_pending ? '<p><strong>Ιστορική προειδοποίηση:</strong> Οι παλιοί όροι δεν έχουν επαληθευτεί. Η προειδοποίηση δεν απαιτεί νέα δήλωση των ημερών. Τα αναλυτικά διαγνωστικά διατηρούνται στις «Οδηγίες» ανάγνωσης.</p>' : '') +
             '<p class="small text-muted mb-0">Η προβολή και η μετάβαση στις εκκρεμότητες δεν αλλάζουν ούτε αποθηκεύουν στοιχεία.</p></section>';
     }
     function stageHtml(stage, target, index, count) {
-        return '<p class="review-guidance-intro">' + escape(introductions[stage] || '') + '</p>' +
-            (count ? '<div class="review-guidance-navigation" aria-label="Εντοπισμός εκκρεμοτήτων"><span role="status">Εκκρεμότητα ' + (index + 1) + ' από ' + count + '</span>' +
+        const intro = stage === 'STAGE4' ? '' : '<p class="review-guidance-intro">' + escape(introductions[stage] || '') + '</p>';
+        return intro +
+            ((count > 1 || (count === 1 && stage !== 'STAGE2')) ? '<div class="review-guidance-navigation" aria-label="Εντοπισμός εκκρεμοτήτων"><span role="status">Εκκρεμότητα ' + (index + 1) + ' από ' + count + '</span>' +
                 '<button type="button" class="btn btn-sm employment-review-action-btn employment-review-action-primary" data-guidance-move="first">Πρώτη εκκρεμότητα</button>' +
                 '<button type="button" class="btn btn-sm employment-review-action-btn employment-review-action-secondary" data-guidance-move="previous"' + (index <= 0 ? ' disabled' : '') + '>Προηγούμενη</button>' +
                 '<button type="button" class="btn btn-sm employment-review-action-btn employment-review-action-primary" data-guidance-move="next"' + (index >= count - 1 ? ' disabled' : '') + '>Επόμενη εκκρεμότητα</button>' +
-                '<button type="button" class="btn btn-sm employment-review-action-btn employment-review-action-secondary" data-guidance-move="locate">Εντοπισμός ημέρας / εβδομάδας</button></div>' : '');
+                '<button type="button" class="btn btn-sm employment-review-action-btn employment-review-action-secondary" data-guidance-move="locate">Εντοπισμός ημέρας / εβδομάδας</button></div>' : '') +
+            (stage === 'STAGE4' && target ? detailHtml(target) + '<p data-stage4-locate-feedback role="status" class="small mb-0"></p>' : '');
     }
-    function failureHtml(item = {}, { readOnly = false } = {}) {
+    function failureHtml(item = {}, { readOnly = false, showReference = true } = {}) {
         const codes = [...new Set([item.code || 'UNKNOWN', ...(item.blocking_reasons || [])])];
         const descriptions = codes.map(guidance.describe);
         return descriptions.map(entry => '<p>' + escape(entry.message) + ' ' + escape(entry.why) + '</p>').join('') +
             '<ol>' + [...new Set(descriptions.flatMap(entry => entry.steps))].map(step => '<li>' + escape(step) + '</li>').join('') + '</ol>' +
             '<p>' + (readOnly ? 'Ο έλεγχος αυτός δεν αποθήκευσε επιχειρησιακές αλλαγές.' :
                 'Η συγκεκριμένη αλλαγή δεν επιβεβαιώθηκε. Ελέγξτε τη νέα κατάσταση πριν επαναλάβετε την ενέργεια.') + '</p>' +
-            '<small>Αναφορά τεχνικής υποστήριξης: ' + escape(guidance.reference(item.code)) + '</small>';
+            (showReference ? '<small>Αναφορά τεχνικής υποστήριξης: ' + escape(guidance.reference(item.code)) + '</small>' : '');
     }
-    return Object.freeze({ introductions, issues, targetIssues, unmatchedReadWarnings, targets, detailHtml, stageHtml, failureHtml });
+    return Object.freeze({ introductions, issues, targetIssues, unmatchedReadWarnings, targets,
+        stage4DeferredToNextPeriod, detailHtml, stageHtml, failureHtml });
 });

@@ -3,6 +3,7 @@ const A = require('./employeeHistoryAutomaticReconstructionApplyContract');
 const P = require('./employeeHistoryApprovedProposalContract');
 const F = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { extractEmployeeHistoryReferences } = require('./employeeHistoryReferenceDefinitionsService');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 const VERSIONS = Object.freeze(['employment-period-frozen:v1', 'employment-period-frozen:v2', 'employment-period-frozen:v3']);
 const keys = new Set(['snapshot_schema_version', 'source_calculation_version', 'scope', 'employees',
     'weekly_calculation_context', 'daily_results', 'payroll_results', 'deviations', 'canonical_decisions',
@@ -49,8 +50,15 @@ function verifyStoredFrozenProvenance(doc, scope, historyId) {
         if (rows.some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
             Object.keys(row).some(key => !known.has(key)))) fail('UNKNOWN_FROZEN_RESULT_SHAPE');
     };
-    assertRows(snapshot.daily_results, F.DAILY_FIELDS);
-    assertRows(snapshot.employees, [...F.EMPLOYEE_FIELDS, ...temporalFields]);
+    const loanDays = snapshot.daily_results.filter(isReceivedLoan);
+    assertRows(snapshot.daily_results.filter(row => !isReceivedLoan(row)), F.DAILY_FIELDS);
+    if (loanDays.length) assertRows(loanDays, [
+        ...require('./employmentLoanResultContract').LOAN_RESULT_FIELDS,
+        '_id', 'kodikos', 'ypokatasthma', 'hmeromhnia', 'employee_id', 'is_locked', 'ergani_pipeline'
+    ]);
+    const recipientCodes = new Set(loanDays.map(row => row.kodikos));
+    assertRows(snapshot.employees.filter(row => !recipientCodes.has(row?.kodikos)), [...F.EMPLOYEE_FIELDS, ...temporalFields]);
+    assertRows(snapshot.employees.filter(row => recipientCodes.has(row?.kodikos)), ['_id', ...F.EMPLOYEE_FIELDS, ...temporalFields]);
     assertRows(snapshot.payroll_results, F.PAYROLL_FIELDS);
     if (snapshot.snapshot_schema_version !== VERSIONS[0] && (!snapshot.weekly_calculation_context ||
         !Array.isArray(snapshot.weekly_calculation_context.rows) || !Array.isArray(snapshot.weekly_calculation_context.profile_history)))

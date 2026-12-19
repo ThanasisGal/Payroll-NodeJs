@@ -44,7 +44,7 @@ async function generateWTOXML(companyData, ypokatasthmataData, prodhlomenaRows, 
                 throw error;
             }
             const eligibleSource = filterEligibleApologistikosSource({ rows: validRows,
-                employees: options.employees });
+                employees: options.employees, loanIntervals: options.loanIntervals });
             canonicalRows = buildCanonicalApologistikosRows(eligibleSource);
         }
         const xmlData = options.projection || buildWtoDailySubmissionProjection({

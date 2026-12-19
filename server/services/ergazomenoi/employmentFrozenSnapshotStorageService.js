@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { BSON } = require('mongoose').mongo;
 const { isDeepStrictEqual } = require('node:util');
 const { dateKeyUtc, startOfWeekMondayUtc, endOfWeekSundayUtc } = require('../../utils/date/mondaySundayWeek');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 const { hashCanonical, assertFrozenSnapshotSize, frozenRowOrder } = require('./apasxoliseisPeriodFrozenSnapshotService');
 
 const COLLECTION = 'Apasxoliseis_Period_Frozen_Snapshot_Parts';
@@ -53,7 +54,7 @@ function extractSections(snapshot) {
         return value;
     }
     const structure = template(snapshot, '');
-    const daily = sections.get(MONTH_DAYS);
+    const daily = sections.get(MONTH_DAYS).filter(row => !isReceivedLoan(row));
     const weekly = sections.get(WEEK_DAYS);
     const weekById = new Map(weekly.map(row => [String(row._id), row]));
     const canShareDays = weekly.length === weekById.size && daily.every(row => row._id &&
@@ -96,7 +97,7 @@ function describe(part) {
         bytes: BSON.calculateObjectSize(part), sha256: digest(part) };
 }
 
-async function stageEmploymentFrozenSnapshot({ connection, scope, requestId, reason, snapshot, onPart = null }) {
+async function stageEmploymentFrozenSnapshot({ connection, scope, requestId, reason, snapshot, onPart = null, session = null }) {
     const exactSha256 = hashCanonical(snapshot);
     const id = storageId(scope, requestId, reason, exactSha256);
     const { structure, sections, sharedDays } = extractSections(snapshot);
@@ -106,9 +107,9 @@ async function stageEmploymentFrozenSnapshot({ connection, scope, requestId, rea
     for (const part of makeParts(id, sections)) {
         const expected = describe(part);
         if (expected.bytes >= MAX_PART_BYTES) throw integrityError();
-        try { await collection.insertOne(part, { writeConcern: { w: 'majority' } }); }
+        try { await collection.insertOne(part, session ? { session } : { writeConcern: { w: 'majority' } }); }
         catch (error) {
-            if (error.code !== 11000) throw error;
+            if (session || error.code !== 11000) throw error;
             const previous = await collection.findOne({ _id: part._id });
             if (!previous || !isDeepStrictEqual(describe(previous), expected)) throw integrityError();
         }
@@ -130,7 +131,7 @@ async function stageEmploymentFrozenSnapshot({ connection, scope, requestId, rea
         const people = new Map(snapshot.employees.map(employee => [String(employee.kodikos), employee]));
         const affected = new Map();
         for (const row of snapshot.daily_results) {
-            if (dateKeyUtc(row.hmeromhnia) < monday) continue;
+            if (isReceivedLoan(row) || dateKeyUtc(row.hmeromhnia) < monday) continue;
             const code = String(row.kodikos);
             const employeeId = people.get(code)?._id || row.effective_profile_resolved?.profile_employee_id;
             affected.set(code, { kodikos: code, ...(employeeId ? { employee_id: String(employeeId) } : {}) });
@@ -218,7 +219,75 @@ async function readFrozenDailySlice(connection, record, { session = null, from, 
     return rows;
 }
 
-async function readFrozenReviewGroup(connection, record, { from, through, kodikos, selectGroup, session = null }) {
+async function readFrozenPayrollEvidence(connection, record, { from, through, kodikos }) {
+    const manifest = await assertPublishedPartInventory(connection, record);
+    const codes = new Set([kodikos]);
+    const daily_results = [], weekly_time_settlements = [];
+    for await (const part of readSelectedParts(connection, manifest, item =>
+        item.section === 'weekly_time_settlements' ||
+        item.section === MONTH_DAYS && partContainsCode(manifest, item, codes))) {
+        if (part.section === MONTH_DAYS) {
+            daily_results.push(...part.rows.filter(row => String(row.kodikos) === kodikos &&
+                dateKeyUtc(row.hmeromhnia) >= from && dateKeyUtc(row.hmeromhnia) <= through));
+        } else weekly_time_settlements.push(...part.rows.filter(row => row.employeeCode === kodikos));
+    }
+    return { daily_results, weekly_time_settlements };
+}
+
+// Verify the published inventory for all requested envelopes together and
+// fetch only daily parts that can contain a selected employee.
+async function readFrozenDailySlices(connection, requests, session = null) {
+    const slices = new Map(), failures = new Map(), inventories = new Map(), expected = new Map();
+    for (const request of requests) {
+        const { document, employeeCodes } = request;
+        const id = String(document._id);
+        try {
+            const manifest = verifiedManifest(document);
+            inventories.set(id, { manifest, ids: [] });
+            for (const part of manifest.parts) {
+                if (part.section === MONTH_DAYS && partContainsCode(manifest, part, employeeCodes))
+                    expected.set(part.id, { id, part, request });
+            }
+            slices.set(id, []);
+        } catch (error) { failures.set(id, error); }
+    }
+    if (!inventories.size) return { slices, failures };
+    const storage = connection.collection(COLLECTION);
+    const keys = await storage.find({ $or: [...inventories.keys()].map(id =>
+        ({ _id: { $gte: `${id}:`, $lt: `${id};` } })) }, { session, projection: { _id: 1 } }).sort({ _id: 1 }).toArray();
+    for (const { _id } of keys) inventories.get(_id.split(':')[0])?.ids.push(_id);
+    for (const [id, { manifest, ids }] of inventories) {
+        if (ids.length !== manifest.parts.length || ids.some((key, index) => key !== manifest.parts[index].id))
+            failures.set(id, integrityError());
+    }
+    if (expected.size) {
+        const cursor = storage.find({ _id: { $in: [...expected.keys()] } }, { session, batchSize: 1 });
+        for await (const part of cursor) {
+            const match = expected.get(part._id);
+            if (!match) throw integrityError();
+            expected.delete(part._id);
+            if (failures.has(match.id)) continue;
+            const directory = inventories.get(match.id).manifest.reviewDirectory?.[part._id];
+            if (!Array.isArray(part.rows) || !isDeepStrictEqual(describe(part), match.part) ||
+                directory && !isDeepStrictEqual(reviewPartDirectory(part), directory)) {
+                failures.set(match.id, integrityError());
+                continue;
+            }
+            const { from, through, employeeCodes } = match.request;
+            for (const row of part.rows) {
+                const date = dateKeyUtc(row.hmeromhnia);
+                if (date && date >= from && date <= through && employeeCodes.has(String(row.kodikos)))
+                    slices.get(match.id).push(row);
+            }
+        }
+        for (const { id } of expected.values()) failures.set(id, integrityError());
+    }
+    for (const id of failures.keys()) slices.delete(id);
+    return { slices, failures };
+}
+
+async function readFrozenReviewGroup(connection, record, { from, through, kodikos, selectGroup, session = null,
+    includeLoanEvidence = false, supplementalCodes = [] }) {
     const manifest = await assertPublishedPartInventory(connection, record, session);
     const inScope = row => (!kodikos || reviewCode(row) === kodikos) &&
         dateKeyUtc(row.hmeromhnia) >= from && dateKeyUtc(row.hmeromhnia) <= through;
@@ -239,15 +308,19 @@ async function readFrozenReviewGroup(connection, record, { from, through, kodiko
             for (const row of part.rows) if (inScope(row) && reviewCode(row)) identities.add(reviewCode(row));
         }
     }
-    const group = selectGroup([...identities].map(code => [code]));
+    const group = selectGroup([...new Set([...identities, ...supplementalCodes])].map(code => [code]));
     const codes = new Set(group.codes);
-    const sections = new Map([...reviewSections].map(section => [section, []]));
+    const loanSections = ['weekly_calculation_context.calendar_facts',
+        'weekly_calculation_context.applied_transfer_protection.executions', 'policy_context.rules', 'payroll_phase_facts'];
+    const sections = new Map([...reviewSections, ...(includeLoanEvidence ? loanSections : [])].map(section => [section, []]));
     const weekFrom = dateKeyUtc(startOfWeekMondayUtc(from));
     const weekEnd = dateKeyUtc(endOfWeekSundayUtc(through));
     for await (const part of readSelectedParts(connection, manifest,
-        part => codes.size && reviewSections.has(part.section) && partContainsCode(manifest, part, codes), session)) {
+        part => codes.size && sections.has(part.section) && (!reviewSections.has(part.section) &&
+            part.section !== 'payroll_phase_facts' || partContainsCode(manifest, part, codes)), session)) {
         for (const row of part.rows) {
-            if (!codes.has(reviewCode(row))) continue;
+            if ((reviewSections.has(part.section) || part.section === 'payroll_phase_facts') &&
+                !codes.has(reviewCode(row))) continue;
             if (part.section === MONTH_DAYS || part.section === WEEK_DAYS) {
                 const date = dateKeyUtc(row.hmeromhnia);
                 if (date < weekFrom || date > weekEnd) continue;
@@ -258,10 +331,18 @@ async function readFrozenReviewGroup(connection, record, { from, through, kodiko
     const monthly = sections.get(MONTH_DAYS);
     const weekly = sections.get(WEEK_DAYS);
     const daily = monthly.filter(inScope);
-    if (new Set(daily.map(reviewCode)).size !== codes.size) throw integrityError();
+    if (new Set([...daily.map(reviewCode), ...supplementalCodes.filter(code => codes.has(code))]).size !== codes.size)
+        throw integrityError();
+    const weeklyContext = manifest.structure.weekly_calculation_context;
+    const policy = manifest.structure.policy_context;
     return { group, baselineRows: monthly, snapshot: { ...manifest.structure, employees: sections.get('employees'), daily_results: daily,
-        weekly_calculation_context: { ...manifest.structure.weekly_calculation_context,
-            rows: manifest.sharedDays ? [...monthly, ...weekly].sort(frozenRowOrder) : weekly,
+        ...(includeLoanEvidence && { payroll_phase_facts: sections.get('payroll_phase_facts'),
+            policy_context: { ...policy, rules: sections.get('policy_context.rules') } }),
+        weekly_calculation_context: { ...weeklyContext,
+            ...(includeLoanEvidence && { calendar_facts: sections.get('weekly_calculation_context.calendar_facts'),
+                applied_transfer_protection: { ...weeklyContext?.applied_transfer_protection,
+                    executions: sections.get('weekly_calculation_context.applied_transfer_protection.executions') } }),
+            rows: manifest.sharedDays ? [...monthly.filter(row => !isReceivedLoan(row)), ...weekly].sort(frozenRowOrder) : weekly,
             profile_history: sections.get('weekly_calculation_context.profile_history') },
         deviations: sections.get('deviations'), payroll_results: sections.get('payroll_results'),
         canonical_decisions: sections.get('canonical_decisions'), applied_repo_transfers: sections.get('applied_repo_transfers') } };
@@ -272,7 +353,8 @@ async function materializeEmploymentFrozenSnapshot(connection, record, session) 
     const sections = await readVerifiedSections(connection, record, { session });
     const { structure, sharedDays, dailyRows, weeklyRows, exactSha256 } = record.storage_manifest;
     if (sharedDays) {
-        sections.set(WEEK_DAYS, [...sections.get(WEEK_DAYS), ...sections.get(MONTH_DAYS)].sort(frozenRowOrder));
+        sections.set(WEEK_DAYS, [...sections.get(WEEK_DAYS),
+            ...sections.get(MONTH_DAYS).filter(row => !isReceivedLoan(row))].sort(frozenRowOrder));
     }
     function fill(value, path) {
         if (Array.isArray(value)) return sections.get(path);
@@ -287,4 +369,4 @@ async function materializeEmploymentFrozenSnapshot(connection, record, session) 
 }
 
 module.exports = { COLLECTION, stageEmploymentFrozenSnapshot, readVerifiedSections, assertPublishedPartInventory,
-    readFrozenDailySlice, readFrozenReviewGroup, materializeEmploymentFrozenSnapshot };
+    readFrozenDailySlice, readFrozenDailySlices, readFrozenReviewGroup, readFrozenPayrollEvidence, materializeEmploymentFrozenSnapshot };

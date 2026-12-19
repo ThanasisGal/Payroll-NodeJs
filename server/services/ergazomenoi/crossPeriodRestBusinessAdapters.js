@@ -28,12 +28,14 @@ function createCrossPeriodRestBusinessAdapters({ models, loadStage3Context, writ
   const s = validateApplySession(actorSession);
   if (s.team !== plan.scope.team || s.company_kod !== plan.scope.company_kod || s.created_by_user_id !== plan.actor.id || s.created_by_user_role !== plan.actor.role) return false;
   const privilege = await query(models.privileges, { userId: s.created_by_user_id, form: 'ElegxosApasxolhseonPeriodoy' }, session);
-  let employeesValid = true;
-  for (const employeeId of new Set(plan.bulkItems ? plan.bulkItems.map(item => item.employee_id) : [plan.employeeId])) {
-   const employee = await query(models.employee, { _id: employeeId, team: s.team, company_kod: s.company_kod, ypokatasthma: plan.scope.ypokatasthma }, session);
-   if (!employee) employeesValid = false;
-  }
-  return employeesValid && (privilege?.privileges?.admin === true || privilege?.privileges?.read === true);
+  if (privilege?.privileges?.admin !== true && privilege?.privileges?.read !== true) return false;
+  const scope = { team: s.team, company_kod: s.company_kod, ypokatasthma: plan.scope.ypokatasthma };
+  if (!plan.bulkItems) return !!await query(models.employee, { ...scope, _id: plan.employeeId }, session);
+  const ids = new Set(plan.bulkItems.map(item => item.employee_id));
+  const employees = await models.employee.find({ ...scope, _id: mongoose.trusted({ $in: [...ids] }) })
+   .select('_id').session(session).lean();
+  const found = new Set(employees.map(employee => String(employee._id)));
+  return [...ids].every(id => found.has(id));
  }
  async function affected({ scope, dates, session, diagnoseBaseline = true }) {
   const controls = await models.period.find(scope).session(session).lean(), result = [];
@@ -83,7 +85,7 @@ function createCrossPeriodRestBusinessAdapters({ models, loadStage3Context, writ
   }
  }
  const snapshot = p => [key(p.scope), p.version, p.fingerprints, p.historicalFingerprints, p.reconstructed, p.current];
- async function prepareApproval({ input, actorSession }) {
+ async function prepareApproval({ input, actorSession, prepareItems = false }) {
   if (!input || input.confirmed !== true || typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 2000 ||
       !['CLASSIFY', 'UNDO', 'TRANSFER'].includes(input.action) || !/^[A-Za-z0-9][A-Za-z0-9:._-]{7,99}$/.test(input.request_id || '')) fail('INVALID_APPROVED_PLAN');
   const s = validateApplySession(actorSession), actor = { id: s.created_by_user_id, role: s.created_by_user_role, authorization: 'ElegxosApasxolhseonPeriodoy' };
@@ -92,18 +94,17 @@ function createCrossPeriodRestBusinessAdapters({ models, loadStage3Context, writ
    let plan;
    if (input.action === 'CLASSIFY' && Array.isArray(input.items)) {
     const bulk = require('./apasxoliseisWeeklyHrWorkflowStage3BulkApplyService');
-    const contexts = new Map();
     const command = { ypokatasthma: input.ypokatasthma, period_start: input.period_start,
      period_end: input.period_end, final_classification: input.final_classification || 'REST_REPO', leave_category: input.leave_category || '', items: input.items, ...(input.correction === true ? {correction:true} : {}) };
     const preview = await require('./apasxoliseisWeeklyHrStage3BulkPreviewService').buildWeeklyHrStage3BulkPreview({
-     command, requestScope: { team: s.team, company_kod: s.company_kod }, loadConcurrency: 1,
-     loadAuthoritativeContext: async item => {
-      const context = await loadStage3Context({ input: { ...item, ypokatasthma: input.ypokatasthma,
-       period_start: input.period_start, period_end: input.period_end, final_classification: item.final_classification || command.final_classification, leave_category:item.final_classification ? item.leave_category : command.leave_category, ...(command.correction === true ? {correction:true} : {}) }, actorSession, session });
-      contexts.set(item.row_id, context); return context;
-     } });
+     command, requestScope: { team: s.team, company_kod: s.company_kod }, loadConcurrency: 1, prepareItems,
+     loadAuthoritativeContext: item => loadStage3Context({ input: { ...item, ypokatasthma: input.ypokatasthma,
+       period_start: input.period_start, period_end: input.period_end, final_classification: item.final_classification || command.final_classification, leave_category:item.final_classification ? item.leave_category : command.leave_category, ...(command.correction === true ? {correction:true} : {}) }, actorSession, session }) });
     if (!preview.can_apply || preview.items.some(item => item.outcome !== 'APPLY')) fail('STAGE3_BULK_VALIDATION_FAILED');
-    const bulkCommand = { ...command, bulk_request_id: input.request_id, reason_or_notes: base.reason,
+    const items = prepareItems ? command.items.map((item, index) => ({ ...item,
+     expected_input_fingerprint: preview.items[index].expected_input_fingerprint,
+     expected_stage3_version: preview.items[index].expected_stage3_version })) : command.items;
+    const bulkCommand = { ...command, items, bulk_request_id: input.request_id, reason_or_notes: base.reason,
      expected_preview_fingerprint: preview.preview_fingerprint };
     const normalized = bulk.normalizeStage3BulkApplyCommand(bulkCommand), first = normalized.items[0];
     plan = { ...base, scope: { team: s.team, company_kod: s.company_kod, ypokatasthma: normalized.ypokatasthma },

@@ -101,7 +101,9 @@ const sandbox = {
     pruneWeeklyHrStage3BulkSelection: () => {},
     renderWeeklyHrStage3BulkToolbar: () => '<div class="weekly-hr-stage3-bulk-toolbar"></div>',
     document: { getElementById: () => sandbox.container },
-    container: { innerHTML: '', querySelectorAll: () => [] },
+    container: { innerHTML: '', querySelectorAll: () => [], insertAdjacentHTML(position, html) {
+        this.innerHTML = html + this.innerHTML;
+    } },
     window: {}, canRecordCanonicalEmploymentDecision: () => false,
     currentEmploymentPeriodControl: {},
     employmentReviewSwal: options => { sandbox.container.innerHTML += options.html; return Promise.resolve({ isConfirmed: false }); }
@@ -175,8 +177,8 @@ assert.match(sandbox.container.innerHTML, /1 προς απόφαση/);
 assert.match(sandbox.container.innerHTML, /08:00–16:00 \/ 8,00 ώρες/);
 assert.match(sandbox.container.innerHTML, /Πραγματική εργασία \/ κάρτες/);
 assert.match(sandbox.container.innerHTML, /Καθεστώς ημέρας/);
-assert.equal((sandbox.container.innerHTML.match(/<th>/g) || []).length, 15,
-    'διατηρούνται οι οκτώ στήλες αποφάσεων, η επιλογή και οι έξι στήλες πλαισίου');
+assert.equal((sandbox.container.innerHTML.match(/<th>/g) || []).length, 16,
+    'οι επτά στήλες πλαισίου διακρίνουν κάρτες και πραγματική εργασία');
 assert.match(sandbox.container.innerHTML, /stage3-decisions-table-wrapper/);
 assert.match(sandbox.container.innerHTML, /stage3-col-reason/);
 assert.match(sandbox.container.innerHTML, /stage3-decision-reason/);
@@ -271,8 +273,7 @@ assert.match(source, /Απόκρυψη όλης της εβδομάδας/);
 
 sandbox.currentCanonicalLifecyclePayloads.length = 0;
 sandbox.helpers.renderWeeklyHrStage3({ stages: { STAGE3: { pending_items: mayItems } } });
-assert.match(sandbox.container.innerHTML, /Δεν είναι διαθέσιμο το πλήρες εβδομαδιαίο πλαίσιο\./);
-assert.doesNotMatch(sandbox.container.innerHTML, /stage3-week-context-toggle/);
+assert.match(sandbox.container.innerHTML, /stage3-week-context-toggle/);
 assert.doesNotMatch(sandbox.container.innerHTML, /weekly-hr-stage3-table/);
 
 const renderSection = source.slice(source.indexOf('function renderWeeklyHrStage3'),
@@ -331,7 +332,10 @@ async function verifyStage3PreviewContract() {
             return '<div>preview</div>';
         },
         employmentReviewSwal: async (options) => { previewCalls.push(options); return { isConfirmed: false }; },
-        submitWeeklyHrStage3Decision: async () => { submitCalls += 1; }
+        submitWeeklyHrStage3Decision: async (item) => {
+            assert.equal(item, previewItem);
+            submitCalls += 1;
+        }
     };
     vm.runInNewContext(`${extractFunction('crossPeriodRestWorkflowEnabled')};
         ${extractFunction('previewWeeklyHrStage3Decision')};
@@ -378,21 +382,30 @@ async function verifyStage3PreviewContract() {
 
     let request = null;
     let fetchCount = 0;
-    const submitButton = { disabled: false };
+    let refreshes = 0;
+    const notices = [];
     const submitSandbox = {
-        findStage3PendingItem: () => previewItem,
-        document: { querySelector: () => ({ querySelector: () => submitButton }) },
-        CSS: { escape: String }, csrfToken: 'csrf', crypto: { randomUUID: () => 'uuid' },
+        document: { querySelector: () => null },
+        loadedEmploymentReviewFilters: 'synthetic-current-search',
+        employmentReviewFilterKey: () => 'synthetic-current-search',
+        employmentReviewSearchLoading: false,
+        csrfToken: 'csrf', crypto: { randomUUID: () => 'uuid' },
+        showEmploymentReviewProcessing: () => () => {},
         fetch: async (url, options) => { fetchCount += 1; request = { url, options };
-            return { ok: true, json: async () => ({ success: true }) }; },
-        loadResults: async () => {}, focusWeeklyHrStage1StaleAfterStage3Save: () => 0,
-        employmentReviewSwal: async () => {}
+            return { ok: true, json: async () => ({ success: true, resolved: true }) }; },
+        loadResults: async () => { refreshes += 1; return true; },
+        focusWeeklyHrStage1StaleAfterStage3Save: () => 0,
+        employmentReviewSwal: async (notice) => { notices.push(notice); }
     };
-    vm.runInNewContext(`${extractFunction('submitWeeklyHrStage3Decision')};
+    vm.runInNewContext(`${extractFunction('employmentReviewResultsMatchFilters')};
+        ${extractFunction('fetchEmploymentReviewWrite')};
+        ${extractFunction('submitWeeklyHrStage3Decision')};
         this.submit = submitWeeklyHrStage3Decision;`, submitSandbox);
-    await submitSandbox.submit(previewItem.row_id, { selection: 'LEAVE',
-        leaveCategory: 'KANONIKH', reasonOrNotes: '<σημείωση>' });
-    assert.equal(fetchCount, 1, 'η επιβεβαίωση εκτελεί ακριβώς μία υπάρχουσα υποβολή');
+    const decision = { selection: 'LEAVE', leaveCategory: 'KANONIKH', reasonOrNotes: '<σημείωση>' };
+    await submitSandbox.submit(previewItem, decision);
+    assert.equal(fetchCount, 1, 'η επιβεβαίωση υποβάλλει την απόφαση ακόμη και μετά την αφαίρεση της γραμμής');
+    assert.equal(refreshes, 1);
+    assert.equal(notices.at(-1).icon, 'success');
     assert.equal(request.url,
         '/api/prodhlomena-oraria/review/weekly-hr-workflow/stage3/resolve-day');
     assert.equal(request.options.method, 'POST');
@@ -407,6 +420,20 @@ async function verifyStage3PreviewContract() {
     assert.equal(body.expected_input_fingerprint, 'f');
     assert.equal(body.expected_stage3_version, 0);
     assert.equal(body.request_id, 'stage3-ui:uuid');
+
+    submitSandbox.loadResults = async () => false;
+    await submitSandbox.submit(previewItem, decision);
+    assert.equal(notices.at(-1).icon, 'warning');
+    assert.match(notices.at(-1).title, /αποθηκεύτηκε/);
+    assert.match(notices.at(-1).text, /Η ανανέωση των σταδίων σταμάτησε/);
+
+    submitSandbox.loadResults = async () => { throw new Error('Η απόρριψη δεν πρέπει να ανανεώσει τα στάδια.'); };
+    submitSandbox.fetch = async () => ({ ok: false, json: async () => ({ success: false,
+        save_state: 'NOT_SAVED', code: 'STAGE3_INPUT_CHANGED', message: 'Τα στοιχεία της ημέρας άλλαξαν.' }) });
+    await submitSandbox.submit(previewItem, decision);
+    assert.equal(notices.at(-1).icon, 'error');
+    assert.match(notices.at(-1).title, /δεν αποθηκεύτηκε/);
+    assert.equal(notices.at(-1).text, 'Τα στοιχεία της ημέρας άλλαξαν.');
 }
 
 async function verifyStage3LeaveCategoriesWithoutStage1() {

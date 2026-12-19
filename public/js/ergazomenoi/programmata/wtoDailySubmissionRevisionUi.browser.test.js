@@ -218,13 +218,22 @@ test('Chromium: actual status menu and final rejection open exact read-only JSON
         team: scope.team, company: scope.company_kod, branch: scope.ypokatasthma, periodStart: scope.period_start, periodEnd: scope.period_end,
         payload: sourceSubmission.request_payload });
     let creates = 0, sends = 0, outbound = 0;
+    const finalRequests = [];
     try {
         const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
         page.setDefaultTimeout(10000);
         await page.route('**/*', route => { outbound++; return route.abort(); });
-        await page.exposeFunction('mockRequest', async (url, command) => {
-            if (url.endsWith('/final')) return { success: false, submission_outcome: 'REJECTED', source_submission_id: sourceSubmission._id,
+        await page.exposeFunction('mockRequest', async (url, command, options) => {
+            if (url.endsWith('/final')) {
+                assert.equal(options.method, 'POST');
+                assert.equal(options.headers['CSRF-Token'], 'synthetic');
+                assert.equal(command.ypokatasthma, scope.ypokatasthma);
+                assert.match(command.request_id, /^wtodailya-final-/);
+                assert.ok(command.reason.trim());
+                finalRequests.push(command);
+                return { success: false, submission_outcome: 'REJECTED', source_submission_id: sourceSubmission._id,
                 rejected_payload: sourceSubmission.request_payload, message: 'Απόρριψη συνθετικού ΕΡΓΑΝΗ' };
+            }
             if (url.endsWith('/current')) return { success: true, revision: null };
             if (url.endsWith('/preview')) return { success: true, preview: buildRevisionPreview({ scope, ...baseline, command,
                 session: { userId: 'synthetic-reviewer' }, sourceSubmission }) };
@@ -232,9 +241,15 @@ test('Chromium: actual status menu and final rejection open exact read-only JSON
                 return { success: true, message: 'Συνθετική αποθήκευση μόνο' }; }
             sends++; throw new Error('Forbidden send');
         });
-        const render = source.slice(source.indexOf('function syncEmploymentPeriodActionsVisibility'), source.indexOf('async function runHistoricalReconstruction')) + '\n' + source.slice(source.indexOf('function renderEmploymentReviewPendingNotice()'), source.indexOf('function compactStage1DateRange'));
+        const render = source.slice(source.indexOf('let employmentInterimPeriod = null;'), source.indexOf('async function loadEmploymentInterimIndicator')) + '\n' +
+        source.slice(source.indexOf('function syncEmploymentPeriodActionsVisibility'), source.indexOf('async function runHistoricalReconstruction')) + '\n' + source.slice(source.indexOf('function renderEmploymentReviewPendingNotice()'), source.indexOf('function compactStage1DateRange'));
         const ids = [...new Set([...render.matchAll(/getElementById\('([^']+)'\)/g)].map(match => match[1]))];
-        await page.setContent('<html><head></head><body>' + ids.map(id => `<div id="${id}" class="d-none"></div>`).join('') + '</body></html>');
+        const filters = { ypokatasthma: scope.ypokatasthma, apo_hmeromhnia: scope.period_start,
+            eos_hmeromhnia: scope.period_end, kodikos: '001', employmentEmployeeLimit: '200' };
+        const elements = [...new Set([...ids, ...Object.keys(filters)])].map(id => Object.hasOwn(filters, id)
+            ? `<input id="${id}" type="hidden" value="${filters[id]}">`
+            : `<div id="${id}" class="d-none"></div>`);
+        await page.setContent('<html><head></head><body>' + elements.join('') + '</body></html>');
         await page.addStyleTag({ content: fs.readFileSync(require.resolve('sweetalert2/dist/sweetalert2.css'), 'utf8') + read('public/css/main.css') });
         await page.addScriptTag({ path: require.resolve('sweetalert2/dist/sweetalert2.all.js') });
         await page.addScriptTag({ content: wrapper });
@@ -245,10 +260,32 @@ test('Chromium: actual status menu and final rejection open exact read-only JSON
         assert.equal(await page.locator('#employmentPeriodControlActions').evaluate(el => el.classList.contains('d-none')), false);
         await page.addScriptTag({ content: read('public/js/ergazomenoi/programmata/wtoDailySubmissionRevisionUi.js') });
         const final = source.slice(source.indexOf('async function submitFinalWTODayilyA()'), source.indexOf('async function loadEmploymentPeriodControl'));
-        await page.addScriptTag({ content: 'const csrfToken="synthetic"; const escapeHtml = value => String(value); function currentCorrectiveBranch(){return "0000";} function getActiveEmploymentReviewScope(){return {ypokatasthma:"0000"};}' + final });
-        await page.evaluate(() => { window.fetch = async (url, opts) => { const result = await window.mockRequest(url, JSON.parse(opts.body)); return { ok: result.success, json: async () => result }; }; window.finalFlow = submitFinalWTODayilyA(); });
+        const writeGuard = source.slice(source.indexOf('function employmentReviewFilterKey()'),
+            source.indexOf('const employmentPeriodModeLabels'));
+        await page.addScriptTag({ content: 'const csrfToken="synthetic"; const escapeHtml = value => String(value); ' +
+            'function currentCorrectiveBranch(){return employmentInterimBranch();} function getActiveEmploymentReviewScope(){return {ypokatasthma:employmentInterimBranch()};}' +
+            'let loadedEmploymentReviewFilters; const employmentReviewSearchLoading = false;' + writeGuard + final });
+        const fingerprint = await page.evaluate(() => {
+            loadedEmploymentReviewFilters = employmentReviewFilterKey();
+            window.fetch = async (url, options) => {
+                const result = await window.mockRequest(url, JSON.parse(options.body), { method: options.method, headers: options.headers });
+                return { ok: result.success, json: async () => result };
+            };
+            return loadedEmploymentReviewFilters;
+        });
+        assert.equal(fingerprint, Object.values(filters).join('|'));
+        const finalUrl = '/api/prodhlomena-oraria/review/period-control/submission/final';
+        const staleOptions = { method: 'POST', headers: { 'CSRF-Token': 'synthetic' },
+            body: JSON.stringify({ ypokatasthma: scope.ypokatasthma, reason: 'Συνθετικό', request_id: 'wtodailya-final-stale' }) };
+        await page.locator('#kodikos').evaluate(el => { el.value = '002'; });
+        await assert.rejects(page.evaluate(({ url, options }) => fetchEmploymentReviewWrite(url, options),
+            { url: finalUrl, options: staleOptions }), /αποτελέσματα αφορούν προηγούμενη αναζήτηση/);
+        assert.equal(finalRequests.length, 0);
+        await page.locator('#kodikos').evaluate((el, code) => { el.value = code; }, filters.kodikos);
+        await page.evaluate(() => { window.finalFlow = submitFinalWTODayilyA(); });
         await page.locator('.swal2-confirm').click();
         await page.getByRole('button', { name: 'Προβολή JSON και διόρθωση διαστημάτων' }).click();
+        assert.equal(finalRequests.length, 1);
         await page.locator('.wto-revision-json summary').click();
         assert.deepEqual(JSON.parse(await page.locator('.wto-revision-json pre').innerText()), sourceSubmission.request_payload);
         assert.equal(await page.locator('.wto-revision-json pre').getAttribute('contenteditable'), null);

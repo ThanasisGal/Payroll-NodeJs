@@ -76,7 +76,7 @@ function exportLifecycle(rows, lifecycleEmployee = employee) {
     return compile(`const lifecycleByWeek = new Map(); ${body}; return lifecycleByWeek;`, {
         ...common, req: request(), reviewWeekRows: new Map([[weekKey, rows]]),
         lifecycleByKodikos: new Map([['0099', lifecycleEmployee]]), ergByKodikos: new Map(),
-        workflowStateByWeek: new Map(), stage3AuditDatesByEmployeeWeek: new Map(),
+        workflowStateByWeek: new Map(), stage3AuditsByEmployeeWeek: new Map(),
         ownershipPeriod, companySettings: {}, companyPolicyRules: [], tolerateIncompleteLifecycle: true
     });
 }
@@ -89,7 +89,7 @@ async function preparedLifecycle(rows, lifecycleEmployee = employee) {
         ApasxoliseisWeeklyHrWorkflowAuditModel: readModel,
         ApasxoliseisCompanyPolicyRuleModel: readModel,
         CompaniesModel: { findOne: () => query({}) },
-        stage3AuditDecisionDatesByEmployeeWeek: () => new Map(),
+        stage3DecisionAuditsByEmployeeWeek: () => new Map(),
         weeklyHrStage2LifecycleProfileFromRow: () => profile
     });
     return (await build({ req: request(), policyContextRows: rows, ownershipPeriod,
@@ -112,7 +112,7 @@ async function bulkPayload(rows, lifecycle) {
         }),
         getReviewRowsForExport: async () => rows,
         ProdhlomenaOrariaAuditModel: { find: () => query([]) },
-        stage3AuditDecisionDatesByEmployeeWeek: () => new Map(),
+        stage3DecisionAuditsByEmployeeWeek: () => new Map(),
         validateApplySession() {}, getWeeklyRepoTransferApplyRuntimeState: async () => ({ enabled: false }),
         getWeeklyHrWorkflowIndexState: async () => ({ ready: true }),
         buildWeeklyRepoTransferAtomicInputForPreparedWeek,
@@ -343,15 +343,16 @@ test('daily review reads exclude before-hire and post-departure records before p
     const loaded = [...leaveRows(), { ...leaveRows()[0], hmeromhnia: '2026-07-06' },
         { ...leaveRows()[0], kodikos: 'missing-profile' }, { ...leaveRows()[0], hmeromhnia: 'invalid' }];
     const before = structuredClone(loaded);
-    const start = source.indexOf('    const loadedReviewRows = await ProdhlomenaOrariaModel.find(reviewFilter)');
-    const readBody = source.slice(start, source.indexOf(
-        '    const companySettings = await loadSuspiciousShortCompanySettings(', start));
+    const start = source.indexOf('    const [loadedReviewRows, receivedRows] = await Promise.all([');
+    const end = source.indexOf('    const companySettings = await loadSuspiciousShortCompanySettings(', start);
+    assert.ok(start >= 0 && end > start, 'Execute the actual review load and employment-date filter');
+    const readBody = source.slice(start, end);
     const read = compile(`return async () => {
         ${readBody}
         return rows;
     };`, { ...period, assertErganiResultsCurrent, req: request(), require: syntheticRequire,
-        dateKeyUtc: dates.dateKeyUtc, reviewFilter: {}, REVIEW_SELECT_FIELDS: '',
-        ProdhlomenaOrariaModel: { find: () => query(loaded) },
+        dateKeyUtc: dates.dateKeyUtc, reviewFilter: {}, loanFilter: null, REVIEW_SELECT_FIELDS: '',
+        ProdhlomenaOrariaModel: { find: () => query(structuredClone(loaded)) },
         lifecycleEmployees: [{ ...employee, ypokatasthma: '0000' }] });
     assert.deepEqual((await read()).map(row => [row.kodikos, row.hmeromhnia]),
         [['0099','2026-09-28'], ['missing-profile','2026-09-28'], ['0099','invalid']]);

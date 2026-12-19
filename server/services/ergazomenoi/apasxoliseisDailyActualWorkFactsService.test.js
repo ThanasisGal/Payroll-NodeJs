@@ -1,6 +1,6 @@
 const assert = require('assert');
 const {
-    resolveDailyActualWorkFacts
+    resolveDailyActualWorkFacts, resolveCertifiedHolidayCreditedSeconds
 } = require('./apasxoliseisDailyActualWorkFactsService');
 
 function facts(category, ores, cards, flags = {}) {
@@ -71,6 +71,19 @@ assert.strictEqual(facts('ΑΡΓΙΑ', 8, 0, { argia: true }).actualWorkHours, 0
 assert.strictEqual(facts('ΑΡΓΙΑ', 8, 0, { argia: true }).holidayCreditedHours, 8);
 assert.strictEqual(facts('ΑΡΓΙΑ', 8, 4, { argia: true }).holidayCreditedHours, 4);
 assert.strictEqual(facts('ΑΡΓΙΑ', 8, 0, { argia: true }).countsAsActualWorkDay, false);
+
+const noWorkV2 = { coverage: 'CERTIFIED', declaredSeconds: 28800, actualSeconds: 0 };
+const receivedCards = { ergani_pipeline: { cards_pending: false } };
+const holiday = { ...receivedCards, argia_apologistika: true };
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds({ ...receivedCards, kathgoria_ergasias: 'ΑΝ' }, noWorkV2), 0);
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds(holiday, noWorkV2), 28800);
+const workedHoliday = { ...holiday, cards_apo_ora_01: '09:00', cards_eos_ora_01: '13:00' };
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds(workedHoliday, { ...noWorkV2, actualSeconds: 14400 }), 14400);
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds(holiday, { ...noWorkV2, declaredSeconds: null }), null);
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds(holiday, { ...noWorkV2, coverage: 'UNKNOWN' }), null);
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds({ ...holiday, cards_apo_ora_01: '09:00' }, noWorkV2), null);
+assert.strictEqual(resolveCertifiedHolidayCreditedSeconds({ argia_apologistika: true }, noWorkV2), null);
+
 assert.deepStrictEqual(
     facts('ΑΣΘΕΝΕΙΑ', 0, 0, { astheneia: true }),
     expected({ category: 'ΑΣΘΕΝΕΙΑ', actualWorkHours: 0, leaveHours: 0, holidayCreditedHours: 0, sicknessHours: 0, countsAsActualWorkDay: false, reasons: [], warnings: [] })

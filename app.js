@@ -2,12 +2,26 @@
 const dotenv = require('dotenv');
 dotenv.config();
 
+const localDev5000 = process.env.NODE_ENV === 'development' &&
+    Number(process.env.PORT || 5000) === 5000 &&
+    ['localhost', '127.0.0.1', '::1'].includes(process.env.HOST);
+
+if (localDev5000) {
+    // Load the approved DEV defaults before any module captures its settings.
+    if (process.env.ALLOW_REPO_TRANSFER_APPLY === 'true') {
+        process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED ??= 'true';
+    }
+    process.env.PAYROLL_USAGE_CLEANUP_ENABLED ??= 'false';
+}
+
 const mongoose = require('mongoose');
 const {
     configureMongooseAutomaticSchemaOperations
 } = require('./server/config/automaticDbSchemaOperations');
 const automaticDbSchemaOperations = configureMongooseAutomaticSchemaOperations(mongoose);
 const employmentReviewPerformance = require('./server/utils/employmentReviewPerformance');
+const { approvedRepoTransferReassessmentEnabled } =
+    require('./server/services/ergazomenoi/apasxoliseisWeeklyRepoTransferApplyRuntimeGuardService');
 
 const node_env = process.env.NODE_ENV || 'development';
 
@@ -914,6 +928,12 @@ async function startServer() {
             logger.info(`📍 HTTP URL: http://${host}:${port}`);
             logger.info(`📍 Socket.io URL: ws://${host}:${port}/socket.io/`);
             logger.info(`🌍 Environment: ${node_env}`);
+            if (node_env === 'development')
+                logger.info(`Ελεγχόμενη εφαρμογή εγκεκριμένων μεταφορών ΡΕΠΟ: ${approvedRepoTransferReassessmentEnabled() ? 'ενεργή' : 'ανενεργή'}`);
+            if (localDev5000) {
+                const review = require('./server/controllers/ergazomenoi/erganhController');
+                logger.info(`DEV 5000 PID ${process.pid} · Στάδιο 3: μαζική αποθήκευση=${review.bulkRestBackendValidated}, διόρθωση=${review.stage3CorrectionBackendValidated}, επαναφορά=${review.stage3RestoreForDecisionBackendValidated} · καθαρισμός συνεδριών=${app.locals.usageCleanup.enabled}`);
+            }
             logger.info(`🔌 Socket.io: ENABLED`);
             logger.info('='.repeat(70) + '\n');
         });

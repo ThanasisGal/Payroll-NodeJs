@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const { dateKeyUtc, startOfWeekMondayUtc, endOfWeekSundayUtc, addDaysUtc } = require('../../utils/date/mondaySundayWeek');
 const { finalizedEmployeeFilter } = require('../../utils/ergazomenoi/finalizedEmployeeFilter');
 const { isDateWithinEmploymentReviewPeriod } = require('./apasxoliseisEmploymentPeriodScopeService');
+const { buildEmploymentCycles } = require('./employeeEmploymentCycleResolverService');
 const { readOperationalHistory } = require('./employeeHistoryOperationalReadService');
 const { buildHrSelectableLeaveCategoryQuery } = require('./apasxoliseisHrLeaveCategoryPolicyService');
 const { preloadBorrowedEmploymentProfileContexts, employeeKey } = require('./apasxoliseisBorrowedEmploymentProfileResolverService');
@@ -16,6 +17,7 @@ const CanonicalDecision = require('../../models/apasxoliseisWeeklyCanonicalDecis
 const TransferExecution = require('../../models/apasxoliseisWeeklyRepoTransferExecution');
 const { DECLARED_SCHEDULE_SOURCE_FIELDS } = require('./prodhlomenaOrariaSchedulePolicy');
 const { DIGITAL_CARD_FIELDS } = require('./prodhlomenaOrariaCardsPolicy');
+const { withoutReceivedLoans } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 
 const revision = 1;
 const extraDayFields = ('kathestos_apasxolhshs_hmeras hr_declared_leave adeia astheneia kathgoria_adeias ores_apoysias ' +
@@ -71,7 +73,7 @@ function sourceChangedError(uncertain = false) {
 }
 
 async function loadIncrementalScope({ scope, from, through, employeeCode, employeeCodes, loadFrozenContext,
-    session = null, monthly = false }) {
+    session = null, monthly = false, verifyMonthlyLoanCoverage = false }) {
     const { team, company_kod, ypokatasthma } = scope;
     const companyScope = { team, company_kod };
     const branch = { ...companyScope, ypokatasthma };
@@ -90,7 +92,7 @@ async function loadIncrementalScope({ scope, from, through, employeeCode, employ
         'poly_mikro_diastima_kartas_eos_lepta mikro_diastima_kartas_eos_lepta ' +
         'mikro_diastima_kartas_max_pososto_programmatos mikro_diastima_kartas_elaxistos_xronos_pou_leipei_apo_programma_se_lepta';
     const queries = [
-        () => read(ProdhlomenaOrariaModel.find({ ...employeeScope, hmeromhnia: mongoose.trusted({ ...dayRange }) })
+        () => read(ProdhlomenaOrariaModel.find(withoutReceivedLoans({ ...employeeScope, hmeromhnia: mongoose.trusted({ ...dayRange }) }))
             .select(dayProjection).sort({ kodikos: 1, hmeromhnia: 1, _id: 1 }), session),
         () => read(ErgazomenoiModel.find(finalizedEmployeeFilter(employeeScope)).sort(byId), session),
         () => read(CompaniesModel.findOne({ _id: company_kod, team }).select(companySelect), session),
@@ -112,6 +114,21 @@ async function loadIncrementalScope({ scope, from, through, employeeCode, employ
     else loaded.push(...await Promise.all(queries.map(query => query())));
     const [allRows, employees, company, rules, decisions, transfers, categories, holidayRows] = loaded;
     const employeesByCode = groupBy(employees, row => row.kodikos);
+    const loanCoverage = verifyMonthlyLoanCoverage ? await require('./employmentLoanTransferService')
+        .loadMonthlyLoanCoverage({ connection: ProdhlomenaOrariaModel.db, scope, session }) : null;
+    if (loanCoverage) {
+        const seen = new Set();
+        for (const row of [...allRows, ...loanCoverage]) {
+            const day = dateKeyUtc(row.hmeromhnia);
+            const key = JSON.stringify([row.kodikos, day]);
+            if (seen.has(key)) {
+                throw interimError('EMPLOYMENT_MONTH_DUPLICATE_DAY',
+                    `Ο μηνιαίος υπολογισμός σταμάτησε επειδή υπάρχουν διπλές εγγραφές για ${row.kodikos}, ${day}.`,
+                    'Ελέγξτε τις ημερήσιες εγγραφές της περιόδου.');
+            }
+            seen.add(key);
+        }
+    }
     const codes = [...employeesByCode.keys()];
     const borrowed = employees.some(employee => employee.afora_daneismo_ergazomenoy === true ||
         Boolean(employee.afm_daneizomenoy_ergodoth || employee.kodikos_ergazomenoy_alloy_ergodoth));
@@ -138,6 +155,29 @@ async function loadIncrementalScope({ scope, from, through, employeeCode, employ
     const groups = groupBy(rows, interimWeekKey);
     const frozenGroups = groupBy(frozenRows, interimWeekKey);
     const historyByCode = groupBy(history, row => row.kodikos);
+    const outsideDays = new Map();
+    const detachedWeeks = [];
+    if (verifyMonthlyLoanCoverage && leading) {
+        const sunday = dateKeyUtc(endOfWeekSundayUtc(from));
+        for (const [code, people] of employeesByCode) {
+            if (people.length !== 1) continue;
+            const cycles = buildEmploymentCycles({ currentEmployee: people[0], history: historyByCode.get(code) ?? [] });
+            if (!cycles.length) continue;
+            const days = [];
+            for (let date = dateKeyUtc(weekStart); date <= sunday; date = dateKeyUtc(addDaysUtc(date, 1))) {
+                if (!cycles.some(cycle => date >= cycle.hire_date && (!cycle.departure_date || date <= cycle.departure_date)))
+                    days.push(date);
+            }
+            if (days.length) outsideDays.set(code, days);
+            const priorDays = [];
+            for (let date = dateKeyUtc(weekStart); date < first; date = dateKeyUtc(addDaysUtc(date, 1))) {
+                if (!days.includes(date)) priorDays.push(date);
+            }
+            if (priorDays.length && days.filter(date => date >= first).length === Number(sunday.slice(8)) && people[0]._id) {
+                detachedWeeks.push({ kodikos: code, employeeId: String(people[0]._id), outside: days, priorDays, cycles });
+            }
+        }
+    }
     const decisionsByWeek = groupBy(decisions.filter(row => row.reuse_scope !== 'FUTURE_IDENTICAL'),
         row => `${row.employee_kodikos}|${dateKeyUtc(row.week_start)}`);
     const reusableDecisions = decisions.filter(row => row.reuse_scope === 'FUTURE_IDENTICAL');
@@ -187,18 +227,26 @@ async function loadIncrementalScope({ scope, from, through, employeeCode, employ
                 days.every(day => day.is_locked !== true && !day.ergani_pipeline?.interim_review &&
                     !day.ergani_pipeline?.interim_transfer), previous });
     }
-    const sourceRevision = interimFrozenRevision([...weeks].map(([key, week]) => [key, week.inputRevision]));
+    const sourceRevision = interimFrozenRevision([
+        ...[...weeks].map(([key, week]) => [key, week.inputRevision]),
+        ...(detachedWeeks.length ? [['detachedWeeks', detachedWeeks]] : [])
+    ]);
+    const loanRevision = loanCoverage?.length ? [interimFrozenRevision(loanCoverage.sort((a, b) =>
+        String(a._id).localeCompare(String(b._id))))] : [];
     const monthlyRevision = monthly && interimFrozenRevision([shared, [...personEvidence], rules, holidays, [...borrowingCalendar],
         rows.map(row => [String(row._id), row.kodikos, dateKeyUtc(row.hmeromhnia),
             ...DECLARED_SCHEDULE_SOURCE_FIELDS.filter(field => field !== 'argia' && field !== 'perigrafh_argias')
-                .map(field => row[field]), ...DIGITAL_CARD_FIELDS.map(field => row[field]), row.ergani_pipeline?.cards_pending])]);
-    return { rows, weeks, frozenRows, sourceRevision, monthlyRevision, collectiveHolidays, employees };
+                .map(field => row[field]), ...DIGITAL_CARD_FIELDS.map(field => row[field]), row.ergani_pipeline?.cards_pending]),
+        ...loanRevision, ...(detachedWeeks.length ? [detachedWeeks] : [])]);
+    return { rows, weeks, frozenRows, sourceRevision, monthlyRevision, collectiveHolidays, employees, loanCoverage,
+        outsideDays, detachedWeeks };
 }
 
 function assertMonthlyCoverage(scope, inputs) {
-    const datesByCode = groupBy(inputs.rows, row => row.kodikos);
+    const datesByCode = groupBy([...inputs.rows, ...(inputs.loanCoverage || [])], row => row.kodikos);
     for (const employee of inputs.employees) {
-        const dates = new Set((datesByCode.get(employee.kodikos) || []).map(row => dateKeyUtc(row.hmeromhnia)));
+        const dates = new Set((datesByCode.get(employee.kodikos) || []).filter(row =>
+            !row.employee_id || String(employee._id) === row.employee_id).map(row => dateKeyUtc(row.hmeromhnia)));
         for (let date = scope.period_start; date <= scope.period_end; date = addDaysUtc(date, 1)) {
             if (isDateWithinEmploymentReviewPeriod(date, employee) && !dates.has(dateKeyUtc(date))) {
                 throw interimError('EMPLOYMENT_MONTH_COVERAGE_INCOMPLETE',

@@ -163,13 +163,18 @@ test('employment dates stay blank and locked in Chromium and reject forged write
     await blankDays('0033', '2026-09-14', ['2026-09-16','2026-09-17'], ['2026-09-14','2026-09-18']);
     const stage3 = await page.evaluate(() => {
         const payload = [...weeklyHrStage1Payloads.values()].find(p => p.scope.week_start === '2026-09-14');
-        const html = renderStage3WeekRow({ payload }, '2026-09-16', new Map(), {});
-        const body = document.createElement('tbody'); body.innerHTML = html;
-        return { cells: [...body.querySelectorAll('td')].map(cell => cell.textContent),
-            empty: body.querySelectorAll('.employment-review-outside-employment:empty').length };
+        if (!payload) throw new Error('Missing Stage 1 evidence for the selected week');
+        const render = pending => {
+            const body = document.createElement('tbody');
+            body.innerHTML = renderStage3WeekRow([payload], '2026-09-16', pending);
+            return { cells: [...body.querySelectorAll('td')].map(cell => cell.textContent),
+                empty: body.querySelectorAll('.employment-review-outside-employment:empty').length,
+                controls: body.querySelectorAll('button, input, select').length };
+        };
+        return { readOnly: render(null), editable: render(new Map()) };
     });
-    assert.deepEqual(stage3.cells, ['16/09/2026', 'ΤΕΤ', '', '', '', '']);
-    assert.equal(stage3.empty, 4);
+    assert.deepEqual(stage3.readOnly, { cells: ['16/09/2026', 'ΤΕΤ', '', '', '', ''], empty: 4, controls: 0 });
+    assert.deepEqual(stage3.editable, { cells: ['16/09/2026', 'ΤΕΤ', '', '', '', '', ''], empty: 5, controls: 0 });
     for (const [code, dates] of [['0032',['2026-09-01','2026-09-29','2026-09-30']], ['0033',['2026-09-16','2026-09-17']]]) {
         for (const date of dates) {
             const row = await data.D.findOne({ company_kod: String(data.company), kodikos: code, hmeromhnia: new Date(date) }).lean();

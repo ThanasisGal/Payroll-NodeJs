@@ -7,11 +7,12 @@ const { getEffectiveTermsApo, getEffectiveTermsEos, resolveEmploymentTypeValue,
 const { resolveEmploymentCycleForDate, STATUS } = require('./employeeEmploymentCycleResolverService');
 
 function termsError(code, reason) {
-    const error = new Error(`Η προεπισκόπηση της κανονικής άδειας σταμάτησε: ${reason} ` +
+    const error = new Error(`Η κανονική άδεια χρειάζεται έλεγχο επειδή ${reason} ` +
         '1. Ελέγξτε το Ιστορικό και τους όρους εργασίας που ίσχυαν την ημέρα της άδειας. ' +
         '2. Ζητήστε από τον υπεύθυνο προσωπικού να επιβεβαιώσει τα στοιχεία πριν από νέα προεπισκόπηση. ' +
         `Δεν αποθηκεύτηκε καμία αλλαγή και δεν έγινε υποβολή. Κωδικός αναφοράς: ${code}`);
     error.code = code;
+    error.diagnostic = reason;
     return error;
 }
 
@@ -42,7 +43,7 @@ function resolveWeeklyAgreement(profile, samePeriodEmployee) {
     // Explicit five/six-day disagreements still block; no agreement is invented.
     if (agreements.some(days => days !== weeklyDays) ||
         ([5, 6].includes(scheduledDays) && scheduledDays !== weeklyDays)) {
-        throw invalid('οι καταγεγραμμένοι όροι διαφωνούν ως προς την πενθήμερη ή εξαήμερη εργασία.');
+        throw invalid('οι όροι για την ίδια περίοδο περιέχουν αντικρουόμενες ενδείξεις πενθημέρου και εξαημέρου.');
     }
     return weeklyDays;
 }
@@ -94,8 +95,15 @@ function resolveWtoLeaveEmploymentTerms(employee, date, history = []) {
             source = 'DATED_CURRENT_TERMS';
         }
     }
-    if (!profile) throw termsError('WTOLEAVE_HISTORICAL_WORK_TERMS_UNKNOWN',
-        'δεν έχουν καταγραφεί οι ισχύοντες όροι εργασίας για την ημέρα της άδειας.');
+    if (!profile) {
+        if (lifecycle.status === STATUS.AFTER_LAST_DEPARTURE && cycle.departure_date) {
+            const departure = cycle.departure_date.split('-').reverse().join('/');
+            throw termsError('WTOLEAVE_LEAVE_AFTER_DEPARTURE',
+                `η δηλωμένη άδεια είναι μετά την καταγεγραμμένη αποχώρηση στις ${departure}.`);
+        }
+        throw termsError('WTOLEAVE_HISTORICAL_WORK_TERMS_UNKNOWN',
+            'δεν έχουν καταγραφεί οι ισχύοντες όροι εργασίας για την ημέρα της άδειας.');
+    }
     // A dated current profile can document an alias omitted from its matching
     // historical snapshot, only for the exact same effective version and cycle.
     // Never borrow a later profile or a previous hire's contractual week.

@@ -113,7 +113,7 @@ async function resolveWeeklyHrStage3Day({
     leave_category = '', reason_or_notes, request_id, actor: rawActor,
     command_identity = '',
     loadFreshContext, loadPostWriteContext, transactionRunner,
-    writeDaily = writeCanonicalDailyClassification, phase1Execution = null,
+    writeDaily = writeCanonicalDailyClassification, phase1Execution = null, prepareVersionedReassessment = null,
     stateModel = StateModel, auditModel = AuditModel, now = () => new Date()
 } = {}) {
     if (!initialContext?.scope || !initialContext?.row) fail('INVALID_STAGE3_SCOPE',
@@ -164,7 +164,8 @@ async function resolveWeeklyHrStage3Day({
             envelope.period_write_fence_version = executionBinding.period_write_fence_version;
         }
         const fresh = await loadFreshContext({ session });
-        if (finalClassification === 'REST_REPO' && !phase1Execution)
+        const prepareReassessment = fresh.prepareNormalReassessment || prepareVersionedReassessment;
+        if (finalClassification === 'REST_REPO' && !phase1Execution && !prepareReassessment)
             await require('./apasxoliseisHistoricalPeriodReconstructionService').assertLegacyRestWriteAllowed({
                 scope: fresh.row, dates: [fresh.row.hmeromhnia], session });
         assertDecisionAllowed(fresh, finalClassification);
@@ -199,11 +200,13 @@ async function resolveWeeklyHrStage3Day({
             fail('STAGE3_VERSION_CONFLICT',
                 'Η έκδοση του Stage 3 άλλαξε πριν από την αποθήκευση.', 409);
         }
+        const reassess = await prepareReassessment?.({ fresh, session, reason, actor });
         const written = await writeDaily({ row: { ...fresh.row, team: fresh.scope.team,
             company_kod: fresh.scope.company_kod }, classification: finalClassification,
             leave_category, reason, actor_name: actor.user_name, session });
         if (written.unchanged) fail('STAGE3_DECISION_ALREADY_APPLIED',
             'Ο χαρακτηρισμός υπάρχει ήδη και δεν αποτελεί νέα επίλυση Stage 3.', 409);
+        if (reassess) await reassess();
         const post = await loadPostWriteContext({ session, written });
         if ((post.remaining_dates || []).includes(dateKeyUtc(fresh.row.hmeromhnia))) {
             fail('STAGE3_RESOLUTION_DID_NOT_CLEAR_RESIDUAL',

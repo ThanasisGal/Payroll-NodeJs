@@ -100,7 +100,7 @@ function assertSelectedPair(correction, original) {
     }
 }
 
-function buildRevisionPreview({ scope, control, document, command, session, sourceSubmission = null, acceptedSubmission = null, corrective = null }) {
+function buildRevisionPreview({ scope, control, document, command, session, sourceSubmission = null, acceptedSubmission = null, corrective = null, loanIntervals }) {
     const normalized = normalizeCommand(command); const source = document?.frozen_snapshot;
     if (control?.status !== 'FINALIZED' || !source || String(control.frozen_snapshot_id) !== String(document._id) ||
         !Number.isInteger(control.version) || !Number.isInteger(control.write_fence_version) || control.active_calculation_id ||
@@ -126,10 +126,10 @@ function buildRevisionPreview({ scope, control, document, command, session, sour
     }
     if (acceptedSubmission || corrective || normalized.corrections.some(item => item.intervals.length === 0)) {
         return buildAccountingReviewPreview({ scope, control, document, session, normalized, originalsById,
-            acceptedSubmission, corrective });
+            acceptedSubmission, corrective, loanIntervals });
     }
     const originalRows = buildCanonicalApologistikosRows({ ...filterEligibleApologistikosSource({ rows: source.daily_results,
-        employees: source.employees, requireFrozenEligibility: true }), normalizeAdjacent: false });
+        employees: source.employees, requireFrozenEligibility: true, loanIntervals }), normalizeAdjacent: false });
     const eligibleIds = new Set(originalRows.filter(row => ['ΕΡΓ', 'ΤΗΛ'].includes(row.category)).map(row => row.source_record_id));
     const originalProjection = buildWtoDailySubmissionProjection({ canonicalRows: originalRows, branch: scope.ypokatasthma,
         periodStart: scope.period_start, periodEnd: scope.period_end,
@@ -191,7 +191,7 @@ function buildRevisionPreview({ scope, control, document, command, session, sour
             }, 0) });
     }
     const canonicalRows = buildCanonicalApologistikosRows({ ...filterEligibleApologistikosSource({ rows: draft.daily_results,
-        employees: draft.employees, requireFrozenEligibility: true }), normalizeAdjacent: false });
+        employees: draft.employees, requireFrozenEligibility: true, loanIntervals }), normalizeAdjacent: false });
     const ready = unresolved.length === 0 && corrections.length > 0;
     const payload = ready ? buildWTODayilyAPayload(buildWtoDailySubmissionProjection({ canonicalRows, branch: scope.ypokatasthma,
         periodStart: scope.period_start, periodEnd: scope.period_end, comments: command.source_submission_id
@@ -293,7 +293,7 @@ function accountingReviewFingerprint({ scope, actor, baseline_content_fingerprin
 }
 
 function buildAccountingReviewPreview({ scope, control, document, session, normalized, originalsById,
-    acceptedSubmission, corrective }) {
+    acceptedSubmission, corrective, loanIntervals }) {
     const frozen = document.frozen_snapshot;
     const saved = corrective?.corrected_result;
     if (corrective && (!Array.isArray(saved?.daily_results) || hash(saved) !== corrective.corrected_result_fingerprint)) {
@@ -304,7 +304,7 @@ function buildAccountingReviewPreview({ scope, control, document, session, norma
         fail('WTODAILY_REVISION_CORRECTIVE_SCOPE_MISMATCH', 'Ορισμένες διορθωμένες ημέρες δεν αντιστοιχούν στις αρχικές ημερήσιες εγγραφές.');
     }
     const eligible = filterEligibleApologistikosSource({ rows: frozen.daily_results,
-        employees: frozen.employees, requireFrozenEligibility: true });
+        employees: frozen.employees, requireFrozenEligibility: true, loanIntervals });
     const editableIds = new Set(eligible.rows.map(row => String(row._id)));
     for (const correction of normalized.corrections) {
         const original = originalsById.get(correction.row_id);
@@ -350,7 +350,9 @@ function models(options) {
         frozen: options.frozenModel || require('../../models/apasxoliseisPeriodFrozenSnapshot'),
         revision: options.revisionModel || require('../../models/wtoDailySubmissionRevision'),
         source: options.submissionModel || require('../../models/ergazomenoi').ErgazomenoiErganhModel,
-        corrective: options.correctiveModel || require('../../models/apasxoliseisPeriodCorrectiveCase') };
+        corrective: options.correctiveModel || require('../../models/apasxoliseisPeriodCorrectiveCase'),
+        loadLoanIntervals: options.loadLoanIntervals || (!options.frozenModel
+            ? require('./employmentReviewLoanOwnershipService').loadErganiLoanIntervals : null) };
 }
 async function readBaseline({ scope, storage, dbSession, sourceSubmissionId }) {
     const control = await storage.period.findOne(scope).session(dbSession || null).lean();
@@ -361,6 +363,7 @@ async function readBaseline({ scope, storage, dbSession, sourceSubmissionId }) {
         readAcceptedSubmission(scope, storage.source, dbSession, true),
         storage.corrective.findOne({ ...scope, baseline_snapshot_reference: control.frozen_snapshot_id,
             baseline_fingerprint: control.frozen_snapshot_fingerprint,
+            'corrected_result.employment_supplement': mongoose.trusted({ $exists: false }),
             status: mongoose.trusted({ $in: ['ACTIVE', 'CLOSED'] }), result_version: mongoose.trusted({ $gt: 0 }) })
             .sort({ calculated_at: -1, _id: -1 }).session(dbSession || null)
             .select('case_id result_version corrected_result corrected_result_fingerprint').lean()
@@ -369,7 +372,10 @@ async function readBaseline({ scope, storage, dbSession, sourceSubmissionId }) {
         team: scope.team, companykod_object: scope.company_kod, ypokatasthma_kodikos: scope.ypokatasthma,
         submission_code: 'WTODailyA', employment_period_start: scope.period_start, employment_period_end: scope.period_end
     }).session(dbSession || null).lean() : null;
-    return { control, document, sourceSubmission, acceptedSubmission, corrective };
+    const loanIntervals = storage.loadLoanIntervals && await storage.loadLoanIntervals({
+        scope, rows: document?.frozen_snapshot?.daily_results || [], session: dbSession
+    });
+    return { control, document, sourceSubmission, acceptedSubmission, corrective, loanIntervals };
 }
 async function previewSubmissionRevision(options) {
     const scope = authorize(options.session, options.scope); normalizeCommand(options.command);

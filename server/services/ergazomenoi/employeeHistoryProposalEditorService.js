@@ -256,12 +256,18 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
             return res.send(buffer);
         }
         if (!selection && result.caseSelection.selectedCase) {
-            const selected = result.caseSelection.selectedCase;
-            selection = selected.operation === 'UPDATE' ? `UPDATE:${selected.targetHistoryId}` : `INSERT:${selected.id}`;
-            result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
+            const selected = result.caseSelection.cases.find(item =>
+                (item.operation === 'UPDATE' && item.targetHistoryId) ||
+                (item.operation === 'INSERT' && item.id && item.period?.missing === true));
+            if (selected) {
+                selection = selected.operation === 'UPDATE' ? `UPDATE:${selected.targetHistoryId}` : `INSERT:${selected.id}`;
+                result = await X.buildEmployeeHistoryProposalWorkbook(input, catalogs, { selection });
+            }
         }
         const prefix = `/api/ergazomenoi/${encodeURIComponent(req.params.id)}`;
-        const model = editorModel(result, catalogs, result.workbook ? await loadSources() : {});
+        const reviewOnly = result.caseSelection.selectedCase?.operation === 'REVIEW_REQUIRED';
+        const editorResult = reviewOnly ? { ...result, workbook: null } : result;
+        const model = editorModel(editorResult, catalogs, editorResult.workbook ? await loadSources() : {});
         model.selection = selection;
         const selected = result.caseSelection.selectedCase;
         const original = input.completeHistoryRows.find(row => String(row._id) === selected?.targetHistoryId);
@@ -271,10 +277,11 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
             .find(audit => audit.diagnostics.targetHistoryId === String(original._id))?.diagnostics.rowApproval : null;
         model.pendingTotal = result.caseSelection.total;
         model.completedRows = result.caseSelection.completedRows || [];
-        model.reviewFindings = (result.caseSelection.reviewFindings || []).map(finding => ({
+        model.reviewFindings = [...(result.caseSelection.reviewFindings || []),
+            ...result.caseSelection.cases.filter(item => item.operation === 'REVIEW_REQUIRED')].map(finding => ({
             ...finding,
             sequence: input.completeHistoryRows.find(row =>
-                String(row._id) === String(finding.approvedHistoryId))?.aa_eggrafhs || 'χωρίς αρίθμηση',
+                String(row._id) === String(finding.approvedHistoryId || finding.existingHistoryId))?.aa_eggrafhs || 'χωρίς αρίθμηση',
             fieldLabels: finding.fields.map(field => historyFieldLabels[field] || field)
         }));
         const activePending = result.caseSelection.cases.includes(selected);
@@ -297,10 +304,12 @@ async function respondEmployeeHistoryProposal(req, res, input, catalogs, { loadI
             })
         ].map(choice => [choice.value, choice])).values()];
         if (!model.choices.length && !model.exportAvailable)
-            model.message = 'Δεν υπάρχουν άλλες εγγραφές προς διόρθωση';
+            model.message = model.reviewFindings.length
+                ? 'Δεν υπάρχουν άλλες εγγραφές προς διόρθωση. Τα εμφανιζόμενα ευρήματα παραμένουν προς έλεγχο.'
+                : 'Δεν υπάρχουν άλλες εγγραφές προς διόρθωση';
         return require('../../controllers/ergazomenoi/employeeHistoryProposalEditorController').renderEmployeeHistoryProposalEditor(res, { layout: false,
             model, pageContext: editorContext(req, ''), snapshotFingerprint: result.snapshotFingerprint,
-            editorContext: result.caseSelection.selectedCase ? editorContext(req, result.snapshotFingerprint, result.caseSelection.selectedCase.id) : '', csrfToken: res.locals.csrfToken || '',
+            editorContext: model.exportAvailable ? editorContext(req, result.snapshotFingerprint, result.caseSelection.selectedCase.id) : '', csrfToken: res.locals.csrfToken || '',
             selectionUrl: `${prefix}/history-proposal-editor`,
             importUrl: `${prefix}/history-proposal-import-preview`,
             exportUrl: `${prefix}/history-proposal.xlsx${selection ? `?selection=${encodeURIComponent(selection)}` : ''}` });

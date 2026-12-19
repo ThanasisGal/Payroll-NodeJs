@@ -205,6 +205,21 @@ async function lifecycleState(page) {
             'technical_conflict_count'].map(key => [key, currentWeeklyHrStage2BulkPreview?.[key]]))
     }));
 }
+function canonicalLifecycleWithoutLazyDetails(state) {
+    const guidanceTargets = state.presentation.stages.STAGE4.guidance_targets;
+    return {
+        ...state,
+        presentation: { ...state.presentation, stages: { ...state.presentation.stages, STAGE4: {
+            ...state.presentation.stages.STAGE4,
+            guidance_targets: guidanceTargets.map(({ payload, ...target }) => {
+                const { period_start, period_end, ...scope } = payload.scope;
+                if (period_start !== undefined) assert.equal(period_start, '2026-09-01');
+                if (period_end !== undefined) assert.equal(period_end, '2026-09-30');
+                return { ...target, scope, lifecycle: payload.lifecycle_projection };
+            })
+        } } }
+    };
+}
 async function expandStage(page, stage) {
     const button = page.locator(`[data-workflow-stage="STAGE${stage}"] .accordion-button`);
     if (await button.getAttribute('aria-expanded') === 'true') {
@@ -233,14 +248,17 @@ test('Chromium PR381: Search → 1 → 2 → 3 → 4 → 1 → Search preserves 
         await expandStage(page, stage);
         const state = await lifecycleState(page);
         t.diagnostic(`Stage ${stage}: Stage 2 ${state.presentation.stages.STAGE2.business_status}, pending ${state.presentation.stages.STAGE2.pending_count}`);
-        assert.deepEqual(state.presentation, initial.presentation, `Opening Stage ${stage} cannot change business states`);
-        assert.deepEqual(state, initial, `Opening Stage ${stage} cannot replace Search authority`);
+        assert.deepEqual(canonicalLifecycleWithoutLazyDetails(state), canonicalLifecycleWithoutLazyDetails(initial),
+            `Opening Stage ${stage} cannot change business states or replace Search authority`);
         t.diagnostic(`PASS Stage ${stage}: states and counters unchanged`);
     }
     await page.evaluate(() => loadResults());
     assert.deepEqual(await lifecycleState(page), initial);
     assert.equal(await page.locator('.weekly-hr-stage2-exception-review').count(), 0);
-    assert.match(await page.locator('#policyPreviewGroupsContainer').textContent(), /Περιπτώσεις που χρειάζονται έλεγχο:\s*0/);
+    assert.match(await page.locator('#policyPreviewGroupsContainer').textContent(),
+        /Δεν υπάρχουν διαθέσιμες ενέργειες μεταφοράς ΡΕΠΟ/);
+    assert.deepEqual(initial.preview.exceptions, []);
+    assert.equal(initial.preview.manual_exception_count, 0);
     await page.waitForLoadState('networkidle');
     assert.equal(await data.snapshot(), before, 'Reading every stage writes no MongoDB collection');
     const boundary = initial.canonical.find(p => p.scope.week_start === '2026-09-28');
@@ -255,11 +273,15 @@ test('Chromium PR381: Search → 1 → 2 → 3 → 4 → 1 → Search preserves 
         assert.equal(blocked.presentation.stages.STAGE2.business_status, 'BLOCKED');
         assert.ok(blocked.canonical.some(p => p.lifecycle_projection.stages.stage1.persisted_status === 'STALE'));
         await expandStage(page, 1);
-        assert.deepEqual(await lifecycleState(page), blocked);
-        assert.equal(await page.locator('[data-workflow-stage="STAGE2"] .accordion-button').isDisabled(), false);
+        assert.deepEqual(canonicalLifecycleWithoutLazyDetails(await lifecycleState(page)),
+            canonicalLifecycleWithoutLazyDetails(blocked));
+        assert.equal(blocked.presentation.stages.STAGE1.enabled, true);
+        assert.equal(blocked.presentation.stages.STAGE2.presentation_status, 'LOCKED');
+        assert.equal(await page.locator('[data-workflow-stage="STAGE2"] .accordion-button').isDisabled(), true);
         assert.equal(blocked.presentation.stages.STAGE4.presentation_status, 'LOCKED');
         await expandStage(page, 4);
-        assert.deepEqual(await lifecycleState(page), blocked);
+        assert.deepEqual(canonicalLifecycleWithoutLazyDetails(await lifecycleState(page)),
+            canonicalLifecycleWithoutLazyDetails(blocked));
         assert.equal(await data.snapshot(), conflictBefore);
     }
 });
@@ -291,7 +313,8 @@ test('Chromium PR381: late Stage 1 response cannot overwrite a newer Search or S
         'Old details must not populate the new search either');
     await page.unroute('**/stage1/bulk-review');
     await expandStage(page, 1);
-    assert.deepEqual(await lifecycleState(page), current);
+    assert.ok(await page.evaluate(() => weeklyHrStage1Payloads.size) > 0, 'Fresh details are available for the current search');
+    assert.deepEqual(canonicalLifecycleWithoutLazyDetails(await lifecycleState(page)), canonicalLifecycleWithoutLazyDetails(current));
     assert.equal(await data.snapshot(), before);
 });
 

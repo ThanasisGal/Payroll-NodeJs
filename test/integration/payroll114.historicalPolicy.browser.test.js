@@ -1,6 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright'),acorn=require('acorn');
+const { frontendSyntheticFunctions } = require('../fixtures/frontendSyntheticFunctions');
 const root=path.resolve(__dirname,'../..');
 const source=fs.readFileSync(path.join(root,'public/js/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy.js'),'utf8');
 const names=new Set(['employmentReviewSwalCommonClasses','mergeEmploymentReviewSwalClasses','employmentReviewSwal','escapeHtml','requestCorrectiveHistoricalPolicy',
@@ -31,10 +32,23 @@ test('historical company value is proposed without certification, requires expli
 });
 test('historical supplement roundtrip requires a separate signed before/after approval before saving',async t=>{
  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());const page=await browser.newPage();
- await page.setContent('<html lang="el"><body><select id="reviewEmployee"><option value="">—</option><option value="0001">0001 — Δοκιμή</option></select></body></html>');
+ await page.setContent(`<html lang="el"><body>
+    <input id="ypokatasthma_stathera_advanced" value="0000">
+    <input id="apo_hmeromhnia" value="2026-11-01"><input id="eos_hmeromhnia" value="2026-11-30">
+    <input id="kodikos" value="0001"><input id="employmentEmployeeLimit" value="200">
+    <select id="reviewEmployee"><option value="">—</option><option value="0001">0001 — Δοκιμή</option></select>
+ </body></html>`);
  await page.addScriptTag({path:path.join(root,'node_modules/sweetalert2/dist/sweetalert2.all.min.js')});
  await page.addScriptTag({path:path.join(root,'public/js/ergazomenoi/programmata/employmentReviewNumbers.js')});
- await page.addScriptTag({content:'let currentReviewRowsScope=null,currentReviewRows=[];let currentEmploymentPeriodControl={corrective_case:{case_id:"case"}};'+extracted});
+ const writeGuard = frontendSyntheticFunctions(source, ['fetchEmploymentReviewWrite'],
+    ['loadedEmploymentReviewFilters', 'employmentReviewSearchLoading']);
+ await page.addScriptTag({ content: `
+    let loadedEmploymentReviewFilters = null, employmentReviewSearchLoading = false;
+    let currentReviewRowsScope = null, currentReviewRows = [];
+    let currentEmploymentPeriodControl = { corrective_case: { case_id: 'case' } };
+    ${writeGuard}
+    loadedEmploymentReviewFilters = employmentReviewFilterKey();
+    ${extracted}` });
  await page.evaluate(()=>{
   window.csrfToken='test';window.currentCorrectiveBranch=()=> '0000';window.loadEmploymentPeriodControl=async()=>{};window.loadResults=async()=>{};
   window.__requests=[];window.fetch=async(_url,options)=>{const body=JSON.parse(options.body);window.__requests.push(body);

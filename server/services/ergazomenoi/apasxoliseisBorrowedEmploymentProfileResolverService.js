@@ -14,7 +14,6 @@ const {
 } = require('../../models/ergazomenoi');
 const {
     getOrarioTermsForDate,
-    isEffectiveTermsRowForDate,
     normalizeDateOnly
 } = require('../../utils/ergazomenoi/getOrarioTermsForDate');
 
@@ -51,14 +50,14 @@ function isActiveLoan(reviewDate, employee = {}) {
     return Boolean(date && start && date >= start && (!end || date <= end));
 }
 
-function matchingHistoryRows(reviewDate, rows = []) {
-    return rows.filter((row) => {
+function matchingHistoryRows(reviewDate, rows = [], employee = {}) {
+    const terms = rows.filter((row) => {
         const isExplicitScheduleOnly = row.afora_allagh_oron_ergasias === false &&
             !row.hmeromhnia_isxyos_oron_ergasias_apo &&
             !row.hmeromhnia_isxyos_oron_ergasias_eos;
-        return !isExplicitScheduleOnly && isEffectiveTermsRowForDate(row, reviewDate,
-            { includeExplicitFalseWithDates: true });
+        return !isExplicitScheduleOnly;
     });
+    return temporalProfile.activeWorkTermsRows(reviewDate, terms, employee);
 }
 
 function blockedProfile(reason, reviewDate, normalEmployee = {}, context = {}) {
@@ -135,12 +134,24 @@ function resolveRecordedReviewWorkTerms(reviewDate, history, employee) {
         ? { ...row, afora_allagh_oron_ergasias: true } : row);
     const profile = getOrarioTermsForDate(reviewDate, termsRows, employee);
     const selected = rows.find(row => String(row._id || '') === String(profile.istorikoId || ''));
-    if (!selected || temporalProfile.versioned(employee, rows)) return profile;
+    if (!selected) return profile;
+    // Keep the selected record's terms separate from employee-card fallbacks.
+    const recordedWorkTerms = {
+        kathestos_apasxolhshs: selected.kathestos_apasxolhshs,
+        typos_apasxolhshs: selected.typos_apasxolhshs,
+        hmeres_ergasias_ebdomadas: selected.hmeres_ergasias_ebdomadas,
+        ores_ergasias_ebdomadas: selected.ores_ergasias_ebdomadas,
+        ...(selected.mo_oron_hmerhsias_ergasias != null && {
+            mo_oron_hmerhsias_ergasias: selected.mo_oron_hmerhsias_ergasias
+        }),
+        eidikh_kathgoria_ergazomenoy: selected.eidikh_kathgoria_ergazomenoy
+    };
+    if (temporalProfile.versioned(employee, rows)) return { ...profile, recordedWorkTerms };
     // Legacy readers previously omitted these facts and callers inherited today's
     // break/flexibility. Preserve only explicitly recorded historical facts.
     const fields = [...require('../../utils/ergazomenoi/employmentProfileContract').BREAK_FIELDS,
         'evelikth_proselefsh', 'synexes_diakekomeno', 'typos_orarioy', 'symbatikes_ores_ergasias'];
-    return { ...profile, ...Object.fromEntries(fields.map(field => [field, selected[field] ?? null])) };
+    return { ...profile, recordedWorkTerms, ...Object.fromEntries(fields.map(field => [field, selected[field] ?? null])) };
 }
 
 function resolveStrictEmploymentProfileForReviewDate({
@@ -164,7 +175,7 @@ function resolveStrictEmploymentProfileForReviewDate({
     }
     const borrowingEmployee = borrowedContext.borrowingEmployee;
     const history = borrowedContext.borrowingHistory || [];
-    const matches = matchingHistoryRows(reviewDate, history);
+    const matches = matchingHistoryRows(reviewDate, history, borrowingEmployee);
     if (matches.length > 1) {
         return blockedProfile(BLOCK_REASON.HISTORY_OVERLAP, reviewDate, normalEmployee,
             borrowedContext);
@@ -200,9 +211,10 @@ function resolveEffectiveEmploymentProfileForReviewDate(args = {}) {
         history: borrowing ? borrowedContext.borrowingHistory || [] : normalHistory,
         resolve: () => resolveStrictEmploymentProfileForReviewDate(args)
     });
-    const flexibility = require('../../utils/ergazomenoi/recordedFlexibleArrival').recordedFlexibleArrival(
-        reviewDate, borrowing ? borrowedContext.borrowingHistory || [] : normalHistory,
-        borrowing ? borrowedContext.borrowingEmployee : normalEmployee);
+    const { effectiveFlexibleArrival } = require('../../utils/ergazomenoi/recordedFlexibleArrival');
+    const history = borrowing ? borrowedContext.borrowingHistory || [] : normalHistory;
+    const employee = borrowing ? borrowedContext.borrowingEmployee : normalEmployee;
+    const flexibility = effectiveFlexibleArrival(reviewDate, history, employee);
     return flexibility === null ? profile : { ...profile, evelikth_proselefsh: flexibility,
         flexible_arrival_recorded_independently: true };
 }

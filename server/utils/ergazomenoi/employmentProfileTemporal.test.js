@@ -109,12 +109,21 @@ test('canonical/atomic production projections preserve selected V1 and all resol
         }
     }
 });
-test('V1 null end is open-ended, legacy null end retains schedule end', () => {
+test('open-ended work terms outlive the schedule interval in both formats', () => {
     const row = H.buildCompleteProfileSnapshot({ current: legacy(), effectiveFrom: '2026-09-15' });
     row.hmeromhnia_allaghs_orarioy_eos = '2026-09-30';
     for (const date of ['2026-10-15', '2026-12-01']) assert(Terms.isEffectiveTermsRowForDate(row, date));
     const old = { ...row }; delete old[C.SCHEMA_VERSION];
-    assert.equal(Terms.isEffectiveTermsRowForDate(old, '2026-10-15'), false);
+    assert.equal(Terms.isEffectiveTermsRowForDate(old, '2026-10-15'), true);
+    assert.equal(Terms.isEffectiveTermsRowForDate({ ...old, [T.END]: '2026-10-01' }, '2026-10-15'), false);
+});
+test('legacy terms end at a documented replacement or departure', () => {
+    const first = { [T.START]: '2026-04-01', hmeromhnia_allaghs_orarioy_eos: '2026-04-07' };
+    const later = { [T.START]: '2026-10-10', [T.END]: '2026-10-15' };
+    assert.deepEqual(T.activeWorkTermsRows('2026-10-01', [first, later]), [first]);
+    assert.deepEqual(T.activeWorkTermsRows('2026-10-10', [first, later]), [later]);
+    assert.deepEqual(T.activeWorkTermsRows('2026-10-16', [first, later]), []);
+    assert.deepEqual(T.activeWorkTermsRows('2026-10-06', [first], { hmeromhnia_apoxorhshs: '2026-10-05' }), []);
 });
 test('exact first/later V1 corrections never overwrite anchor', async () => {
     const db = memory(); await db.append('2026-09-15', 15); await db.append('2026-10-20', 20);
@@ -161,7 +170,13 @@ test('pure legacy standard/break resolution matches exact deployed baseline', ()
     const rows = [{ ...employee, _id: 'old', afora_allagh_oron_ergasias: true, afora_allagh_dialleimatos: true,
         hmeromhnia_isxyos_dialleimatos_apo: '2026-01-01' }];
     for (const date of ['2025-12-01', '2026-01-03', '2026-06-15']) for (const history of [[], rows]) {
-        assert.deepEqual(clone(Terms.getOrarioTermsForDate(date, history, employee)), clone(oldTerms.getOrarioTermsForDate(date, history, employee)));
+        const terms = Terms.getOrarioTermsForDate(date, history, employee);
+        if (date === '2026-06-15' && history.length) {
+            assert.equal(terms.istorikoId, 'old');
+            assert.equal(terms.hmeromhnia_isxyos_oron_ergasias_eos, null);
+        } else {
+            assert.deepEqual(clone(terms), clone(oldTerms.getOrarioTermsForDate(date, history, employee)));
+        }
         assert.deepEqual(clone(B.resolveBreakConfigurationForDate(date, history, employee)), clone(oldBreak.resolveBreakConfigurationForDate(date, history, employee)));
     }
 });

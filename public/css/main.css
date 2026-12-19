@@ -12009,21 +12009,21 @@ body.loader-active > *:not(.app-loader) {
     z-index: 10;
 }
 
-#resultsTable .table-secondary td {
-    background-color: #dfe6ec !important;
+#resultsTable .employee-group-row > td {
+    background-color: #edf1f4 !important;
+    color: #263745;
     font-size: 1rem;
     letter-spacing: 0.03rem;
 }
 
-.employee-subtotal-row td {
-    background-color: #f1f3f5 !important;
-    border-top: 2px solid #6c757d !important;
+#resultsTable :is(.employee-subtotal-row, .grand-total-row) > td {
+    background-color: var(--employment-review-table-footer-bg) !important;
+    color: var(--employment-review-table-ink) !important;
+    border-top: 2px solid var(--employment-review-table-footer-border) !important;
 }
 
-.grand-total-row td {
-    background-color: #343a40 !important;
-    color: #ffffff !important;
-    border-top: 3px solid #000000 !important;
+#resultsTable .grand-total-row > td {
+    border-top-width: 3px !important;
 }
 
 .employee-group-row td::before {
@@ -14650,14 +14650,11 @@ body.loader-active > *:not(.app-loader) {
 
 .employment-review-page-shell {
     --employment-review-footer-gap: 5px;
-    --employment-review-top-gap: 1rem;
+    --employment-review-top-gap: .35rem;
     --employment-review-shadow-clearance: 0.75rem;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas:
-        "period-status"
-        "workspace";
-    gap: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: .35rem;
     width: 100% !important;
     max-width: 100%;
     min-width: 0;
@@ -14667,6 +14664,7 @@ body.loader-active > *:not(.app-loader) {
         var(--employment-review-top-gap) - var(--employment-review-footer-gap));
     margin-left: 0;
     margin-right: 0;
+    margin-top: var(--employment-review-top-gap) !important;
     padding-bottom: var(--employment-review-shadow-clearance);
     overflow: hidden;
     box-sizing: border-box;
@@ -14685,9 +14683,9 @@ body.loader-active > *:not(.app-loader) {
 }
 
 #employmentPeriodControlPanel {
-    grid-area: period-status;
+    flex: 0 0 auto;
     margin: 0;
-    padding: 0.55rem 0.75rem;
+    padding: .3rem .55rem;
     overflow-wrap: anywhere;
 }
 
@@ -14722,7 +14720,7 @@ body.loader-active > *:not(.app-loader) {
 }
 
 .employment-review-workspace {
-    grid-area: workspace;
+    flex: 1 1 0;
     min-height: 0;
     overflow: visible;
 }
@@ -14733,7 +14731,7 @@ body.loader-active > *:not(.app-loader) {
 }
 
 .employment-review-card > .card-header {
-    padding-block: 0.45rem;
+    padding-block: .25rem;
 }
 
 .employment-review-card > .card-header h3 {
@@ -14741,7 +14739,7 @@ body.loader-active > *:not(.app-loader) {
 }
 
 .employment-review-card > .card-footer {
-    padding-block: 0.45rem;
+    padding-block: .2rem;
     border-radius: 0 0 var(--bs-border-radius-xl) var(--bs-border-radius-xl);
 }
 
@@ -14751,7 +14749,7 @@ body.loader-active > *:not(.app-loader) {
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-    padding: 0.55rem 0.75rem;
+    padding: .3rem .55rem;
 }
 
 #employmentReviewWorkspace .employment-review-card > .card-footer {
@@ -14775,6 +14773,11 @@ body.loader-active > *:not(.app-loader) {
 
 .review-filters-sticky {
     flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: .35rem;
+    padding-bottom: .35rem;
 }
 
 .review-filters-sticky .row.form-group {
@@ -14782,11 +14785,70 @@ body.loader-active > *:not(.app-loader) {
     row-gap: 0.35rem !important;
 }
 
-.employment-review-search-actions {
+.employment-review-action-row,
+.employment-review-search-actions,
+.employment-review-groups,
+.employment-review-group-pager {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.45rem;
+    align-items: center;
+    gap: .25rem .4rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.employment-review-action-row {
+    column-gap: .75rem;
+}
+
+.employment-review-group-pager,
+.employment-review-group-position {
+    font-variant-numeric: tabular-nums;
+}
+
+.employment-review-coverage-warning {
+    margin: 0;
+    color: var(--bs-warning-text-emphasis);
+    font-size: .9rem;
+    font-weight: 600;
+}
+
+.employment-review-coverage-panel {
+    inset: 0;
+    margin: auto;
+    width: min(22rem, calc(100% - 1.5rem));
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+    padding: .85rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    box-shadow: var(--bs-box-shadow);
+}
+
+.employment-review-coverage-panel h4 {
+    font-size: 1.05rem;
+}
+
+.employment-review-page-shell > #employmentLoanReceivedReview {
+    flex: 0 0 auto;
+    margin-bottom: 0 !important;
+    padding: .25rem .55rem !important;
+    min-width: 0;
+}
+
+#employmentLoanReceivedReview > .table-responsive {
+    max-height: min(12rem, 24dvh);
+    overflow: auto;
+}
+
+#employmentLoanReceivedReview [data-loan-receipt-content][hidden] {
+    display: none !important;
+}
+
+#employmentLoanReceivedReview #loanReceivedMessage:empty {
+    display: none;
 }
 
 .employment-review-search-actions .btn {
@@ -15412,7 +15474,6 @@ body.loader-active > *:not(.app-loader) {
     position: sticky;
     top: var(--weekly-hr-stage1-toolbar-sticky-height, 0px);
     z-index: 13;
-    background-color: var(--bs-body-bg, #fff) !important;
     background-clip: padding-box;
     box-shadow: inset 0 -1px 0 var(--bs-border-color, #dee2e6);
 }
@@ -15873,15 +15934,22 @@ body.loader-active > *:not(.app-loader) {
     justify-self: end;
 }
 
-#employmentReviewStage4Collapse .stage4-hours-unavailable {
-    text-decoration: underline dotted;
-    text-underline-offset: .2em;
+:is(#employmentReviewStage4Collapse, .employment-review-swal-popup) .stage4-hours-unavailable {
+    display: inline-block;
+    margin-inline-start: .2em;
     cursor: help;
+    color: var(--bs-secondary-color, #52616b);
 }
 
-#employmentReviewStage4Collapse .stage4-hours-unavailable:focus-visible {
+:is(#employmentReviewStage4Collapse, .employment-review-swal-popup) .stage4-hours-unavailable:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;
+}
+
+.stage4-partial-value {
+    display: inline-flex;
+    align-items: baseline;
+    white-space: nowrap;
 }
 
 #employmentReviewStage4Collapse #resultsTable > tbody > .employee-group-row > td {
@@ -15938,7 +16006,6 @@ body.loader-active > *:not(.app-loader) {
     position: sticky;
     top: var(--employment-review-subtotal-sticky-top);
     z-index: 18;
-    background-color: #f1f3f5 !important;
     background-clip: padding-box;
 }
 
@@ -15999,8 +16066,6 @@ body.loader-active > *:not(.app-loader) {
     top: calc(var(--employment-review-subtotal-sticky-top) + var(--employment-review-subtotal-height) + var(--employment-review-weekly-title-height));
     z-index: 16;
     padding: 0.3rem 0.25rem;
-    background-color: #f8f9fa !important;
-    color: #212529;
     font-size: var(--review-small, .875rem);
     line-height: 1.15;
     white-space: normal;
@@ -16059,12 +16124,12 @@ body.loader-active > *:not(.app-loader) {
     width: 6.5rem;
 }
 
-.employment-review-results-columns .review-col-additional {
+.employment-review-results-columns .review-col-analysis {
     width: 5.5rem;
 }
 
-.employment-review-results-columns .review-col-overwork,
-.employment-review-results-columns .review-col-overtime {
+.employment-review-results-columns .review-col-sixth,
+.employment-review-results-columns .review-col-seventh {
     width: 6rem;
 }
 
@@ -16098,10 +16163,37 @@ body.loader-active > *:not(.app-loader) {
     position: sticky;
     top: var(--employment-review-table-sticky-top);
     z-index: 15;
-    background-color: #212529;
-    color: #ffffff;
-    border-color: #495057;
     background-clip: padding-box;
+}
+
+/* Παλέτα επικεφαλίδων και συνόλων του Ελέγχου Απασχολήσεων. */
+:is(#employmentReviewWorkspace, body:has(.employment-review-page-shell) :is(.employment-review-swal-popup, #stage3ReadOnlyWeekModal)) {
+    --employment-review-table-header-bg: #B7C9C1;
+    --employment-review-table-footer-bg: #B7C9C1;
+    --employment-review-table-ink: #243B35;
+    --employment-review-table-header-border: #d6dfe6;
+    --employment-review-table-footer-border: #bac9d4;
+}
+
+:is(#employmentReviewWorkspace, body:has(.employment-review-page-shell) :is(.employment-review-swal-popup, #stage3ReadOnlyWeekModal)) .table > :is(thead, tfoot) {
+    --bs-table-color: var(--employment-review-table-ink);
+    --bs-table-border-color: var(--employment-review-table-header-border);
+}
+
+:is(#employmentReviewWorkspace, body:has(.employment-review-page-shell) :is(.employment-review-swal-popup, #stage3ReadOnlyWeekModal)) .table > thead > tr > :is(th, td) {
+    background-color: var(--employment-review-table-header-bg);
+    color: var(--employment-review-table-ink);
+    border-color: var(--employment-review-table-header-border);
+}
+
+:is(#employmentReviewWorkspace, body:has(.employment-review-page-shell) :is(.employment-review-swal-popup, #stage3ReadOnlyWeekModal)) .table > tfoot > tr > :is(th, td) {
+    background-color: var(--employment-review-table-footer-bg);
+    color: var(--employment-review-table-ink);
+    border-top-color: var(--employment-review-table-footer-border);
+}
+
+:is(.employment-review-stage3-week-popup, #stage3ReadOnlyWeekModal) .weekly-hr-stage3-table {
+    min-width: 46rem;
 }
 
 .custom-swal-popup.historical-reconstruction-swal {
@@ -16126,6 +16218,66 @@ body.loader-active > *:not(.app-loader) {
 .swal2-popup.employment-review-swal-popup .swal2-html-container,
 .swal2-popup.employment-review-swal-popup .employment-review-swal-html-container {
     line-height: 1.45;
+}
+
+.employment-review-swal-container > .swal2-popup.weekly-hr-stage1-result-popup {
+    width: min(600px, calc(100vw - 1rem)) !important;
+    max-height: calc(100dvh - 1rem);
+    min-width: 0;
+    display: flex !important;
+    flex-direction: column;
+    box-sizing: border-box;
+}
+
+.weekly-hr-stage1-result-popup > :is(.swal2-title, .swal2-icon, .swal2-actions) {
+    flex-shrink: 0;
+}
+
+.weekly-hr-stage1-result-popup > .swal2-title {
+    font-size: clamp(1.05rem, 0.9rem + 0.7vw, 1.45rem);
+}
+
+.weekly-hr-stage1-result-popup > .swal2-html-container {
+    min-height: 0;
+    overflow: auto !important;
+    text-align: left;
+    margin-inline: clamp(0.65rem, 3vw, 1.1rem);
+}
+
+.weekly-hr-stage1-result-counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 0.55rem;
+    margin-block: 0 0.75rem;
+}
+
+.weekly-hr-stage1-result-counts > div {
+    padding: 0.5rem 0.65rem;
+    border: 1px solid currentColor;
+    border-radius: 0.4rem;
+}
+
+.weekly-hr-stage1-result-counts dd {
+    margin: 0;
+    font-weight: 700;
+    font-size: clamp(1rem, 0.9rem + 0.85vw, 1.4rem);
+}
+
+.weekly-hr-stage1-result-popup .weekly-hr-stage1-bulk-results {
+    min-width: 34rem;
+}
+
+.employment-review-stage2-transfer-table > table { min-width: 33rem; }
+.employment-review-stage2-transfer-table .employment-review-action-btn {
+    white-space: normal;
+}
+
+@media (max-height: 420px) {
+    .weekly-hr-stage1-result-popup > .swal2-icon {
+        font-size: 0.55rem;
+        margin-block: 0.45rem 0;
+    }
+    .weekly-hr-stage1-result-popup > .swal2-actions { margin-top: 0.4rem; }
 }
 
 .final-wto-reason-row {
@@ -16507,7 +16659,29 @@ body.loader-active > *:not(.app-loader) {
     min-width: 0;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.35rem;
+    gap: .15rem .5rem;
+}
+
+#employmentReviewStagesAccordion .workflow-stage-title {
+    font-weight: 600;
+}
+
+#employmentReviewStagesAccordion .workflow-stage-detail {
+    font-size: var(--review-small);
+}
+
+#employmentReviewStagesAccordion .workflow-stage-header .badge {
+    padding: .2em .45em;
+    white-space: normal;
+    text-align: start;
+}
+
+@layer application-buttons {
+    #employmentReviewWorkspace #employmentReviewStagesAccordion > .accordion-item > .accordion-header > .accordion-button {
+        min-height: 2rem !important;
+        padding: .25rem 2.65rem .25rem .65rem !important;
+        white-space: normal !important;
+    }
 }
 
 #employmentReviewStagesAccordion > .workflow-stage-current > .accordion-header > .accordion-button {
@@ -17399,17 +17573,82 @@ body :is(button, .btn, a.buttons-content, input[type="button"], input[type="subm
 }
 
 #employmentReviewWorkspace #reviewFiltersEnterScope {
-    display: grid;
-    grid-template-columns: minmax(10rem, 1fr) minmax(10rem, 1fr) minmax(16rem, 2fr) minmax(18rem, 2fr);
-    align-items: end;
-    gap: var(--review-space);
-    margin-inline: 0;
+    --review-group-width-before: 8.5rem;
+    --review-export-width-before: 13.75rem;
+    --review-group-width: var(--review-group-width-before);
+    --review-export-width: var(--review-export-width-before);
+    --review-branch-extra: calc(var(--review-group-width-before) + var(--review-export-width-before) -
+        var(--review-group-width) - var(--review-export-width));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: .23rem .35rem;
 }
 
-#employmentReviewWorkspace #reviewFiltersEnterScope > div {
-    width: auto;
+#employmentReviewWorkspace #reviewFiltersEnterScope > * {
     min-width: 0;
-    padding: 0;
+    max-width: 100%;
+}
+
+#employmentReviewWorkspace #reviewFiltersEnterScope .employment-review-date-filter {
+    flex: 0 1 11.5rem;
+    min-width: min(100%, 11.5rem);
+}
+#employmentReviewWorkspace #reviewFiltersEnterScope .employment-review-branch-filter {
+    flex: var(--review-branch-flex, 1 1 8rem);
+    max-width: min(100%, calc(9.5rem + var(--review-branch-extra)));
+}
+#reviewFiltersEnterScope .employment-review-employee-filter { flex: var(--review-employee-flex, 1 1 10.5rem); max-width: min(100%, 17rem); }
+#reviewFiltersEnterScope .employment-review-group-filter { flex: 0 0 var(--review-group-width); }
+#reviewFiltersEnterScope .employment-review-export-filter { flex: 0 0 var(--review-export-width); }
+#reviewFiltersEnterScope .employment-review-interim-filter { margin: 0 0 .25rem; }
+
+#employmentReviewWorkspace #reviewFiltersEnterScope :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
+}
+
+#employmentReviewWorkspace #reviewFiltersEnterScope :is(.form-label, .form-check-label) {
+    margin-bottom: .1rem;
+}
+
+#employmentReviewWorkspace #reviewFiltersEnterScope :is(.employment-review-group-filter, .employment-review-export-filter) .form-label {
+    display: block;
+    width: max-content;
+    white-space: nowrap;
+}
+
+#employmentReviewWorkspace #reviewFiltersEnterScope .employment-review-export-filter .form-label {
+    white-space: normal;
+}
+
+#employmentReviewWorkspace #reviewFiltersEnterScope .form-select {
+    min-height: 2rem;
+    padding-block: .2rem !important;
+    padding-inline-end: 1.8rem;
+}
+
+#employmentReviewWorkspace #reviewFiltersEnterScope :is(#employmentEmployeeLimit, #employmentExportScope) {
+    padding-inline: .45rem 1.45rem;
+    background-position: right .4rem center;
+    background-size: .85rem;
+}
+
+@layer application-buttons {
+    #employmentReviewWorkspace .employment-review-action-row .btn,
+    #employmentReviewWorkspace .employment-review-card > .card-footer .btn {
+        min-height: 1.9rem !important;
+        min-width: 0 !important;
+        max-width: 100%;
+        padding: .18rem .48rem !important;
+        font-size: var(--review-text) !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+    #employmentReviewWorkspace :is(#employmentEmployeeCoverageButton, #employmentPreviousGroup, #employmentNextGroup) {
+        min-width: 1.9rem !important;
+        padding-inline: .25rem !important;
+    }
 }
 
 #employmentReviewWorkspace #reviewFiltersEnterScope .ts-wrapper {
@@ -17433,6 +17672,22 @@ body :is(button, .btn, a.buttons-content, input[type="button"], input[type="subm
 
 #employmentReviewWorkspace .employment-review-scroll-container {
     overflow-x: hidden;
+}
+
+@media (min-height: 680px) {
+    @container employment-review (min-width: 42rem) {
+        .employment-review-page-shell #employmentReviewWorkspace .review-card-body {
+            display: flex;
+            overflow: hidden;
+        }
+        .employment-review-page-shell #employmentReviewWorkspace .employment-review-scroll-container {
+            container-type: size;
+            overflow: auto;
+        }
+        #employmentReviewWorkspace .employment-review-scroll-container .results-table-wrapper {
+            max-height: max(8rem, calc(100cqh - 2.5rem));
+        }
+    }
 }
 
 #employmentReviewWorkspace :is(.weekly-hr-stage1-table-shell, .stage3-decisions-table-wrapper) {
@@ -17630,16 +17885,12 @@ body :is(button, .btn, a.buttons-content, input[type="button"], input[type="subm
 .weekly-hr-stage1-day-editor .weekly-hr-stage1-editor-navigation { flex-wrap: wrap; flex-shrink: 0; }
 
 @container employment-review (max-width: 70rem) {
-    #employmentReviewWorkspace #reviewFiltersEnterScope {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
     #employmentReviewWorkspace .policy-preview-group-header { grid-template-columns: 1fr; }
     #employmentReviewWorkspace .employment-review-progress-step { flex-basis: 40%; }
     #employmentReviewWorkspace .employment-review-progress-arrow { display: none; }
 }
 
 @container employment-review (max-width: 40rem) {
-    #employmentReviewWorkspace #reviewFiltersEnterScope { grid-template-columns: 1fr; }
     #employmentReviewWorkspace .hr-review-days-grid { grid-template-columns: 1fr; }
     #employmentReviewWorkspace .employment-review-progress-step { flex-basis: 100%; }
     #employmentReviewWorkspace .review-card-body { display: block; overflow-y: auto; }
@@ -17735,7 +17986,7 @@ body :is(button, .btn, a.buttons-content, input[type="button"], input[type="subm
 }
 
 #employmentReviewWorkspace #reviewFiltersEnterScope > .employment-review-advanced-branch {
-    padding-right: 2rem;
+    padding-inline-end: 1.75rem;
 }
 
 #employmentReviewWorkspace :is(input, textarea)::placeholder,
@@ -20460,6 +20711,34 @@ body:has(main :is(.employee-add-page, .employee-edit-page)) .payroll-navigation 
     max-height: 36px;
     padding-block: 0 !important;
 }
+
+#employmentReviewWorkspace .employment-review-date-filter .clearable-wrapper {
+    --review-date-icon-inset: .45rem;
+    --review-date-clear-size: 1.4rem;
+    display: block;
+}
+
+#employmentReviewWorkspace .employment-review-date-filter .clearable-wrapper > input[type="date"] {
+    padding-inline-end: calc(var(--review-date-icon-inset) + var(--review-date-clear-size) + .3rem) !important;
+}
+
+#employmentReviewWorkspace .employment-review-date-filter input[type="date"]::-webkit-calendar-picker-indicator {
+    flex: 0 0 1.1rem;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0;
+    padding: 0;
+}
+
+#employmentReviewWorkspace .employment-review-date-filter .clearable-wrapper > .clear-btn {
+    right: calc(var(--review-date-icon-inset) + 1px) !important;
+    display: grid;
+    place-items: center;
+    width: var(--review-date-clear-size);
+    height: var(--review-date-clear-size);
+    font-size: 1.05rem;
+}
+
 #employmentReviewWorkspace #reviewFiltersEnterScope :is(#ypokatasthma, #reviewEmployee) + .ts-wrapper {
     box-sizing: border-box;
     height: 36px !important;
@@ -20499,15 +20778,6 @@ body:has(main :is(.employee-add-page, .employee-edit-page)) .payroll-navigation 
 #employmentReviewWorkspace #reviewFiltersEnterScope .ts-wrapper::after {
     right: .75rem;
 }
-/* Στα 1280px οι δύο στήλες διατηρούνται και με κλειστό πλευρικό μενού. */
-@media (max-width: 1280px) {
-    @container employment-review (min-width: 40rem) {
-        #employmentReviewWorkspace #reviewFiltersEnterScope {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-    }
-}
-
 /* Στάδιο 1: αναλογικός πίνακας με ελληνικό συλλαβισμό, μόνο στην εμφάνιση. */
 @media (min-width: 1280px) {
     #employmentReviewWorkspace .weekly-hr-stage1-table {
@@ -20627,6 +20897,11 @@ body:has(.employment-review-page-shell) {
         gap: .4rem;
     }
     @layer application-buttons {
+        #employmentReviewWorkspace #employmentReviewStagesAccordion > .accordion-item > .accordion-header > .accordion-button {
+            --bs-accordion-btn-icon-width: 1rem;
+            padding-inline: .4rem !important;
+            column-gap: .25rem;
+        }
         #employmentReviewWorkspace :is(.employment-review-action-btn, .employment-review-return-btn, .accordion-button),
         #employmentReviewWorkspace .employment-review-search-actions > .btn {
             min-width: 0 !important;
@@ -20764,6 +21039,53 @@ body:has(.employment-review-page-shell) {
     overflow-wrap: break-word;
 }
 .employment-review-swal-container .swal2-html-container > :last-child { margin-bottom: 0; }
+
+.employment-review-swal-container > .swal2-popup.employment-review-swal-popup.employment-loan-receipts-loading {
+    height: auto;
+    max-height: none !important;
+    overflow-y: hidden !important;
+    background-color: var(--bs-tertiary-bg, #f7f7f5) !important;
+}
+
+.employment-review-swal-container .employment-loan-receipts-loading > .swal2-title {
+    order: -1;
+    padding: .75rem 1rem;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--bs-success-text-emphasis, #0f5132);
+    background-color: var(--bs-success-bg-subtle, #d1e7dd);
+    border-bottom: 1px solid var(--bs-success-border-subtle, #a3cfbb);
+}
+
+.employment-review-swal-container .employment-loan-receipts-loading > .swal2-actions {
+    order: 1;
+    justify-content: center;
+    padding: .75rem 1rem .375rem;
+    background: transparent;
+}
+
+.employment-review-swal-container .employment-loan-receipts-loading .swal2-loader {
+    width: 2rem;
+    height: 2rem;
+    margin: 0;
+    border-width: .2rem;
+    border-color: var(--bs-success, #198754) transparent;
+}
+
+.employment-review-swal-container .employment-loan-receipts-loading > .swal2-html-container {
+    order: 2;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: .375rem 1rem .75rem;
+}
+
+.employment-loan-receipts-loading [role="timer"] {
+    margin: 0;
+    color: var(--bs-secondary-color, #495057);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
 .employment-review-swal-container .swal2-html-container :is(ol, ul) {
     padding-left: 1.6em;
     text-align: start;
@@ -20777,6 +21099,146 @@ body:has(.employment-review-page-shell) {
     gap: var(--review-swal-spacing);
 }
 .employment-review-swal-container .swal2-actions > button { max-width: 100%; margin: 0; }
+.employment-review-swal-container .historical-v2-preview-popup > .swal2-html-container {
+    max-height: none !important;
+    text-align: start;
+}
+.historical-v2-preview-popup :is(.historical-v2-preview-changes, .historical-v2-preview-issues) h3 {
+    margin: 0 0 .45rem;
+    font-size: 1rem;
+    font-weight: 650;
+}
+.historical-v2-preview-popup .historical-v2-preview-issues {
+    margin-block-end: 1rem;
+    padding: .65rem;
+    border: 1px solid #dfbf77;
+    border-radius: .45rem;
+    background: #fff8e6;
+}
+.historical-v2-preview-popup .historical-v2-preview-scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.historical-v2-preview-popup .historical-v2-preview-scroll > table {
+    width: 100%;
+    min-width: 36rem;
+    margin: 0;
+    font-size: clamp(.85rem, .8rem + .25cqi, 1rem);
+    font-variant-numeric: tabular-nums;
+    vertical-align: top;
+}
+.historical-v2-preview-popup .historical-v2-preview-changes .historical-v2-preview-scroll {
+    max-height: max(8rem, calc(100dvh - 21rem));
+}
+.historical-v2-preview-popup .historical-v2-preview-changes .historical-v2-preview-scroll > table {
+    min-width: 67rem;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.historical-v2-preview-popup .historical-v2-preview-changes th:nth-child(1) { width: 10%; }
+.historical-v2-preview-popup .historical-v2-preview-changes th:nth-child(2) { width: 13%; }
+.historical-v2-preview-popup .historical-v2-preview-changes th:nth-child(3) { width: 47%; }
+.historical-v2-preview-popup .historical-v2-preview-changes th:nth-child(n + 4) { width: 15%; }
+.historical-v2-preview-popup .historical-v2-preview-scroll :is(th, td) {
+    padding: .24rem .45rem;
+    line-height: 1.3;
+    hyphens: none;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+.historical-v2-preview-popup .historical-v2-preview-scroll th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #edf2f7;
+    white-space: nowrap;
+}
+.historical-v2-preview-popup .historical-v2-preview-scroll td:nth-child(-n + 2) {
+    white-space: nowrap;
+}
+.historical-v2-preview-popup .historical-v2-preview-changes :is(th, td):nth-child(n + 4) {
+    text-align: end;
+}
+.historical-v2-preview-popup .historical-v2-preview-changes tbody > tr:nth-child(even) > td {
+    background-color: #f5f8fb;
+}
+.historical-v2-preview-popup .historical-v2-preview-changes td:last-child {
+    font-weight: 600;
+}
+.employment-review-swal-container .employment-review-swal-popup.stage4-analysis-popup > .swal2-html-container {
+    max-height: none !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    padding-block: .35rem;
+}
+.stage4-analysis-popup :is(.stage4-analysis, .stage4-analysis-period) { text-align: start; }
+.stage4-analysis-popup .stage4-analysis-identity {
+    margin: 0 0 .65rem;
+    text-align: center;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.stage4-analysis-popup .stage4-analysis-overview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: .35rem;
+    margin: 0 0 .7rem;
+}
+.stage4-analysis-popup .stage4-analysis-overview > div { padding: .35rem .55rem; background: #f2f5f8; border-radius: .35rem; }
+.stage4-analysis-popup .stage4-analysis-overview :is(dt, dd) { margin: 0; }
+.stage4-analysis-popup .stage4-analysis-overview dd { font-variant-numeric: tabular-nums; }
+.stage4-analysis-popup :is(.stage4-analysis-group, .stage4-analysis-period) {
+    margin: .35rem 0;
+    border: 1px solid #d5dee8;
+    border-radius: .35rem;
+    overflow: hidden;
+}
+.stage4-analysis-popup :is(.stage4-analysis-group, .stage4-analysis-period) > summary {
+    padding: .35rem .55rem;
+    background: #edf2f7;
+    color: #283f58;
+    cursor: pointer;
+    font-weight: 600;
+}
+.stage4-analysis-popup .stage4-analysis-group > summary span {
+    display: inline-block;
+    margin-inline-start: .4em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.stage4-analysis-popup .stage4-analysis-group--additional > summary { background: #eef4fa; }
+.stage4-analysis-popup .stage4-analysis-group--overwork > summary { background: #ededf7; }
+.stage4-analysis-popup .stage4-analysis-group--general > summary { background: #e9f4ed; }
+.stage4-analysis-popup .stage4-analysis-group--special > summary { background: #edf0fb; }
+.stage4-analysis-popup .stage4-analysis-group--illegal > summary { background: #f9eeed; }
+.stage4-analysis-popup .stage4-analysis-group--pending > summary,
+.stage4-analysis-popup .stage4-analysis-notes { background: #fbf3e2; }
+.stage4-analysis-popup .stage4-analysis-table {
+    table-layout: fixed;
+    border-collapse: collapse;
+    width: 100%;
+    font-size: clamp(.85rem, 2.2cqi, .96rem);
+}
+.stage4-analysis-popup .stage4-analysis-table :is(th, td) {
+    padding: .25rem clamp(.25rem, 1.3cqi, .65rem);
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+.stage4-analysis-popup .stage4-analysis-table thead th { background: #f4f6f9; }
+.stage4-analysis-popup .stage4-analysis-table :is(td, th:not(:first-child)) {
+    width: clamp(5.2rem, 21cqi, 8rem);
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+}
+.stage4-analysis-popup .stage4-analysis-table tbody th { font-weight: normal; }
+.stage4-analysis-popup .stage4-analysis-table tbody tr:nth-child(even) { background: #f7f9fb; }
+.stage4-analysis-popup .stage4-analysis-table tfoot { border-top: 1px solid #d5dee8; font-weight: 700; }
+.stage4-analysis-popup .stage4-analysis-grand { margin-top: .65rem; background: #e8eff7; }
+.stage4-analysis-popup .stage4-analysis-notes { padding: .5rem .65rem; margin-top: .6rem; border-radius: .35rem; }
+.stage4-analysis-popup .stage4-analysis-notes h3 { margin: 0 0 .2rem; font-size: 1rem; }
+.stage4-analysis-popup .stage4-analysis-notes :is(p, ul) { margin: .2rem 0; }
+.stage4-analysis-popup .stage4-analysis-period > .stage4-analysis { padding: .35rem; }
 /* Τα εργαλεία εγγράφου παραμένουν μέσα στον υπάρχοντα προβολέα PDF. */
 .employment-review-swal-container > .swal2-popup.employment-review-swal-popup.ergani-submitted-pdf-popup--compact-portrait {
     width: min(46rem, calc(74dvh * .92), calc(100vw - 24px)) !important;
@@ -21127,7 +21589,7 @@ body:has(.employment-review-page-shell) {
     --review-text: var(--stage4-table-font);
     --review-small: var(--stage4-table-font);
     width: 100%;
-    min-width: 67rem;
+    min-width: 74rem;
     table-layout: fixed;
     font-size: var(--stage4-table-font);
     line-height: 1.4;
@@ -21143,12 +21605,14 @@ body:has(.employment-review-page-shell) {
     overflow-wrap: normal;
     hyphens: auto;
 }
-#employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-date { width: 9.5%; }
+#employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-date { width: 9%; }
 #employmentReviewWorkspace #employmentReviewStage4Collapse :is(.review-col-branch, .review-col-code) { width: 5%; }
-#employmentReviewWorkspace #employmentReviewStage4Collapse :is(.review-col-declared, .review-col-cards) { width: 10.5%; }
-#employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-apologistiko { width: 15.5%; }
+#employmentReviewWorkspace #employmentReviewStage4Collapse :is(.review-col-declared, .review-col-cards) { width: 10%; }
+#employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-apologistiko { width: 12.5%; }
+#employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-actual { width: 8%; }
 #employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-hours { width: 6.5%; }
-#employmentReviewWorkspace #employmentReviewStage4Collapse :is(.review-col-absences, .review-col-night, .review-col-holiday, .review-col-additional, .review-col-overwork, .review-col-overtime) { width: 6.25%; }
+#employmentReviewWorkspace #employmentReviewStage4Collapse .review-col-absences { width: 8%; }
+#employmentReviewWorkspace #employmentReviewStage4Collapse :is(.review-col-night, .review-col-holiday, .review-col-analysis, .review-col-sixth, .review-col-seventh) { width: 5.2%; }
 #employmentReviewWorkspace #employmentReviewStage4Collapse #resultsTable > tbody > .employee-detail-row > td:nth-child(n + 7) {
     white-space: normal;
     font-variant-numeric: tabular-nums;
@@ -21169,6 +21633,23 @@ body:has(.employment-review-page-shell) {
     hyphens: none;
 }
 #employmentReviewWorkspace #employmentReviewStage4Collapse .stage4-hours-value { min-width: 0; }
+@layer application-buttons {
+    #employmentReviewWorkspace #resultsTable .stage4-overtime-details {
+        background: transparent !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        color: inherit !important;
+        font: inherit !important;
+        min-height: 0 !important;
+        min-width: 0 !important;
+        padding: 0 !important;
+        vertical-align: baseline !important;
+    }
+    #employmentReviewWorkspace #resultsTable .stage4-overtime-details:focus-visible {
+        outline: 1px dotted currentColor !important;
+        outline-offset: 2px !important;
+    }
+}
 #employmentReviewWorkspace #employmentReviewStage4Collapse #resultsTable :is(.stage4-classification-pill, .stage4-sixth-day-pill, .stage4-sixth-day-badge, .stage4-seventh-day-badge, .badge) {
     max-width: 100%;
     white-space: normal;
@@ -21405,6 +21886,31 @@ body:has(.employment-review-page-shell) {
 }
 #wtoLeaveSummary strong { white-space: normal !important; }
 #wtoLeaveJson { min-width: 0; }
+#wtoLeaveApp .wto-leave-field {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(8rem, 1fr);
+    align-items: center;
+    gap: .55rem;
+}
+#wtoLeaveApp .wto-leave-field label {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+#wtoLeaveApp :is(#wtoLeaveBlockers, .wto-leave-review-notice) {
+    padding: .5rem .75rem;
+    color: #243b35;
+    background: #edf3ee;
+    border: 1px solid #b7c9c1;
+    border-radius: .375rem;
+}
+#wtoLeaveBlockers {
+    flex: 0 1 auto;
+    min-height: 3rem;
+    max-height: min(12rem, 25dvh);
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+#wtoLeaveBlockers li + li { margin-top: .5rem; }
 @container ergani-submission (max-width: 62rem) {
     :is(#wtoOvertimeCardBody, #wtoLeaveCardBody) > .row:first-of-type {
         grid-template-columns: repeat(2, minmax(0, 1fr));

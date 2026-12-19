@@ -116,10 +116,10 @@ const canonicalPrecedenceHtml = factsSandbox.render({ declared_category: 'ΕΡΓ
     has_zero_length_card_interval: true, is_holiday: false, is_locked: false });
 assert.match(canonicalPrecedenceHtml, /Υπάρχουν χτυπήματα κάρτας:\s*ΟΧΙ/);
 
-const scenarioFunctionSource = source.slice(
-    source.indexOf('function renderScenarioDetailsSection'),
-    source.indexOf('function intervalTextHtml')
-);
+const scenarioStart = source.indexOf('function renderScenarioDetailsSection(');
+const scenarioEnd = source.indexOf('\nfunction renderIntervalCell(', scenarioStart);
+assert.ok(scenarioStart >= 0 && scenarioEnd > scenarioStart);
+const scenarioFunctionSource = source.slice(scenarioStart, scenarioEnd);
 const scenarioSandbox = {
     scenarioCodeLabels: { ZERO_LENGTH_CARD_INTERVAL: 'Μηδενικό διάστημα κάρτας' },
     scenarioConfidenceLabel: () => 'Υψηλή',

@@ -39,17 +39,17 @@ assert.ok(!script.includes('JSON.stringify(data.payload'));
 const tableHead = view.match(/<thead[\s\S]*?<\/thead>/)?.[0] || '';
 const visibleHeaders = [...tableHead.matchAll(/<th>([^<]+)<\/th>/g)].map((match) => match[1]);
 assert.deepStrictEqual(visibleHeaders, [
-    'Κωδικός', 'ΑΦΜ', 'Εργαζόμενος', 'Ημερομηνία', 'Προς υποβολή',
+    'Κωδικός', 'ΑΦΜ', 'Εργαζόμενος', 'Ημερομηνία', 'Νόμιμη υπερωρία', 'Προς υποβολή',
     'Τύπος', 'Από', 'Έως', 'Κατάσταση'
 ]);
 for (const removedHeader of ['Βασικό τέλος', 'Πηγή', 'Νόμιμη υπερεργασία',
-    'Νόμιμη υπερωρία', 'Εκτός αυτόματης']) {
+    'Εκτός αυτόματης']) {
     assert.ok(!tableHead.includes(`<th>${removedHeader}</th>`), `header: ${removedHeader}`);
 }
 assert.match(script, /Number\(row\.excess_minutes\) > 0/);
 assert.match(script, />ΠΡΟΣΟΧΗ<\/td>/);
 assert.match(script, />ΕΤΟΙΜΟ<\/td>/);
-assert.match(script, />ΑΠΑΙΤΕΙ ΕΛΕΓΧΟ<\/td>/);
+assert.match(script, /'Λείπει το διάστημα' : 'ΑΠΑΙΤΕΙ ΕΛΕΓΧΟ'/);
 assert.match(script, /data-wto-overtime-tooltip="\$\{escapeHtml\(item\.message \|\| ''\)\}"/);
 assert.match(script, /<td class="wto-overtime-status-attention fw-semibold" tabindex="0"/);
 assert.ok(!script.includes('<tr class="wto-overtime-status-attention'));

@@ -25,6 +25,13 @@ const hire = '2020-01-01';
 const range = { from: day(10), through: day(11) };
 const facts = hours => ({ kathgoria_ergasias_apologistika: 'ΕΡΓ',
     ores_ergasias_apologistika: hours, ores_pragmatikhs_ergasias_apologistika: hours });
+const { DAILY_NUMBER_FIELDS } = require('../../server/services/ergazomenoi/apasxoliseisEmploymentReviewReportService');
+const frozenFacts = { ...Object.fromEntries(DAILY_NUMBER_FIELDS.map(([key]) => [key, 0])), ores_ergasias: 8,
+    repo_effective_identity: false, repo_apologistika: false, kyriakes_apologistika: false, argia_apologistika: false,
+    adeia_apologistika: false, astheneia_apologistika: false, sixth_day_hours: 0, seventh_day_hours: 0,
+    compensation_breakdown_apologistika: { policyVersion: 'synthetic-frozen-v1',
+        accumulationRule: 'BASE_ONCE_PREMIUMS_CUMULATIVE', amounts: { grossWorkAmount: null }, components: [] } };
+const actualDifference = differences => differences.find(item => item.field === 'ores_pragmatikhs_ergasias_apologistika');
 const afm = prefix => prefix + (Array.from(prefix).reduce((sum, digit, index) =>
     sum + Number(digit) * 2 ** (8 - index), 0) % 11 % 10);
 const now = new Date();
@@ -58,7 +65,7 @@ test('approved borrowed correction uses an active destination case without mutat
     const scope = side => ({ team, company_kod: side.company, ypokatasthma: side.branch,
         period_start: new Date(day(1)), period_end: new Date(day(30)) });
     const row = (side, date, hours) => ({ _id: oid(), team, company_kod: side.company, ypokatasthma: side.branch,
-        kodikos: side.code, hmeromhnia: new Date(date), ...facts(hours) });
+        kodikos: side.code, hmeromhnia: new Date(date), ...frozenFacts, ...facts(hours) });
     const seal = async (identity, rows, segmented = false) => {
         const period = scope(identity.side);
         const { snapshot, frozen_snapshot_fingerprint } = buildEmploymentPeriodFrozenSnapshot({
@@ -116,14 +123,14 @@ test('approved borrowed correction uses an active destination case without mutat
     await assert.rejects(service.previewCorrective(targetActor, selection), { code: 'LOAN_CORRECTIVE_BASELINE_REQUIRED' });
     await store('receipts').updateOne({ _id: receiptKey(day(10)) }, { $set: { receivedAt: receipts[0].receivedAt } });
     const first = await service.previewCorrective(targetActor, selection);
-    assert.deepEqual(first.rows.map(item => [item.day, item.source_case_id, item.differences[0].difference]), [[day(10), 'source-1', 1]]);
+    assert.deepEqual(first.rows.map(item => [item.day, item.source_case_id, actualDifference(item.differences).difference]), [[day(10), 'source-1', 1]]);
     assert.equal(await store('correctiveApprovals').countDocuments({}), 0);
 
     await sourceCase(2, 10);
     await assert.rejects(service.receiveCorrective(targetActor, { ...selection, confirmed: true, confirmation: first.confirmation }),
         { code: 'LOAN_PREVIEW_STALE' });
     const current = await service.previewCorrective(targetActor, selection);
-    assert.deepEqual(current.rows.map(item => [item.day, item.source_case_id, item.differences[0].difference]), [[day(10), 'source-2', 2]]);
+    assert.deepEqual(current.rows.map(item => [item.day, item.source_case_id, actualDifference(item.differences).difference]), [[day(10), 'source-2', 2]]);
     const command = { ...selection, confirmed: true, confirmation: current.confirmation };
     const concurrent = await Promise.all([service.receiveCorrective(targetActor, command), service.receiveCorrective(targetActor, command)]);
     assert.deepEqual(concurrent.map(result => result.changed).sort(), [0, 1]);
@@ -149,12 +156,12 @@ test('approved borrowed correction uses an active destination case without mutat
 
     await sourceCase(3, 11);
     const renewed = await service.previewCorrective(targetActor, selection);
-    assert.equal(renewed.rows[0].differences[0].difference, 1);
+    assert.equal(actualDifference(renewed.rows[0].differences).difference, 1);
     await service.receiveCorrective(targetActor, { ...selection, confirmed: true, confirmation: renewed.confirmation });
     const revised = await Corrective.collection.findOne({ case_id: 'destination-one' });
     assert.equal(revised.corrected_context.loan_transfer_corrections.length, 1);
     assert.equal(revised.corrected_context.loan_transfer_corrections[0].before.ores_ergasias_apologistika, 8);
-    assert.equal(revised.corrected_context.loan_transfer_corrections[0].differences[0].difference, 3);
+    assert.equal(actualDifference(revised.corrected_context.loan_transfer_corrections[0].differences).difference, 3);
     assert.equal(revised.corrected_result.economic_deferral.obligations.length, 1);
     const session = { userId: targetActor.user, userRole: targetActor.role };
     await closeCorrectiveCase({ session, scope: sealedTarget.period, caseId: 'destination-one', reason: 'Συνθετική ολοκλήρωση' });
@@ -167,8 +174,8 @@ test('approved borrowed correction uses an active destination case without mutat
     } });
     await sourceCase(4, 12);
     const next = await service.previewCorrective(targetActor, selection);
-    assert.equal(next.rows[0].differences[0].before, 11);
-    assert.equal(next.rows[0].differences[0].difference, 1);
+    assert.equal(actualDifference(next.rows[0].differences).before, 11);
+    assert.equal(actualDifference(next.rows[0].differences).difference, 1);
     await service.receiveCorrective(targetActor, { ...selection, confirmed: true, confirmation: next.confirmation });
     const second = await Corrective.collection.findOne({ case_id: 'destination-two' });
     assert.equal(second.corrected_context.loan_transfer_corrections[0].before_evidence.case_id, 'destination-one');

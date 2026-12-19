@@ -6,6 +6,8 @@ const { LEGACY_FALLBACK_ASSUMED, buildLegacyFallbackCompensation } = require('./
 
 const { FIELD: TIME_SHIFT_FIELD, approvedTimeShiftUpdate } = require('./apasxoliseisApprovedTimeShiftService');
 const { FLAG, approvedHourlyLeaveUpdate } = require('./apasxoliseisApprovedHourlyLeaveService');
+const { FIELD: companyToleranceField, validValue: validCompanyTolerance } = require('./correctiveHistoricalPolicyService');
+const { resolveFlexibleAccounting } = require('./employmentFlexibleAccountingService');
 
 const {
     buildAutoAttendanceReset,
@@ -41,7 +43,13 @@ function withRecordedDailyType(row, employee) {
 }
 
 function buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee, argiesDateSet,
-    proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0, approvedHourlyLeave = null, approvedTimeShift = null, operations }) {
+    proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0, approvedHourlyLeave = null, approvedTimeShift = null, operations, employmentTimeResult }) {
+    if (employmentTimeResult) {
+        const { isProtectedEmploymentTimeRow } = require('./employmentCalculationEvidenceService');
+        return Object.freeze({ calculationRow: row, workingRow: row, update: {},
+            unresolved: employmentTimeResult.coverage === 'UNKNOWN', employmentTimeResult,
+            ...(isProtectedEmploymentTimeRow(row) ? { manualOwnership: 'LOCKED_HR_ROW' } : {}) });
+    }
     effectiveEmployee = withRecordedDailyType(row, effectiveEmployee);
     if (effectiveEmployee?.history_terms_unavailable === true &&
         effectiveEmployee.legacy_fallback_status !== LEGACY_FALLBACK_ASSUMED) return {
@@ -123,7 +131,41 @@ function buildEmploymentDailyPreliminaryUpdate({ row, effectiveEmployee, argiesD
 }
 
 function buildEmploymentDailyCalculationUpdate({ row, effectiveEmployee, argiesDateSet, weeklyState,
-    appliedProtectionContext, proorhProseleyshMinutes = 0, proorhApoxorhshMinutes = 0, approvedHourlyLeave = null, approvedTimeShift = null, operations }) {
+    appliedProtectionContext, proorhProseleyshMinutes = 0, proorhApoxorhshMinutes, approvedHourlyLeave = null, approvedTimeShift = null, operations, employmentTimeResult,
+    companySettings, integrateVersionedWorkflow = false, preserveVersionedPayableEvidence = false }) {
+    if (employmentTimeResult) {
+        const preliminary = buildEmploymentDailyPreliminaryUpdate({ row, employmentTimeResult });
+        if (preliminary.manualOwnership || approvedHourlyLeave?.protected || approvedTimeShift?.protected)
+            return Object.freeze({ ...preliminary, update: {}, sanitizedUpdate: {}, protectionDiagnostics: [] });
+        const workflow = integrateVersionedWorkflow && effectiveEmployee
+            ? buildVersionedWorkflowUpdate({ row, effectiveEmployee, argiesDateSet, approvedHourlyLeave,
+                approvedTimeShift, operations, companySettings, proorhProseleyshMinutes,
+                proorhApoxorhshMinutes, employmentTimeResult, preserveVersionedPayableEvidence })
+            : null;
+        let result = workflow?.result ?? employmentTimeResult;
+        if (preserveVersionedPayableEvidence && result.date >= '2026-11-01') {
+            const { resolveCertifiedHolidayCreditedSeconds } = require('./apasxoliseisDailyActualWorkFactsService');
+            result = { ...result, holidayCreditedSeconds: workflow
+                ? resolveCertifiedHolidayCreditedSeconds({ ...row, ...workflow.update }, result) : null };
+        }
+        const overtime = operations.calculateAdditionalAndOverworkForDay({ employmentTimeResult: result });
+        const update = { ...workflow?.update,
+            ...require('./employmentTimeResultProjection').projectEmploymentTimeResult(result, overtime) };
+        if (workflow && !approvedHourlyLeave?.arrangementEffective && !approvedTimeShift?.arrangementEffective) {
+            const comparison = resolveFlexibleAccounting(row, effectiveEmployee, proorhApoxorhshMinutes, false, operations);
+            if (comparison?.update) Object.assign(update, comparison.update);
+        }
+        if (workflow?.update.compensation_breakdown_apologistika?.history_terms_unavailable)
+            update.compensation_breakdown_apologistika = workflow.update.compensation_breakdown_apologistika;
+        const protectedUpdate = operations.sanitizeAppliedRepoTransferUpdate({ rowId: row._id,
+            currentRow: row, update, protectionContext: appliedProtectionContext });
+        return Object.freeze({ ...preliminary, employmentTimeResult: result, update,
+            ...(workflow ? { workingRow: { ...row, ...protectedUpdate.sanitizedUpdate } } : {}),
+            sanitizedUpdate: protectedUpdate.sanitizedUpdate,
+            protectionDiagnostics: [...(protectedUpdate.diagnostics || []),
+                ...(integrateVersionedWorkflow && approvedHourlyLeave?.requiresHrReview ? [approvedHourlyLeave.reason] : []),
+                ...(integrateVersionedWorkflow && approvedTimeShift?.requiresHrReview ? [approvedTimeShift.reason] : [])] });
+    }
     effectiveEmployee = withRecordedDailyType(row, effectiveEmployee);
     if (effectiveEmployee?.history_terms_unavailable === true &&
         effectiveEmployee.legacy_fallback_status !== LEGACY_FALLBACK_ASSUMED)
@@ -190,7 +232,66 @@ function buildEmploymentDailyCalculationUpdate({ row, effectiveEmployee, argiesD
             ...(approvedTimeShift?.requiresHrReview ? [approvedTimeShift.reason] : [])] });
 }
 
+function buildVersionedWorkflowUpdate({ employmentTimeResult: result, companySettings, preserveVersionedPayableEvidence, ...options }) {
+    const { row, effectiveEmployee, approvedHourlyLeave, approvedTimeShift, proorhApoxorhshMinutes } = options;
+    if (row.ergani_pipeline?.cards_pending !== false || approvedHourlyLeave?.requiresHrReview ||
+        approvedTimeShift?.requiresHrReview) return null;
+
+    // Keep the existing daily classifications and accounting intervals. V2
+    // owns the exact attendance, premiums and overtime projected afterwards.
+    const plan = buildEmploymentDailyCalculationUpdate(options);
+    const update = { ...plan.update };
+    const hoursAsSeconds = value => typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? Math.round(value * 3600) : null;
+    const matchingAttendance = result.coverage === 'CERTIFIED' && result.actualSeconds !== null &&
+        result.actualSeconds === hoursAsSeconds(update.ores_pragmatikhs_ergasias_apologistika);
+    const unclassified = update.kathgoria_adeias_apologistika === 'POSSIBLE_LEAVE' &&
+        !row.adeia_apologistika && !row.astheneia_apologistika && !row.apousia_apologistika && !row.repo_apologistika;
+    // The audited change must restore the typed state of an unclassified day.
+    if (unclassified) update.apousia_apologistika = false;
+    if (!matchingAttendance || unclassified) delete update.ores_apoysias_apologistika;
+    const canBridgePayable = matchingAttendance && !unclassified && !plan.unresolved &&
+        !effectiveEmployee.history_terms_unavailable && effectiveEmployee.legacy_fallback_status !== LEGACY_FALLBACK_ASSUMED &&
+        validCompanyTolerance(proorhApoxorhshMinutes) &&
+        typeof companySettings?.apoysies_meionoyn_apodoxes === 'boolean' &&
+        hoursAsSeconds(update.ores_ergasias_apologistika) !== null &&
+        (result.recognizedSeconds == null || result.recognizedSeconds === hoursAsSeconds(update.ores_ergasias_apologistika));
+    if (!canBridgePayable || preserveVersionedPayableEvidence) return { update, result };
+    const { buildPayableResult, remainingAbsenceMinutes } =
+        require('../../../public/js/ergazomenoi/programmata/employmentReviewNumbers');
+    const payableRow = { ...row, ...update };
+    const actualWorkMinutes = result.actualSeconds / 60;
+    const absenceMinutes = remainingAbsenceMinutes(payableRow, actualWorkMinutes);
+    const payable = buildPayableResult(payableRow, {
+        companySettings: { ...companySettings, [companyToleranceField]: proorhApoxorhshMinutes },
+        actualWorkMinutes, absenceMinutes
+    });
+    const recognizedSeconds = payable.recognizedWorkMinutes * 60;
+    const payableSeconds = payable.payableMinutes * 60;
+    if (!Number.isSafeInteger(payable.payableMinutes) || (absenceMinutes === null && !payable.reducesPay) ||
+        (result.payableSeconds != null && result.payableSeconds !== payableSeconds)) return { update, result };
+    const deductibleAbsenceSeconds = hoursAsSeconds(payable.deductibleAbsenceHours);
+    return { update, result: { ...result, recognizedSeconds, payableSeconds,
+        pending: result.pending.filter(reason => reason !== 'PAYABLE_TIME_UNVERIFIED'),
+        provenance: { ...result.provenance, payable: { ...result.provenance?.payable,
+            policyVersion: payable.policyVersion, reducesPay: payable.reducesPay, actualSeconds: result.actualSeconds,
+            earlyDepartureToleranceMinutes: proorhApoxorhshMinutes, recognizedSeconds, payableSeconds,
+            deductibleAbsenceSeconds } } } };
+}
+
 function buildStage1EffectiveHolidayDailyCalculationUpdate({ row, holidayContext, ...options }) {
+    const companySettings = holidayContext?.companySettings;
+    const tolerance = companySettings?.[companyToleranceField];
+    if (!validCompanyTolerance(options.proorhApoxorhshMinutes) && validCompanyTolerance(tolerance)) {
+        options.proorhApoxorhshMinutes = tolerance;
+    }
+    if (options.employmentTimeResult) {
+        const { employmentTimeCalculationContext } = require('./employmentCalculationEvidenceService');
+        // Approved historical plans are reconciled byte for byte. Their
+        // evidence already carries the independently certified period policy.
+        options.integrateVersionedWorkflow = Boolean(employmentTimeCalculationContext());
+        if (!options.integrateVersionedWorkflow) return buildEmploymentDailyCalculationUpdate({ row, ...options });
+    }
     const noCardsDisplayStatus = resolveNoCardsDisplayStatus(row, holidayContext);
     const effectiveHoliday = noCardsDisplayStatus === 'ΑΡΓΙΑ';
     const rowDate = new Date(row?.hmeromhnia);
@@ -205,6 +306,7 @@ function buildStage1EffectiveHolidayDailyCalculationUpdate({ row, holidayContext
     const plan = buildEmploymentDailyCalculationUpdate({
         ...options,
         row: calculationRow,
+        companySettings,
         argiesDateSet: new Set(holidayContext?.argiesByDateKey?.keys?.() || [])
     });
     return Object.freeze({

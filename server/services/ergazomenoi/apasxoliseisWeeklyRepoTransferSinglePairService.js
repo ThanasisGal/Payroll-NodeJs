@@ -557,7 +557,9 @@ function buildRowInfo(row, contexts) {
         apologistikaState,
         employmentProfile: contexts.employmentProfile
     });
-    const actualWorkFacts = resolveDailyActualWorkFacts(row, {
+    const stored = contexts.timeEvidence?.get(dateKey);
+    const actualWorkFacts = stored ? { actualWorkHours: stored.actual / 3600,
+        countsAsActualWorkDay: stored.actual > 0, reasons: [] } : resolveDailyActualWorkFacts(row, {
         calculatedWorkHoursAuthoritative: sameRunDailyCalculated || row.is_locked === true
     });
 
@@ -580,6 +582,53 @@ function buildRowInfo(row, contexts) {
         apologistikaState,
         actualWorkFacts
     };
+}
+
+function usesNormalRepoTimeEvidence(rows) {
+    return process.env.PAYROLL_NORMAL_EMPLOYMENT_V2_ENABLED === 'true' && rows.every(row =>
+        dateKeyUtc(row.hmeromhnia) >= '2026-11-01') && rows.some(row =>
+        row.employment_time_result?.provenance?.authority?.kind === 'OPEN' &&
+        row.employment_time_result?.provenance?.origin === 'OPEN');
+}
+
+function repoTimeEvidence(rows) {
+    const { read, sum } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+    const values = new Map();
+    for (const row of rows) {
+        const day = dateKeyUtc(row.hmeromhnia), stored = read(row);
+        if (row.ergani_pipeline?.cards_pending !== false || row.ergani_pipeline?.calculation_pending !== false ||
+            row.ergani_pipeline?.employment_loan || stored?.result.date !== day ||
+            stored.result.coverage !== 'CERTIFIED' || !stored.intervals || stored.actual === null ||
+            stored.intervals.some(span => span.workDate !== day) || sum(stored.intervals.map(span => span.seconds)) !== stored.actual) return null;
+        values.set(day, stored);
+    }
+    return values;
+}
+
+function previewV2RepoWorkdays(rows, evidence, profile, sourceDate, targetDate) {
+    const { calculateEmploymentTime } = require('./employmentTimeCalculationService');
+    const days = rows.map(row => {
+        const date = dateKeyUtc(row.hmeromhnia), { result } = evidence.get(date);
+        const type = { 0: 'FULL', 1: 'PARTIAL', 2: 'ROTATIONAL' }[normalizeEmploymentType(profile.typos_apasxolhshs)];
+        const workdays = Number(profile.hmeres_ergasias_ebdomadas);
+        const regime = profile.eidikh_kathgoria_ergazomenoy === '0009' && type === 'FULL' && workdays === 5
+            ? 'HOTEL' : result.provenance?.regimeSource === 'RECORDED_WORK_TERMS_GENERAL_COMPATIBILITY' ? 'GENERAL' : null;
+        const terms = result.provenance?.input?.terms || (type && regime ? { type, workdays, regime } : null);
+        return { date, terms, coverage: 'CERTIFIED', role: date === sourceDate ? 'REGULAR' : date === targetDate
+            ? 'REST' : result.dayRole, declaredSeconds: result.declaredSeconds,
+            annualLeave: row.adeia_apologistika === true && row.kathgoria_adeias_apologistika === 'ΑΔΚΑΝ',
+            hotelWorkedDeclaredRest: row.repo === true && row.repo_apologistika === false };
+    }).sort((a, b) => a.date.localeCompare(b.date));
+    const intervals = [...evidence.values()].flatMap(item => item.intervals.map(({ start, end, workDate, sourceRef }) =>
+        ({ start, end, workDate, sourceRef })));
+    const result = calculateEmploymentTime({ from: days[0].date, through: days.at(-1).date, days, intervals,
+        holidays: rows.filter(row => row.argia || row.argia_apologistika).map(row => dateKeyUtc(row.hmeromhnia)) });
+    const [week] = result.weeks;
+    const sixth = result.intervals.find(span => span.dayRole === 'SIXTH' && span.category !== 'UNRESOLVED');
+    const seventh = result.intervals.find(span => span.dayRole === 'SEVENTH');
+    return { policyVersion: result.ruleVersion, status: week.status === 'DETERMINED' ? SIXTH_DAY_STATUS.READY : SIXTH_DAY_STATUS.NEEDS_HR_DECISION,
+        reasons: week.reasons, sixthDay: sixth ? { date: sixth.date } : null, seventhDay: seventh ? { date: seventh.date } : null,
+        dailyFacts: result.days.map(day => ({ countsAsActualWorkDay: evidence.get(day.date).actual > 0 })) };
 }
 
 function sourceExclusions(info) {
@@ -820,6 +869,10 @@ function analyzeWeeklyRepoTransferSinglePairInternal(input = {}, options = {}) {
     if (rows.some((row) => !isPlainObject(row))) {
         return buildResult({ ...base, reasons: ['INVALID_WEEK_ROW'] });
     }
+    const normalV2 = usesNormalRepoTimeEvidence(rows);
+    const timeEvidence = normalV2 ? repoTimeEvidence(rows) : null;
+    if (normalV2 && !timeEvidence) return buildResult({ ...base, status: ELIGIBILITY_STATUS.NEEDS_REVIEW,
+        reasons: ['EMPLOYMENT_REVIEW_V2_REASSESSMENT_REQUIRED'] });
 
     const keys = rows.map((row) => dateKeyUtc(row.hmeromhnia));
     if (keys.some((key) => !key)) {
@@ -906,12 +959,14 @@ function analyzeWeeklyRepoTransferSinglePairInternal(input = {}, options = {}) {
     const rowInfos = rows.map((row) =>
         buildRowInfo(row, {
             holidayByDateKey,
+            timeEvidence,
             existingAuditCountByRowKey,
             sameRunDailyCalculatedRowIds: input.sameRunDailyCalculatedRowIds,
             employmentProfile: profile
         })
     );
-    const preTransferFacts = rows.map((row) => resolveDailyActualWorkFacts(row));
+    const preTransferFacts = timeEvidence ? rowInfos.map(info => info.actualWorkFacts) :
+        rows.map((row) => resolveDailyActualWorkFacts(row));
     const unresolvedSinglePunch = rows.some((row) =>
         !require('./apasxoliseisOrphanCardResolutionService').isApprovedOrphanResolution(row) &&
         resolveCardPairVerification(row).unresolvedPairs.some((pair) =>
@@ -1122,7 +1177,8 @@ function analyzeWeeklyRepoTransferSinglePairInternal(input = {}, options = {}) {
         }
         return row;
     });
-    const sixthSeventhDay = analyzeWeeklySixthSeventhDay({
+    const sixthSeventhDay = timeEvidence ? previewV2RepoWorkdays(sixthDayProjectionRows, timeEvidence, profile,
+        cleanSources[0].dateKey, cleanTargets[0].dateKey) : analyzeWeeklySixthSeventhDay({
         weekRows: sixthDayProjectionRows,
         effectiveProfile: profile,
         allowDeclaredRepoIdentityOverride: true,
@@ -1360,6 +1416,9 @@ function analyzeWeeklyRepoTransferSinglePairV2(input = {}) {
                 Number.isSafeInteger(value) && value >= 1 && value <= 6
         }
     );
+    const normalV2 = usesNormalRepoTimeEvidence(rows);
+    const timeEvidence = normalV2 ? repoTimeEvidence(rows) : null;
+    if (normalV2 && !timeEvidence) return withScenarioVersion(establishedResult, SCENARIO_VERSION_V2);
     const noWorkSemantic = resolveNoWorkDaySemanticFromWorkTerms(profile);
     if (rows.length !== 7 || rows.some((row) => !isPlainObject(row))) {
         return withScenarioVersion(establishedResult, SCENARIO_VERSION_V2);
@@ -1368,6 +1427,7 @@ function analyzeWeeklyRepoTransferSinglePairV2(input = {}) {
     const rowInfos = rows.map((row) =>
         buildRowInfo(row, {
             holidayByDateKey: input.holidayByDateKey || new Map(),
+            timeEvidence,
             existingAuditCountByRowKey: input.existingAuditCountByRowKey || new Map(),
             sameRunDailyCalculatedRowIds: input.sameRunDailyCalculatedRowIds || new Set(),
             employmentProfile: profile
@@ -1534,6 +1594,7 @@ function analyzeDeferredCrossPeriodRepoTransfer(input = {}) {
 }
 
 module.exports = {
+    usesNormalRepoTimeEvidence,
     analyzeWeeklyRepoTransferSinglePair,
     analyzeWeeklyRepoTransferSinglePairV1,
     analyzeWeeklyRepoTransferSinglePairV2,

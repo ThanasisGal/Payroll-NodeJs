@@ -1,4 +1,5 @@
 'use strict';
+const { isReceivedLoan, lockedLoanError } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 
 const crypto = require('crypto');
 const { canonicalize } = require('./apasxoliseisPeriodFrozenSnapshotService');
@@ -122,9 +123,12 @@ function normalizeCorrectionCommands(input) {
 function reconstructCorrectedHistoricalResult({ baselineSnapshot, commands, runAuthoritativeWeek, runAuthoritativeDailySlice }) {
     const normalized = normalizeCorrectionCommands({ corrections: commands });
     const byKey = new Map(normalized.map((command) => [`${command.employee_kodikos}|${command.date}`, command]));
-    const baselineRows = baselineSnapshot?.daily_results || [];
+    const baselineRows = new Map((baselineSnapshot?.daily_results || [])
+        .map(row => [`${row.kodikos}|${String(row.hmeromhnia).slice(0, 10)}`, row]));
     for (const key of byKey.keys()) {
-        if (!baselineRows.some((row) => `${row.kodikos}|${String(row.hmeromhnia).slice(0, 10)}` === key)) {
+        const row = baselineRows.get(key);
+        if (isReceivedLoan(row)) throw lockedLoanError();
+        if (!row) {
             throw commandError('CORRECTIVE_BASELINE_ROW_NOT_FOUND', 'Η διορθωτική εντολή δεν αντιστοιχεί σε γραμμή του παγωμένου αποτελέσματος.');
         }
     }

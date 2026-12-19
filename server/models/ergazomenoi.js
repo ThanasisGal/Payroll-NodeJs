@@ -493,6 +493,13 @@ const ProdhlomenaOrariaSchema = new Schema(
             validate: { validator: validTimeShiftCompensation,
                 message: 'Time shift compensation intervals and minute totals must agree.' }
         },
+        employment_time_result: { type: Schema.Types.Mixed },
+        ores_ypervasis_symvatikou_orariou_apologistika: { type: Number },
+        ores_ypervasis_symvatikou_orariou_nyxtas_apologistika: { type: Number },
+        ores_ypervasis_symvatikou_orariou_argion_apologistika: { type: Number },
+        ores_ypervasis_symvatikou_orariou_argion_nyxtas_apologistika: { type: Number },
+        sixth_day_hours: { type: Number },
+        seventh_day_hours: { type: Number },
         compensation_breakdown_apologistika: { type: Schema.Types.Mixed, default: null },
         ores_nyxtas_apologistika: { type: Number, default: 0 },
         ores_argion_prosayxhsh_apologistika: { type: Number, default: 0 },
@@ -505,6 +512,10 @@ const ProdhlomenaOrariaSchema = new Schema(
         ores_nominhs_yperorias_nyxtas_apologistika: { type: Number, default: 0 },
         ores_nominhs_yperorias_argion_apologistika: { type: Number, default: 0 },
         ores_nominhs_yperorias_argion_nyxtas_apologistika: { type: Number, default: 0 },
+        ores_eidika_egkekrimenhs_yperorias_apologistika: { type: Number },
+        ores_eidika_egkekrimenhs_yperorias_nyxtas_apologistika: { type: Number },
+        ores_eidika_egkekrimenhs_yperorias_argion_apologistika: { type: Number },
+        ores_eidika_egkekrimenhs_yperorias_argion_nyxtas_apologistika: { type: Number },
         ores_paranomhs_yperorias_apologistika: { type: Number, default: 0 },
         ores_paranomhs_yperorias_nyxtas_apologistika: { type: Number, default: 0 },
         ores_paranomhs_yperorias_argion_apologistika: { type: Number, default: 0 },
@@ -564,6 +575,7 @@ ProdhlomenaOrariaSchema.pre('init', function rejectMalformedArrangementArrays(ra
     }
 });
 
+require('../utils/ergazomenoi/employmentLoanRecordProtection').protectReceivedLoanRecords(ProdhlomenaOrariaSchema);
 const ProdhlomenaOrariaModel = model('ProdhlomenaOraria', ProdhlomenaOrariaSchema);
 
 const ProdhlomenaOrariaAuditSchema = new Schema(
@@ -586,7 +598,9 @@ const ProdhlomenaOrariaAuditSchema = new Schema(
         reason: { type: String, trim: true },
 
         oldValues: { type: Object, default: {} },
-        newValues: { type: Object, default: {} }
+        newValues: { type: Object, default: {} },
+        historical_v2_classification: { type: Schema.Types.Mixed, select: false, immutable: true },
+        stage3_v2_reassessment: { type: Schema.Types.Mixed, select: false, immutable: true }
     },
     {
         collection: 'Prodhlomena_Oraria_Audit'
@@ -807,6 +821,10 @@ const OrariaApologistikaSchema = new Schema(
         ores_nominhs_yperorias_nyxtas_apologistika: { type: Number, default: 0 },
         ores_nominhs_yperorias_argion_apologistika: { type: Number, default: 0 },
         ores_nominhs_yperorias_argion_nyxtas_apologistika: { type: Number, default: 0 },
+        ores_eidika_egkekrimenhs_yperorias_apologistika: { type: Number },
+        ores_eidika_egkekrimenhs_yperorias_nyxtas_apologistika: { type: Number },
+        ores_eidika_egkekrimenhs_yperorias_argion_apologistika: { type: Number },
+        ores_eidika_egkekrimenhs_yperorias_argion_nyxtas_apologistika: { type: Number },
         ores_paranomhs_yperorias_apologistika: { type: Number, default: 0 },
         ores_paranomhs_yperorias_nyxtas_apologistika: { type: Number, default: 0 },
         ores_paranomhs_yperorias_argion_apologistika: { type: Number, default: 0 },

@@ -200,7 +200,8 @@ test('edit page reads History and renders without writes when mongooseOptions re
     };
     const legacy = { ...shared, _id: '69e8ca00b198b803164b7731', aa_eggrafhs: '0001' };
     delete legacy.hmeromhnia_isxyos_oron_ergasias_apo;
-    delete legacy.hmeromhnia_isxyos_oron_ergasias_eos;
+    // The legacy row has its own documented end of employment terms.
+    legacy.hmeromhnia_isxyos_oron_ergasias_eos = new Date('2026-04-23');
     const modern = { ...shared, _id: '6a65e737a2ce245e430d4d70', aa_eggrafhs: '0002',
         employment_profile_source: 'ERGOMENOI_CONTROLLER', afora_allagh_oron_ergasias: true,
         updatedAt: new Date('2026-09-26T07:30:00.000Z') };

@@ -177,6 +177,27 @@
       "showInPrivileges": true
     },
     {
+      "form": "EmploymentOvertimeApprovals",
+      "formLabel": "Ειδικές εγκρίσεις υπερωρίας",
+      "sidebarOrder": 12200,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "EmploymentOvertimeApprovalsVerify",
+      "formLabel": "Ειδικές εγκρίσεις υπερωρίας — Επαλήθευση",
+      "sidebarOrder": 12210,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
+      "form": "EmploymentOvertimeApprovalsRevoke",
+      "formLabel": "Ειδικές εγκρίσεις υπερωρίας — Ανάκληση",
+      "sidebarOrder": 12220,
+      "active": true,
+      "showInPrivileges": true
+    },
+    {
       "form": "ApologistikosPinakasOrarion",
       "formLabel": "Απολογιστικός Πίνακας Ωραρίων",
       "sidebarOrder": 13000,
@@ -1530,6 +1551,18 @@
       ],
       "includes": [],
       "controls": 19,
+      "kind": "page"
+    },
+    {
+      "template": "views/ergazomenoi/programmata/employmentOvertimeApprovals.ejs",
+      "routes": [
+        {
+          "method": "get",
+          "path": "/ergazomenoi/programmata/employment-overtime-approvals"
+        }
+      ],
+      "includes": [],
+      "controls": 44,
       "kind": "page"
     },
     {

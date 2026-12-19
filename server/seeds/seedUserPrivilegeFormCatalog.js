@@ -1,10 +1,28 @@
-require('dotenv').config();
 const mongoose = require('mongoose');
 const UserPrivilegeFormCatalogModel = require('../models/userPrivilegeFormCatalog');
 const {
     USER_PRIVILEGE_FORM_CATALOG_SEED,
     validateCatalogSeed
 } = require('./userPrivilegeFormCatalogSeedData');
+
+function buildCatalogSeedOperations(entries = validateCatalogSeed()) {
+    return entries.map((entry) => ({
+        updateOne: {
+            filter: { form: entry.form },
+            update: {
+                $setOnInsert: { form: entry.form },
+                $set: {
+                    formLabel: entry.formLabel,
+                    sidebarOrder: entry.sidebarOrder,
+                    active: entry.active,
+                    showInPrivileges: entry.showInPrivileges
+                }
+            },
+            upsert: true,
+            runValidators: true
+        }
+    }));
+}
 
 async function main() {
     const apply = process.argv.includes('--apply');
@@ -23,26 +41,11 @@ async function main() {
         return;
     }
 
+    require('dotenv').config();
     if (!process.env.MONGODB_URL) throw new Error('Δεν έχει οριστεί MONGODB_URL');
     await mongoose.connect(process.env.MONGODB_URL);
     try {
-        const operations = entries.map((entry) => ({
-            updateOne: {
-                filter: { form: entry.form },
-                update: {
-                    $setOnInsert: { form: entry.form },
-                    $set: {
-                        formLabel: entry.formLabel,
-                        sidebarOrder: entry.sidebarOrder,
-                        active: entry.active,
-                        showInPrivileges: entry.showInPrivileges
-                    }
-                },
-                upsert: true,
-                runValidators: true
-            }
-        }));
-        const result = await UserPrivilegeFormCatalogModel.bulkWrite(operations, { ordered: true });
+        const result = await UserPrivilegeFormCatalogModel.bulkWrite(buildCatalogSeedOperations(entries), { ordered: true });
         console.log(JSON.stringify({
             matched: result.matchedCount,
             modified: result.modifiedCount,
@@ -60,4 +63,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main };
+module.exports = { main, buildCatalogSeedOperations };

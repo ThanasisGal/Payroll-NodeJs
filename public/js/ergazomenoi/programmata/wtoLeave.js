@@ -81,14 +81,29 @@
         previewButton.disabled = busy;
         submitButton.disabled = busy || !validPreview || !canExport;
     }
+    function renderLeaveIssues(issues, warnings) {
+        const groups = new Map();
+        for (const { employee_code, code, message, date, warning } of [...issues, ...warnings.map(item => ({ ...item, warning: true }))]) {
+            const key = JSON.stringify([employee_code, code, message]);
+            if (!groups.has(key)) groups.set(key, { employee_code, code, message, warning, dates: new Set() });
+            if (date) groups.get(key).dates.add(date);
+        }
+        blockers.hidden = groups.size === 0;
+        blockers.innerHTML = groups.size ? `<strong>Παρατηρήσεις αδειών</strong><ul class="mb-0 mt-1">${[...groups.values()].map(item => {
+            const dates = [...item.dates].sort().map(formatGreekDate).join(', ');
+            const code = String(item.message).includes(item.code) ? '' : ` · ${escapeHtml(item.code)}`;
+            return `<li><strong>${escapeHtml(item.employee_code || '—')}${dates ? ` · ${escapeHtml(dates)}` : ''}</strong>
+                <div>${item.warning ? 'Προειδοποίηση · ' : 'Τεχνική εκκρεμότητα · '}${escapeHtml(item.message)}${code}</div></li>`;
+        }).join('')}</ul>` : '';
+    }
     function render(data) {
         summary.hidden = false;
         document.getElementById('wtoLeaveActualRange').textContent =
             data.actual_from && data.actual_to ? `${data.actual_from} – ${data.actual_to}` : '—';
         const incomplete = data.blockers.length > 0;
-        document.getElementById('wtoLeaveEmployeeCount').textContent = incomplete ? '—' : data.employee_count;
-        document.getElementById('wtoLeaveDayCount').textContent = incomplete ? '—' : data.employee_day_count;
-        document.getElementById('wtoLeaveAnalyticsCount').textContent = incomplete ? '—' : data.analytics_count;
+        document.getElementById('wtoLeaveEmployeeCount').textContent = data.employee_count;
+        document.getElementById('wtoLeaveDayCount').textContent = data.employee_day_count;
+        document.getElementById('wtoLeaveAnalyticsCount').textContent = data.analytics_count;
         rowsBody.innerHTML = data.rows.length ? data.rows.map((row) => `<tr>
             <td>${escapeHtml(formatGreekDate(row.date))}</td><td>${escapeHtml(row.employee_code)}</td>
             <td>${escapeHtml(row.afm)}</td><td>${escapeHtml(`${row.eponymo} ${row.onoma}`)}</td>
@@ -98,21 +113,19 @@
         </tr>`).join('') : `<tr><td colspan="9" class="text-center text-muted">${incomplete
             ? 'Δεν ολοκληρώθηκε ο έλεγχος των αδειών. Δείτε τα προβλήματα παρακάτω.'
             : 'Δεν βρέθηκαν υποβλητέες άδειες.'}</td></tr>`;
-        blockers.hidden = data.blockers.length === 0;
-        blockers.innerHTML = data.blockers.length ? `<strong>Προβλήματα που εμποδίζουν την υποβολή</strong><ul class="mb-0">${data.blockers
-            .map((item) => `<li>Εργαζόμενος ${escapeHtml(item.employee_code || '—')}, ${escapeHtml(formatGreekDate(item.date || ''))}: ${escapeHtml(item.message)} (Κωδικός αναφοράς: ${escapeHtml(item.code)})</li>`).join('')}</ul>` : '';
+        renderLeaveIssues(data.blockers, data.warnings || []);
         json.textContent = data.payload ? JSON.stringify(data.payload, null, 2) :
             incomplete ? 'Δεν δημιουργήθηκαν δεδομένα υποβολής επειδή ο έλεγχος των αδειών είναι ελλιπής.' :
                 'Δεν υπάρχουν επιλέξιμα δεδομένα προς υποβολή.';
         validPreview = data.submission_past_deadline !== true && data.submission_eligible === true && data.parity?.exact ? data : null;
         submitButton.disabled = !validPreview || !canExport;
         status.className = validPreview ? 'alert alert-success mt-3 mb-0' :
-            data.blockers.length ? 'alert alert-danger mt-3 mb-0' : 'alert alert-info mt-3 mb-0';
+            incomplete ? 'wto-leave-review-notice mt-3 flex-shrink-0' : 'alert alert-info mt-3 mb-0';
         status.textContent = data.submission_past_deadline
-            ? `Η προεπισκόπηση είναι διαθέσιμη για έλεγχο. Η προθεσμία υποβολής αδειών έληξε στις ${formatGreekDate(data.submission_deadline)}. Η τελική υποβολή δεν επιτρέπεται. Δεν αποθηκεύτηκε καμία αλλαγή.`
+            ? `Η προθεσμία υποβολής αδειών έληξε στις ${formatGreekDate(data.submission_deadline)}. Η προεπισκόπηση παραμένει διαθέσιμη για έλεγχο.`
             : validPreview
-            ? 'Η προεπισκόπηση είναι έγκυρη και συμφωνεί ακριβώς με τα δεδομένα προς υποβολή.'
-            : incomplete ? 'Η προεπισκόπηση είναι ελλιπής και η υποβολή σταμάτησε. Οι έγκυρες άδειες εμφανίζονται στον πίνακα. 1. Ελέγξτε τους εργαζομένους και τις ημερομηνίες που αναφέρονται παρακάτω. 2. Επιβεβαιώστε τα στοιχεία και εκτελέστε νέα προεπισκόπηση. Δεν αποθηκεύτηκε καμία αλλαγή και δεν έγινε υποβολή.'
+            ? 'Οι διαθέσιμες άδειες συμφωνούν με τα δεδομένα προς υποβολή.'
+            : incomplete ? 'Οι τεχνικές εκκρεμότητες αφορούν μόνο τις εγγραφές που επισημαίνονται.'
                 : 'Δεν υπάρχουν υποβλητέες άδειες στο επιλεγμένο φίλτρο.';
         const coverage = data.submission_coverage;
         if (coverage && !['NEW','EMPTY'].includes(coverage.status)) {
@@ -150,14 +163,10 @@
             const data = await requestJson('/api/ergazomenoi/programmata/wto-leave/preview', requestedInput);
             if (requestedRevision !== inputRevision || JSON.stringify(requestedInput) !== JSON.stringify(input())) return;
             render(data);
-            if (data.submission_past_deadline && window.Swal) await window.ErganiFormsSwal.fire({
-                title: 'Εκπρόθεσμη περίοδος', icon: 'info',
-                text: 'Δεν είναι δυνατή η υποβολή λόγω εκπροθέσμου.', confirmButtonText: 'Κλείσιμο'
-            });
         } catch (error) {
-            status.className = 'alert alert-danger mt-3 mb-0';
+            if (requestedRevision !== inputRevision) return;
+            status.className = 'wto-leave-review-notice mt-3 flex-shrink-0';
             status.textContent = error.message;
-            if (window.Swal) await window.ErganiFormsSwal.fire({ title: 'Σφάλμα προεπισκόπησης', text: error.message, icon: 'error' });
         } finally { setBusy(false); }
     });
     submitButton.addEventListener('click', async () => {

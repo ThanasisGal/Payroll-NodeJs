@@ -44,7 +44,8 @@ async function run() {
     assert.strictEqual(String(context.audits[0].prodhlomena_oraria_id), String(sourceId));
     assert.strictEqual(configured.log.prodFilters[0].team, 'THA');
     assert.strictEqual(configured.log.prodFilters[1].ypokatasthma, '0000');
-    assert.ok(configured.log.selects.includes(ROW_FIELDS.join(' ')));
+    const rowSelection = [...ROW_FIELDS, 'employment_time_result'].join(' ');
+    assert.deepStrictEqual(configured.log.selects.slice(0, 2), [rowSelection, rowSelection]);
 
     const fourDayEmployee = { ...employee, hmeres_ergasias_ebdomadas: 4 };
     const employeeFourDayContext = await defaultContextLoader({

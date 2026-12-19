@@ -256,11 +256,11 @@ test('carry-over is emitted only by the target payroll snapshot', () => {
     );
 });
 
-test('real weekly analysis flows through work-facts payload into target-only carry-over', () => {
+function analyzeCrossMonthWeek(hours, requestedMonth = '2026-07') {
+    const requestedPeriodEnd = requestedMonth === '2026-06' ? '2026-06-30' : '2026-07-31';
     const dailyRows = [];
     const orariaByDate = new Map();
     const start = new Date('2026-06-29T00:00:00.000Z');
-    const hours = [4, 7, 4, 4, 4, 4, 6];
     for (let index = 0; index < 7; index += 1) {
         const current = new Date(start);
         current.setUTCDate(current.getUTCDate() + index);
@@ -283,8 +283,8 @@ test('real weekly analysis flows through work-facts payload into target-only car
             repo: index === 1 || index === 5,
             ores_ergasias: 8,
             cards_ores_ergasias: hours[index],
-            cards_apo_ora_01: '09:00',
-            cards_eos_ora_01: '17:00'
+            cards_apo_ora_01: hours[index] > 0 ? '09:00' : '',
+            cards_eos_ora_01: hours[index] > 0 ? `${String(9 + hours[index]).padStart(2, '0')}:00` : ''
         });
     }
     const weeklyAnalyses = [];
@@ -292,42 +292,56 @@ test('real weekly analysis flows through work-facts payload into target-only car
         dailyRows,
         orariaByDate,
         {
-            requestedPeriodStart: '2026-07-01',
-            requestedPeriodEnd: '2026-07-31',
+            requestedPeriodStart: `${requestedMonth}-01`,
+            requestedPeriodEnd,
             asOfDate: '2026-07-06',
             weeklyAnalyses
         }
     );
-    const detectorResult = {
-        phases: [],
-        operationalPhases: [],
-        warnings: [],
-        weeklyAnalyses
-    };
-    const payload = buildReadyWorkFactsPayload({
-        input: {
-            team: 'THA',
-            company_kod: 'company',
-            kodikos: 'employee',
-            apo: '2026-07-01',
-            eos: '2026-07-31'
-        },
-        normalizedScope: 'MONTHLY',
-        detectorResult
-    });
-    const replay = buildReadyWorkFactsPayload({
-        input: {
-            team: 'THA',
-            company_kod: 'company',
-            kodikos: 'employee',
-            apo: '2026-07-01',
-            eos: '2026-07-31'
-        },
-        normalizedScope: 'MONTHLY',
-        detectorResult
-    });
+    return { phases: [], operationalPhases: [], warnings: [], weeklyAnalyses };
+}
 
-    assert.equal(weeklyAnalyses[0].status, 'READY');
+function crossMonthWorkFacts(detectorResult) {
+    const { start, end } = detectorResult.weeklyAnalyses[0].requestedPeriod;
+    return buildReadyWorkFactsPayload({
+        input: {
+            team: 'THA',
+            company_kod: 'company',
+            kodikos: 'employee',
+            apo: start,
+            eos: end
+        },
+        normalizedScope: 'MONTHLY',
+        detectorResult
+    });
+}
+
+test('worked declared repo days without approval require HR and produce no carry-over', () => {
+    const detectorResult = analyzeCrossMonthWeek([4, 7, 4, 4, 4, 4, 6]);
+    const [analysis] = detectorResult.weeklyAnalyses;
+    assert.equal(analysis.complete, true);
+    assert.equal(analysis.status, 'NEEDS_HR_DECISION');
+    assert.deepEqual(analysis.reasons, ['WORKED_DECLARED_REPO_DAYS_REQUIRE_HR_CLASSIFICATION']);
+    assert.equal(analysis.sixthDay, null);
+    assert.equal(analysis.seventhDay, null);
+    assert.deepEqual(crossMonthWorkFacts(detectorResult).weeklyCarryOverDifferences, []);
+});
+
+test('real weekly analysis flows through work-facts payload into target-only carry-over', () => {
+    // The second declared repo day has no punches. June 30 is the last
+    // documented workday eligible for sixth-day classification.
+    const hours = [4, 7, 4, 4, 4, 0, 4];
+    const detectorResult = analyzeCrossMonthWeek(hours);
+    const [analysis] = detectorResult.weeklyAnalyses;
+    const payload = crossMonthWorkFacts(detectorResult);
+    const replay = crossMonthWorkFacts(analyzeCrossMonthWeek(hours));
+    const sourceMonth = crossMonthWorkFacts(analyzeCrossMonthWeek(hours, '2026-06'));
+    assert.equal(analysis.status, 'READY');
+    assert.equal(analysis.sixthDay.hmeromhnia, '2026-06-30');
+    assert.equal(analysis.sixthDay.sixthDayHours, 7);
+    assert.equal(analysis.premiumRate, 40);
+    assert.deepEqual(sourceMonth.weeklyCarryOverDifferences, []);
+    assert.deepEqual(replay.weeklyCarryOverDifferences, payload.weeklyCarryOverDifferences);
     assert.equal(payload.weeklyCarryOverDifferences.length, 1);
     assert.deepEqual(payload.weeklyCarryOverDifferences[0].breakdown, {
         yperergasia: 1,

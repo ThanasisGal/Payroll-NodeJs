@@ -1,79 +1,101 @@
+<%
+    const publishing = typeof loanTransferSide !== 'undefined' && loanTransferSide === 'source';
+    const selectedLoanPeriod = typeof loanPeriod !== 'undefined' ? loanPeriod : {};
+%>
 <link rel="stylesheet" href="/static/css/ergazomenoi/employmentLoanTransfer.css">
 <section class="card shadow-sm rounded-4 z-depth-5 bg-white employment-loan-form my-3"
-    id="employmentLoanTransferPage" data-csrf-token="<%= csrfToken %>" aria-labelledby="employmentLoanTitle">
+    id="employmentLoanTransferPage" data-side="<%= publishing ? 'source' : 'target' %>"
+    data-period-from="<%= selectedLoanPeriod.from || '' %>" data-period-through="<%= selectedLoanPeriod.through || '' %>"
+    data-csrf-token="<%= csrfToken %>" aria-labelledby="employmentLoanTitle">
     <div class="card-header text-center">
-        <h1 class="h3 headers-content mb-0" id="employmentLoanTitle">Ενημέρωση από Δανειζόμενη Εταιρεία</h1>
+        <h1 class="h3 headers-content mb-0" id="employmentLoanTitle"><%= publishing ? 'Κοινοποίηση Απασχολήσεων' : 'Ενημέρωση από Δανειζόμενη Εταιρεία' %></h1>
     </div>
     <div class="card-body">
         <p id="loanTransferMessage" class="mb-3" role="status" aria-live="polite"></p>
 
+        <% if (!publishing) { %>
         <details class="border rounded p-3 mb-3">
             <summary>Νέα συμφωνία παραλαβής</summary>
             <form id="loanAgreementForm" data-no-loader class="row g-2 align-items-end employment-loan-fields mt-1">
-                <label class="col form-label">Κωδικός εργαζομένου
+                <label class="col form-label loan-inline-field"><span>Κωδικός εργαζομένου</span>
                     <input class="form-control" name="code" maxlength="30" required>
                 </label>
-                <label class="col form-label">Έναρξη δανεισμού
+                <label class="col form-label loan-inline-field"><span>Έναρξη δανεισμού</span>
                     <input class="form-control" type="date" name="from" required>
                 </label>
-                <label class="col form-label">Λήξη δανεισμού
+                <label class="col form-label loan-inline-field"><span>Λήξη δανεισμού</span>
                     <input class="form-control" type="date" name="through" required>
                 </label>
-                <label class="col form-label">Αναφορά στο τεκμήριο δανεισμού
+                <label class="col form-label loan-inline-field"><span>Αναφορά στο τεκμήριο δανεισμού</span>
                     <input class="form-control" name="evidence" minlength="3" maxlength="200" required>
                 </label>
                 <div class="col-12"><button class="btn btn-brown rounded-4 buttons-content" type="submit">Αίτημα κοινοποίησης</button></div>
             </form>
         </details>
+        <% } %>
 
         <div class="row g-2 align-items-end employment-loan-fields">
-            <label class="col form-label">Συμφωνία
-                <select class="form-select" id="loanAgreementSelect"><option value="">Επιλογή συμφωνίας</option></select>
+            <label class="col form-label loan-inline-field"><span>Εργαζόμενος</span>
+                <select class="form-select" id="loanEmployeeSelect" disabled></select>
             </label>
-            <div class="col d-flex flex-wrap gap-2 pb-2">
-                <button type="button" class="btn btn-outline-secondary" id="loanAgreementPrevious">Προηγούμενες συμφωνίες</button>
-                <button type="button" class="btn btn-outline-secondary" id="loanAgreementNext">Επόμενες συμφωνίες</button>
+            <div class="col loan-employee-navigation pb-2" role="group" aria-label="Πλοήγηση εργαζομένων">
+                <button type="button" class="btn btn-outline-secondary" id="loanAgreementPrevious" disabled>Προηγούμενος</button>
+                <span id="loanEmployeePosition" aria-live="polite"></span>
+                <button type="button" class="btn btn-outline-secondary" id="loanAgreementNext" disabled>Επόμενος</button>
             </div>
         </div>
-        <p id="loanAgreementEvidence"></p>
+        <label id="loanAgreementChoice" class="form-label loan-inline-field d-none"><span>Συμφωνία</span>
+            <select class="form-select" id="loanAgreementSelect"></select>
+        </label>
+        <p id="loanAgreementStatus" class="small mb-2" role="status" hidden></p>
 
+        <% if (publishing) { %>
         <form id="loanApproveForm" data-no-loader class="d-none row g-2 align-items-end employment-loan-fields mb-3">
-            <label class="col form-label">Επιβεβαίωση αναφοράς τεκμηρίου
+            <p id="loanAgreementEvidence" class="col-12 mb-0"></p>
+            <label class="col form-label loan-inline-field"><span>Επιβεβαίωση αναφοράς τεκμηρίου</span>
                 <input class="form-control" name="evidence" maxlength="200" required>
             </label>
             <div class="col pb-2"><button class="btn btn-brown rounded-4 buttons-content" type="submit">Έγκριση κοινοποίησης</button></div>
         </form>
+        <% } %>
 
         <form id="loanResultsForm" data-no-loader class="d-none row g-2 align-items-end employment-loan-fields">
-            <label class="col form-label">Από
+            <label class="col form-label loan-inline-field"><span>Από</span>
                 <input class="form-control" type="date" name="from" required>
             </label>
-            <label class="col form-label">Έως
+            <label class="col form-label loan-inline-field"><span>Έως</span>
                 <input class="form-control" type="date" name="through" required>
             </label>
-            <label class="col form-label" id="loanPublishMode">Είδος αποτελέσματος
+            <% if (publishing) { %>
+            <label class="col form-label loan-inline-field"><span>Είδος αποτελέσματος</span>
                 <select class="form-select" name="mode">
                     <option value="APPROVED">Ελεγμένο ή οριστικοποιημένο</option>
                     <option value="INTERIM">Ενδιάμεσο</option>
                 </select>
             </label>
-            <div class="col pb-2"><button class="btn btn-brown rounded-4 buttons-content" type="submit" id="loanPreviewOrPublish"></button></div>
+            <% } %>
+            <div class="col pb-2"><button class="btn btn-brown rounded-4 buttons-content" type="submit" id="loanPreviewOrPublish"><%= publishing ? 'Δημοσίευση διαστήματος' : 'Προεπισκόπηση διαστήματος' %></button></div>
         </form>
 
+        <% if (!publishing) { %>
         <section id="loanPreview" class="d-none mt-3" aria-label="Προεπισκόπηση παραλαβής">
-            <p id="loanPreviewScope"></p>
-            <div class="table-responsive">
-                <table class="table table-sm align-middle text-nowrap">
-                    <thead><tr><th>Ημερομηνία</th><th>Κατάσταση</th><th>Προέλευση αποτελέσματος</th><th>Πραγματικές ώρες</th></tr></thead>
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <p id="loanPreviewEmployee" class="fw-bold mb-0"></p>
+                <span id="loanPreviewPendingWeeks" class="loan-pending-weeks" hidden></span>
+            </div>
+            <p id="loanPreviewCompleteness" class="small mb-2" aria-live="polite" hidden></p>
+            <div class="table-responsive loan-results-scroll" role="region" aria-label="Αναλυτικές Απασχολήσεις" tabindex="0">
+                <table class="table table-bordered align-middle loan-results-table">
+                    <thead><tr id="loanPreviewHead"></tr></thead>
                     <tbody id="loanPreviewRows"></tbody>
+                    <tfoot><tr id="loanPreviewTotals"></tr></tfoot>
                 </table>
             </div>
-            <div class="d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-outline-secondary" id="loanPreviewPrevious">Προηγούμενες ημέρες</button>
-                <button type="button" class="btn btn-outline-secondary" id="loanPreviewNext">Επόμενες ημέρες</button>
-                <button type="button" class="btn btn-brown rounded-4 buttons-content" id="loanReceive">Έγκριση παραλαβής διαστήματος</button>
-            </div>
         </section>
+        <div class="loan-receipt-actions mt-2">
+            <button type="button" class="btn btn-brown rounded-4 buttons-content d-none" id="loanReceive" disabled>Έγκριση παραλαβής διαστήματος</button>
+            <button type="button" class="btn btn-outline-secondary d-none" id="loanRevoke">Ανάκληση συμφωνίας</button>
+        </div>
         <section id="loanCorrectivePreview" class="d-none mt-3" aria-label="Προεπισκόπηση διορθωτικών διαφορών">
             <p id="loanCorrectiveScope"></p>
             <a href="/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy">Άνοιγμα Ελέγχου Απασχολήσεων και διορθωτικής υπόθεσης</a>
@@ -86,15 +108,19 @@
             <button type="button" class="btn btn-brown rounded-4 buttons-content" id="loanReceiveCorrective" disabled>
                 Έγκριση διορθωτικών διαφορών</button>
         </section>
-        <button type="button" class="btn btn-outline-secondary d-none mt-3" id="loanRevoke">Ανάκληση συμφωνίας</button>
+        <% } %>
     </div>
     <div class="card-footer">
         <div class="d-flex cardFooter01">
-            <a class="btn btn-brown buttons-content rounded-4" href="/mainapp">
+            <a class="btn btn-brown buttons-content rounded-4" href="<%= publishing ? '/ergazomenoi/programmata/elegxosApasxolhseonPeriodoy' : '/mainapp' %>">
                 <i class="bi bi-chevron-double-left" aria-hidden="true"></i> Επιστροφή
             </a>
         </div>
     </div>
 </section>
 
+<script defer src="<%= script('common/formatDates') %>"></script>
+<script defer src="<%= script('ergazomenoi/programmata/employmentReviewNumbers') %>"></script>
+<script defer src="/static/js/ergazomenoi/programmata/employmentTimeReadProjection.js"></script>
+<script defer src="<%= script('ergazomenoi/programmata/erganiFormsSwal') %>"></script>
 <script defer src="<%= script('ergazomenoi/programmata/employmentLoanTransfer') %>"></script>

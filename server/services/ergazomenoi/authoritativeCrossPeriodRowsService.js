@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const { dateKeyUtc: day, startOfWeekMondayUtc, endOfWeekSundayUtc } = require('../../utils/date/mondaySundayWeek');
 const { storedFrozenFingerprint } = require('./apasxoliseisPeriodFrozenSnapshotService');
 const { frozenReadError } = require('./apasxoliseisStoredReviewReadService');
+const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecordProtection');
 const clone = value => mongoose.mongo.BSON.deserialize(mongoose.mongo.BSON.serialize({ value })).value;
 const rowKey = row => `${String(row.ypokatasthma || '').padStart(4, '0')}|${row.kodikos}|${day(row.hmeromhnia)}`;
 const weekKey = row => `${String(row.ypokatasthma || '').padStart(4, '0')}|${row.kodikos}|${day(startOfWeekMondayUtc(row.hmeromhnia))}`;
@@ -46,6 +47,7 @@ async function readAuthoritativeDailySlice({ document, control, model, session, 
 }
 
 async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cache = new Map(), models = {}, session = null, tolerant = false, employeeCodes }) {
+    rows = rows.filter(row => !isReceivedLoan(row));
     if (!rows.length) return { rows: [], blockedWeeks: [] };
     if (rows.some(row => row.team != null && String(row.team) !== String(scope.team) ||
         row.company_kod != null && String(row.company_kod) !== String(scope.company_kod)))
@@ -82,6 +84,7 @@ async function composeAuthoritativeCrossPeriodRows({ rows, scope, from, to, cach
                 });
                 const byKey = new Map();
                 for (const row of snapshotRows) {
+                    if (isReceivedLoan(row)) continue;
                     const identity = rowKey(row);
                     if (byKey.has(identity)) throw frozenReadError('FINALIZED_SNAPSHOT_DUPLICATE_DAY');
                     byKey.set(identity, row);

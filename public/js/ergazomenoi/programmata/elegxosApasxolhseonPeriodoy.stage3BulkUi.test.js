@@ -10,7 +10,7 @@ const css = fs.readFileSync(path.join(__dirname, '../../../../public/css/main.cs
 const helpers = source.slice(source.indexOf('function isWeeklyHrStage3BulkEligible'),
     source.indexOf('function focusWeeklyHrStage1StaleAfterStage3Save'));
 const requests = source.slice(source.indexOf('function weeklyHrStage3BulkPreviewCommand'),
-    source.indexOf('function employmentReviewWaitingReason'));
+    source.indexOf('function employmentReviewProgressState'));
 
 function item(overrides = {}) {
     return { employee_id: 'employee-1', employee_kodikos: '0007', employee_name: 'ΑΡΕΤΗ',

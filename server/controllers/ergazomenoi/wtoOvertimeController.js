@@ -112,6 +112,12 @@ function datasetFingerprint(dataset) {
     if (!team || !company || !branch) return null;
     return buildWtoOvertimePayloadFingerprint({ team, company, branch, payload: dataset.payload });
 }
+function previewFingerprint(dataset) {
+    const fingerprint = datasetFingerprint(dataset);
+    if (!fingerprint || !dataset.sourceRevision) return fingerprint;
+    return require('../../services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService')
+        .hashCanonical([fingerprint, dataset.sourceRevision, dataset.search?.from, dataset.search?.to]);
+}
 function claimRequestId(fingerprint) {
     if (!FINGERPRINT_PATTERN.test(String(fingerprint || ''))) {
         throw controllerError('WTOOVA_INVALID_CLAIM_FINGERPRINT',
@@ -263,6 +269,9 @@ function createWtoOvertimeController(dependencies = {}) {
     const coverageService = require('../../services/ergazomenoi/wtoSubmissionCoverageService');
     const loadCoverage = dependencies.loadSubmissionCoverage || coverageService.loadSubmissionCoverage;
     const claimSubmission = dependencies.claimWtoSubmission || coverageService.claimWtoSubmission;
+    const now = dependencies.now || (() => Date.now());
+    const loadCurrentDataset = req => loadDataset({ scope: req.programmataAccessScope, input: req.body,
+        requireCurrentResults: false, asOf: now() / 1000, models: dependencies.datasetModels });
     const assertClaimIndexReady = dependencies.assertWtoOvertimeClaimIndexReady ||
         (() => assertWtoOvertimeClaimIndexReady({ loader: () => Log.collection.indexes() }));
 
@@ -293,18 +302,23 @@ function createWtoOvertimeController(dependencies = {}) {
         preview: async (req, res) => {
             try {
                 assertBrowserInput(req.body);
-                // This read route uses stored results; submit keeps the default freshness checks.
-                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body,
-                    requireCurrentResults: false });
-                const coverage = await loadCoverage({Log,code:SUBMISSION_CODE,scope:dataset.authorized,
+                const dataset = await loadCurrentDataset(req);
+                const coverage = dataset.submissionCoverage ?? await loadCoverage({Log,code:SUBMISSION_CODE,scope:dataset.authorized,
                     branch:String(dataset.branch.kodikos),payload:dataset.payload});
+                const mockAvailable = Boolean(dependencies.localDatabase && dependencies.uploadJsonDocumentToErgani);
+                const enabled = dataset.response.submission_eligible && coverage.submission_eligible &&
+                    (!dataset.sourceRevision || mockAvailable);
                 return res.json({ ...dataset.response, submission_coverage:coverage,
-                    submission_eligible:dataset.response.submission_eligible && coverage.submission_eligible,
-                    preview_fingerprint: dataset.response.submission_eligible
-                        ? datasetFingerprint(dataset)
-                        : null });
+                    submission_eligible: enabled, submission_mode: mockAvailable ? 'LOCAL_MOCK' : 'READ_ONLY',
+                    preview_fingerprint: enabled ? previewFingerprint(dataset) : null });
             } catch (error) {
-                return sendControllerError(res, error, 'Η προεπισκόπηση WTOOvA απέτυχε.');
+                require('../../utils/logger').error('WTOOvA preview', {
+                    code: error.code || 'WTOOVA_INTERNAL_ERROR', status: error.statusCode || 500,
+                    errorType: error.name
+                });
+                return sendControllerError(res, error, 'Δεν ήταν δυνατή η ανάγνωση των αποθηκευμένων υπερωριών. ' +
+                    'Ελέγξτε το υποκατάστημα και τις ημερομηνίες και επαναλάβετε την προεπισκόπηση. ' +
+                    'Κωδικός αναφοράς WTOOVA_INTERNAL_ERROR.');
             }
         },
         submit: async (req, res) => {
@@ -313,17 +327,28 @@ function createWtoOvertimeController(dependencies = {}) {
             try {
                 assertBrowserInput(req.body, { submit: true });
                 assertRequestId(req.body.request_id);
-                const previewFingerprint = assertPreviewFingerprint(req.body.preview_fingerprint);
-                const dataset = await loadDataset({ scope: req.programmataAccessScope, input: req.body });
+                const suppliedPreview = assertPreviewFingerprint(req.body.preview_fingerprint);
+                const dataset = await loadCurrentDataset(req);
                 const scope = dataset.authorized;
                 const branchCode = String(dataset.branch.kodikos || '').trim();
                 const fingerprint = datasetFingerprint(dataset);
                 if (!dataset.response.submission_eligible || !dataset.payload ||
-                    dataset.parity?.exact !== true || fingerprint !== previewFingerprint) {
+                    dataset.parity?.exact !== true || previewFingerprint(dataset) !== suppliedPreview) {
                     throw controllerError('WTOOVA_PREVIEW_STALE',
                         'Τα authoritative δεδομένα άλλαξαν μετά την προεπισκόπηση. Εκτελέστε νέα προεπισκόπηση πριν από την υποβολή.', 409);
                 }
-                const existing = await Log.findOne({ team: scope.team,
+                if (dataset.sourceRevision) {
+                    if (!dependencies.uploadJsonDocumentToErgani || !dependencies.localDatabase)
+                        throw controllerError('WTOOVA_ISOLATED_MOCK_REQUIRED',
+                            'Η νέα υποβολή διατίθεται μόνο με τοπική προσομοίωση του ΕΡΓΑΝΗ.', 409);
+                    require('../../services/ergazomenoi/employmentTimeIsolatedDatabase')
+                        .assertEmploymentTimeTestDatabase(dependencies.localDatabase, [Company, Password, Log]);
+                }
+                const fingerprintQuery = { team: scope.team,
+                    companykod_object: scope.company, ypokatasthma_kodikos: branchCode,
+                    submission_code: SUBMISSION_CODE, payload_fingerprint: fingerprint };
+                const activeClaim = { ...fingerprintQuery, is_cancelled: mongoose.trusted({ $ne: true }) };
+                const existing = await Log.findOne({ ...activeClaim,
                     companykod_object: scope.company, ypokatasthma_kodikos: branchCode,
                     submission_code: SUBMISSION_CODE, payload_fingerprint: fingerprint,
                     submission_status: 'SUCCESS', is_final: true,
@@ -331,9 +356,9 @@ function createWtoOvertimeController(dependencies = {}) {
                 if (existing) {
                     return res.json(classifyExistingClaim(existing, fingerprint));
                 }
-                const ambiguous = await Log.findOne({ team: scope.team,
-                    companykod_object: scope.company, ypokatasthma_kodikos: branchCode,
-                    submission_code: SUBMISSION_CODE, payload_fingerprint: fingerprint }).lean();
+                const ambiguous = await Log.findOne({ ...activeClaim,
+                    submission_status: mongoose.trusted({ $ne: 'CANCELLED' }),
+                    document_status: mongoose.trusted({ $ne: 'CANCELLED' }) }).lean();
                 if (ambiguous) return res.json(classifyExistingClaim(ambiguous, fingerprint));
 
                 await assertClaimIndexReady();
@@ -348,7 +373,13 @@ function createWtoOvertimeController(dependencies = {}) {
                         'Λείπουν canonical στοιχεία εταιρείας ή κωδικοί ΕΡΓΑΝΗ.', 409);
                 }
                 const outer = dataset.payload.WTOS.WTO[0];
-                const durableRequestId = claimRequestId(fingerprint);
+                const cancelled = dataset.sourceRevision && await Log.findOne({ ...fingerprintQuery, $or: [
+                    { is_cancelled: true }, { submission_status: 'CANCELLED' }, { document_status: 'CANCELLED' }
+                ] }).sort({ _id: -1 }).select('_id').lean();
+                const durableRequestId = claimRequestId(cancelled
+                    ? require('../../services/ergazomenoi/apasxoliseisPeriodFrozenSnapshotService')
+                        .hashCanonical([fingerprint, String(cancelled._id)])
+                    : fingerprint);
                 try {
                     claim = await claimSubmission({Log,code:SUBMISSION_CODE,scope,branch:branchCode,
                         payload:dataset.payload,record:{ team: scope.team, companykod_object: scope.company,
@@ -458,7 +489,7 @@ function createWtoOvertimeController(dependencies = {}) {
 const controller = createWtoOvertimeController();
 Object.defineProperty(controller, '__testHooks', { value: Object.freeze({
     createWtoOvertimeController, assertBrowserInput, assertRequestId, assertPreviewFingerprint,
-    datasetFingerprint, claimRequestId, assertWtoOvertimeClaimIndexReady,
+    datasetFingerprint, previewFingerprint, claimRequestId, assertWtoOvertimeClaimIndexReady,
     classifyExistingClaim, isReusableRecord, isExpectedClaimDuplicateKeyError,
     resolvedSubmissionIdentity, parseSubmitDate, getWtoOvertimePdfRoute,
     hasWtoOvertimePdf, SUBMISSION_CODE, SUBMISSION_ID, SUBMISSION_DESCRIPTION,

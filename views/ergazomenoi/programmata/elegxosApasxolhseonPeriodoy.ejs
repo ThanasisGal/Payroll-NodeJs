@@ -16,24 +16,14 @@
 <div class="container-fluid mt-3 employment-review-page-shell">
     <meta name="csrf-token" content="<%= csrfToken %>" />
 
-    <link rel="stylesheet" href="/css/ergazomenoi/employmentLoanTransfer.css">
-    <details class="border rounded p-2 mb-3 employment-loan-form" id="employmentLoanReceivedReview">
-        <summary>Παραλαβές από Δανειζόμενη Εταιρεία</summary>
-        <div class="d-flex flex-wrap gap-2 my-2">
-            <button type="button" class="btn btn-outline-secondary" id="loanReceivedLoad">Εμφάνιση για το επιλεγμένο εύρος</button>
-            <button type="button" class="btn btn-outline-secondary" id="loanReceivedPrevious" disabled>Προηγούμενοι εργαζόμενοι</button>
-            <button type="button" class="btn btn-outline-secondary" id="loanReceivedNext" disabled>Επόμενοι εργαζόμενοι</button>
-        </div>
-        <p id="loanReceivedMessage" role="status" aria-live="polite"></p>
-        <div class="table-responsive">
-            <table class="table table-sm text-nowrap">
-                <thead><tr><th>Κωδικός</th><th>Ημερομηνία</th><th>Εταιρεία προέλευσης</th><th>Κατάσταση</th>
-                    <th>Είδος αποτελέσματος</th><th>Πραγματικές ώρες</th></tr></thead>
-                <tbody id="loanReceivedRows"></tbody>
-            </table>
-        </div>
-    </details>
-    <script defer src="<%= script('ergazomenoi/programmata/employmentLoanTransfer') %>"></script>
+    <% if (typeof employmentLoanPublicationAvailable !== 'undefined' && employmentLoanPublicationAvailable) { %>
+    <div class="d-flex flex-wrap mb-2">
+        <a class="link-primary mw-100 text-break" href="/ergazomenoi/programmata/employment-loan-publication">
+            Κοινοποίηση Απασχολήσεων
+        </a>
+    </div>
+    <% } %>
+
 
     <% if (canRecordRepoTransferDecision) { %>
     <div id="employmentPeriodControlPanel" class="alert alert-light border d-none" aria-live="polite">
@@ -71,6 +61,8 @@
                 <div class="dropdown-menu dropdown-menu-end employment-period-actions-menu"
                     aria-labelledby="employmentPeriodActionsDropdown">
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-secondary" data-employment-period-action id="checkEmploymentPeriodActionsBtn">Έλεγχος ενεργειών περιόδου</button>
+                    <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-secondary" data-employment-period-action id="previewHistoricalEmploymentV2Btn">Προεπισκόπηση υπολογισμού V2</button>
+                    <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-secondary" data-employment-period-action id="certifyEmploymentPeriodResultBtn">Προεπισκόπηση πιστοποίησης</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-danger" data-employment-period-action id="lockEmploymentPeriodBtn">Κλείδωμα περιόδου</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-warning" data-employment-period-action id="historicalReconstructionBtn">Ανακατασκευή Εκπρόθεσμης Περιόδου</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-warning" data-employment-period-action id="unlockEmploymentPeriodBtn">Ξεκλείδωμα περιόδου</button>
@@ -78,6 +70,7 @@
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-success" data-employment-period-action id="submitFinalWTODayilyABtn">Τελική υποβολή Απολογιστικού Πίνακα στο ΕΡΓΑΝΗ</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="createWtoDailyRevisionBtn">Διορθωτική έκδοση απολογιστικών διαστημάτων</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="openCorrectivePayrollBtn">Άνοιγμα διορθωτικής μισθοδοσίας</button>
+                    <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="supplementEmploymentPeriodBtn">Συμπλήρωση οριστικοποιημένων Απασχολήσεων</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-primary" data-employment-period-action id="calculateCorrectivePayrollBtn">Καταχώρηση διορθωτικών στοιχείων και υπολογισμός</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-secondary" data-employment-period-action id="closeCorrectivePayrollBtn">Ολοκλήρωση διορθωμένων Απασχολήσεων</button>
                     <button type="button" class="dropdown-item d-none employment-review-action-btn employment-review-action-success" data-employment-period-action id="postCorrectivePayrollBtn">Καταχώριση διορθωτικής μισθοδοσίας</button>
@@ -109,28 +102,30 @@
 
         <div class="card-body review-card-body">
             <div class="review-filters-sticky">
-                <div class="row g-1 mb-2 employment-review-responsive-filters" id="reviewFiltersEnterScope">
-                    <div class="col-md-2">
-                        <label class="form-label" for="apo_hmeromhnia">Από Ημερομηνία</label>
+                <div id="reviewFiltersEnterScope">
+                    <div class="employment-review-date-filter">
+                        <label class="form-label" for="apo_hmeromhnia">Από</label>
                         <input
                             type="date"
                             id="apo_hmeromhnia"
+                            lang="el-GR"
                             class="form-control date-tall move-by-enter"
                             value="<%= dateInputValue(periodRec?.apo) %>"
                         />
                     </div>
 
-                    <div class="col-md-2">
-                        <label class="form-label" for="eos_hmeromhnia">Έως Ημερομηνία</label>
+                    <div class="employment-review-date-filter">
+                        <label class="form-label" for="eos_hmeromhnia">Έως</label>
                         <input
                             type="date"
                             id="eos_hmeromhnia"
+                            lang="el-GR"
                             class="form-control date-tall move-by-enter"
                             value="<%= dateInputValue(periodRec?.eos) %>"
                         />
                     </div>
 
-                    <div class="col-md-4 employment-review-advanced-branch">
+                    <div class="employment-review-advanced-branch employment-review-branch-filter">
                         <label class="form-label" for="ypokatasthma">Παράρτημα</label>
                         <input
                             type="hidden"
@@ -161,7 +156,7 @@
                         </div>
                     </div>
 
-                    <div class="col-md-4 employment-review-advanced-branch">
+                    <div class="employment-review-advanced-branch employment-review-employee-filter">
                         <label class="form-label" for="reviewEmployee">Εργαζόμενος</label>
                         <input type="hidden" id="kodikos" value="" />
                         <select id="reviewEmployee"
@@ -180,13 +175,14 @@
                             placeholder="Αναζήτηση εργαζομένου">
                         </select>
                     </div>
-                </div>
-
-                <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-                    <div>
-                        <label class="form-label" for="employmentEmployeeLimit">Εργαζόμενοι ανά ομάδα</label>
-                        <select class="form-select" id="employmentEmployeeLimit">
-                            <option value="auto" selected>Αυτόματα</option>
+                    <div class="employment-review-group-filter">
+                        <label class="form-label" for="employmentEmployeeLimit" title="Εργαζόμενοι ανά ομάδα">Εργαζόμενοι</label>
+                        <select class="form-select" id="employmentEmployeeLimit" aria-label="Εργαζόμενοι ανά ομάδα" title="Εργαζόμενοι ανά ομάδα">
+                            <option value="auto" selected>Αυτόμ.</option>
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="30">30</option>
+                            <option value="40">40</option>
                             <option value="50">50</option>
                             <option value="100">100</option>
                             <option value="200">200</option>
@@ -194,56 +190,70 @@
                             <option value="all">Όλοι</option>
                         </select>
                     </div>
-                    <div class="form-check mb-2">
-                        <input class="form-check-input" type="checkbox" id="employmentInterimGroups">
-                        <label class="form-check-label" for="employmentInterimGroups">Ενδιάμεσος έλεγχος</label>
-                    </div>
-                    <div>
+                    <div class="employment-review-export-filter">
                         <label class="form-label" for="employmentExportScope">Εύρος εξαγωγής</label>
                         <select class="form-select" id="employmentExportScope">
                             <option value="filter">Σύνολο φίλτρου</option>
                             <option value="group" disabled>Τρέχουσα ομάδα</option>
                         </select>
                     </div>
+                    <div class="form-check employment-review-interim-filter">
+                        <input class="form-check-input" type="checkbox" id="employmentInterimGroups" aria-readonly="true">
+                        <label class="form-check-label" for="employmentInterimGroups">Ενδιάμεσος έλεγχος</label>
+                    </div>
                 </div>
 
+                <div class="employment-review-action-row">
                 <div class="employment-review-search-actions">
                     <button type="button" class="btn btn-brown rounded-4" id="searchBtn">
                         <i class="bi bi-search"></i>
                         Αναζήτηση
                     </button>
 
-                    <button type="button" class="btn btn-brown rounded-4 ms-2" id="exportExcelBtn">
+                    <button type="button" class="btn btn-brown rounded-4" id="exportExcelBtn" aria-label="Εξαγωγή Excel">
                         <i class="bi bi-file-earmark-excel"></i>
-                        Εξαγωγή Excel
+                        Excel
                     </button>
 
-                    <button type="button" class="btn btn-brown rounded-4 ms-2" id="exportPdfBtn">
+                    <button type="button" class="btn btn-brown rounded-4" id="exportPdfBtn" aria-label="Εξαγωγή PDF">
                         <i class="bi bi-file-earmark-pdf"></i>
-                        Εξαγωγή PDF
+                        PDF
                     </button>
 
-                    <button type="button" class="btn btn-brown rounded-4 ms-2" id="exportAuditDossierPdfBtn">
+                    <button type="button" class="btn btn-brown rounded-4" id="exportAuditDossierPdfBtn" aria-label="Φάκελος Ελέγχου PDF">
                         <i class="bi bi-folder2-open"></i>
-                        Φάκελος Ελέγχου PDF
+                        Φάκελος PDF
                     </button>
                 </div>
-            </div>
-
-            <nav id="employmentEmployeeGroups" class="d-none d-flex flex-wrap gap-2 align-items-center mt-2 mb-2"
+            <nav id="employmentEmployeeGroups" class="employment-review-groups d-none"
                 aria-label="Ομάδες εργαζομένων">
-                <button type="button" class="btn employment-review-action-btn employment-review-action-secondary" id="employmentPreviousGroup">Προηγούμενη ομάδα</button>
-                <button type="button" class="btn employment-review-action-btn employment-review-action-secondary" id="employmentNextGroup">Επόμενη ομάδα</button>
-                <span id="employmentEmployeeGroupStatus" class="text-break" role="status" aria-live="polite"></span>
+                <div class="employment-review-group-pager">
+                    <button type="button" class="btn employment-review-action-btn employment-review-action-secondary" id="employmentPreviousGroup" aria-label="Προηγούμενη ομάδα"><span aria-hidden="true">‹</span></button>
+                    <span id="employmentEmployeeGroupPosition" class="employment-review-group-position"></span>
+                    <button type="button" class="btn employment-review-action-btn employment-review-action-secondary" id="employmentNextGroup" aria-label="Επόμενη ομάδα"><span aria-hidden="true">›</span></button>
+                </div>
+                <span id="employmentEmployeeGroupStatus" role="status" aria-live="polite"></span>
+                <button type="button" id="employmentEmployeeCoverageButton" class="btn employment-review-action-btn employment-review-action-secondary"
+                    popovertarget="employmentEmployeeCoverage" aria-label="Πληροφορίες κάλυψης ομάδας" title="Πληροφορίες κάλυψης ομάδας" hidden>
+                    <span aria-hidden="true">ⓘ</span>
+                </button>
                 <button type="button" id="employmentFilterTotalsBtn" class="btn employment-review-action-btn employment-review-action-secondary d-none">Γενικά σύνολα φίλτρου</button>
                 <button type="button" id="calculateEmploymentGroupBtn" class="btn employment-review-action-btn employment-review-action-primary d-none">Υπολογισμός ομάδας</button>
             </nav>
+                </div>
+                <p id="employmentEmployeeCoverageWarning" class="employment-review-coverage-warning" role="status" hidden></p>
+            </div>
+            <aside id="employmentEmployeeCoverage" class="employment-review-coverage-panel" popover aria-labelledby="employmentEmployeeCoverageTitle">
+                <h4 id="employmentEmployeeCoverageTitle">Κάλυψη ομάδας</h4>
+                <p id="employmentEmployeeCoverageDetails"></p>
+                <button type="button" class="btn employment-review-action-btn employment-review-action-secondary"
+                    popovertarget="employmentEmployeeCoverage" popovertargetaction="hide">Κλείσιμο</button>
+            </aside>
 
             <nav id="employmentReviewWorkflowProgress" class="employment-review-workflow-progress d-none"
                 aria-label="Πρόοδος Ελέγχου Απασχολήσεων"></nav>
             <section id="employmentReviewAttentionSummary"
                 class="employment-review-attention-summary d-none" aria-live="polite"></section>
-            <div id="employmentReviewWorkflowSummary" class="d-none" aria-hidden="true"></div>
             <div class="d-none" aria-hidden="true" data-review-guidance-content>
                 <button type="button" id="employmentReviewBoundaryContextButton"
                     class="btn btn-sm employment-review-action-btn employment-review-action-secondary employment-review-guidance-button employment-review-boundary-context-button d-none"
@@ -263,7 +273,6 @@
                                 <span class="workflow-stage-header" data-workflow-stage-header="STAGE1">ΣΤΑΔΙΟ 1 — Χαρακτηρισμός Αδειών</span>
                             </button>
                         </h2>
-                        <p class="review-guidance-prerequisite d-none" data-guidance-prerequisite="STAGE1"></p>
                         <div id="employmentReviewStage1Collapse" class="accordion-collapse collapse"
                             data-bs-parent="#employmentReviewStagesAccordion">
                             <div class="accordion-body">
@@ -280,7 +289,6 @@
                                 <span class="workflow-stage-header" data-workflow-stage-header="STAGE2">ΣΤΑΔΙΟ 2 — Μεταφορά Ρεπό</span>
                             </button>
                         </h2>
-                        <p class="review-guidance-prerequisite d-none" data-guidance-prerequisite="STAGE2"></p>
                         <div id="employmentReviewStage2Collapse" class="accordion-collapse collapse"
                             data-bs-parent="#employmentReviewStagesAccordion">
                             <div class="accordion-body">
@@ -297,7 +305,6 @@
                                 <span class="workflow-stage-header" data-workflow-stage-header="STAGE3">ΣΤΑΔΙΟ 3 — Υπόλοιπες Πιθανές Άδειες</span>
                             </button>
                         </h2>
-                        <p class="review-guidance-prerequisite d-none" data-guidance-prerequisite="STAGE3"></p>
                         <div id="employmentReviewStage3Collapse" class="accordion-collapse collapse"
                             data-bs-parent="#employmentReviewStagesAccordion">
                             <div class="accordion-body">
@@ -315,14 +322,34 @@
                                 <span id="employmentReviewInterimTableHeading" class="d-none">Ημερήσιες απασχολήσεις</span>
                             </button>
                         </h2>
-                        <p class="review-guidance-prerequisite d-none" data-guidance-prerequisite="STAGE4"></p>
                         <div id="employmentReviewStage4Collapse" class="accordion-collapse collapse"
                             data-bs-parent="#employmentReviewStagesAccordion">
                             <div class="accordion-body p-0">
                 <div data-guidance-stage="STAGE4" class="review-guidance p-2 d-none"></div>
                 <div id="employmentReviewStage4Summary" class="stage4-summary-strip d-none" role="status" aria-live="polite"></div>
+                <% if (canUseAdvancedEmploymentReview) { %>
+                <link rel="stylesheet" href="/css/ergazomenoi/employmentLoanTransfer.css">
+                <details class="border rounded p-2 mb-3 employment-loan-form" id="employmentLoanReceivedReview" hidden>
+                    <summary>Παραλαβές από Δανειζόμενη Εταιρεία</summary>
+                    <div class="d-flex flex-wrap gap-2 my-2" data-loan-receipt-content hidden>
+                        <button type="button" class="btn btn-outline-secondary" id="loanReceivedLoad">Εμφάνιση για το επιλεγμένο εύρος</button>
+                        <button type="button" class="btn btn-outline-secondary" id="loanReceivedPrevious" disabled>Προηγούμενοι εργαζόμενοι</button>
+                        <button type="button" class="btn btn-outline-secondary" id="loanReceivedNext" disabled>Επόμενοι εργαζόμενοι</button>
+                    </div>
+                    <p id="loanReceivedMessage" role="status" aria-live="polite"></p>
+                    <div class="table-responsive loan-results-scroll" role="region" aria-label="Αναλυτικές παραληφθείσες Απασχολήσεις"
+                        tabindex="0" data-loan-receipt-content hidden>
+                        <table class="table table-sm text-nowrap loan-results-table">
+                            <thead><tr id="loanReceivedHead"></tr></thead>
+                            <tbody id="loanReceivedRows"></tbody>
+                        </table>
+                    </div>
+                </details>
+                <script defer src="<%= script('ergazomenoi/programmata/employmentLoanTransfer') %>"></script>
+                <% } %>
+
                 <div id="employmentReviewStage4PreviewNotice" class="alert alert-info small py-2 mx-2 mt-2 mb-0 d-none">
-                    Προεπισκόπηση — μόνο για ενημέρωση. Ο Τελικός Έλεγχος θα είναι διαθέσιμος μόλις ολοκληρωθεί το προηγούμενο στάδιο.
+                    Προεπισκόπηση μόνο για ενημέρωση.
                 </div>
                 <div class="table-responsive results-table-wrapper" tabindex="0" role="region" aria-label="Ημερήσιες απασχολήσεις — οριζόντια και κατακόρυφη κύλιση">
                     <table class="table table-bordered table-hover align-middle" id="resultsTable">
@@ -333,13 +360,14 @@
                         <col class="review-col-declared" />
                         <col class="review-col-cards" />
                         <col class="review-col-apologistiko" />
+                        <col class="review-col-actual" />
                         <col class="review-col-hours" />
                         <col class="review-col-absences" />
                         <col class="review-col-night" />
                         <col class="review-col-holiday" />
-                        <col class="review-col-additional" />
-                        <col class="review-col-overwork" />
-                        <col class="review-col-overtime" />
+                        <col class="review-col-analysis" />
+                        <col class="review-col-sixth" />
+                        <col class="review-col-seventh" />
                     </colgroup>
                     <thead class="table-dark">
                         <tr>
@@ -350,13 +378,14 @@
                             <th>Προδηλωμένο</th>
                             <th>Κάρτες</th>
                             <th>Απολογιστικό</th>
+                            <th>Πραγματικές ώρες εργασίας</th>
                             <th>Πληρωτέες ώρες</th>
                             <th>Απουσίες προς μείωση αποδοχών</th>
                             <th>Νύχτα</th>
                             <th>Αργία</th>
-                            <th>Πρόσθ.</th>
-                            <th>Υπερεργ.</th>
-                            <th>Υπερωρ.</th>
+                            <th>Ανάλυση</th>
+                            <th>6η ημέρα</th>
+                            <th>7η ημέρα</th>
                         </tr>
                     </thead>
 
@@ -574,13 +603,21 @@
     <script src="<%= script('ergazomenoi/programmata/employmentReviewGuidance') %>"></script>
     <script src="<%= script('ergazomenoi/programmata/employmentReviewGuidanceUi') %>"></script>
     <script src="<%= script('ergazomenoi/programmata/employmentReviewNumbers') %>"></script>
+    <script nonce="<%= nonce %>" src="/static/js/ergazomenoi/programmata/employmentTimeReadProjection.js"></script>
     <script src="<%= script('ergazomenoi/programmata/wtoDailySubmissionRevisionUi') %>"></script>
     <link rel="stylesheet" href="/static/css/ergazomenoi/employmentReviewDayLeaveDropdown.css">
     <script src="/static/js/ergazomenoi/genika/employeeHistoryProposalDropdowns.js"></script>
     <% const accountingScriptUrl = script('ergazomenoi/programmata/accountingControlResult'); %>
     <script src="<%= process.env.NODE_ENV === 'production' ? accountingScriptUrl : '/static/js/ergazomenoi/programmata/accountingControlResult.js?' + (accountingScriptUrl.split('?')[1] || '') %>"></script>
-    <% if (process.env.NODE_ENV === 'development' && process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true') { %>
+    <% const restWorkflowEnabled = process.env.NODE_ENV === 'development' && process.env.PAYROLL_CROSS_PERIOD_REST_ENABLED === 'true'; %>
+    <% const transferReassessmentEnabled = typeof approvedRepoTransferReassessment !== 'undefined' && approvedRepoTransferReassessment === true; %>
+    <% if (restWorkflowEnabled) { %>
     <input type="hidden" id="crossPeriodRestWorkflowEnabled" value="1">
+    <% } %>
+    <% if (transferReassessmentEnabled) { %>
+    <input type="hidden" id="approvedRepoTransferReassessmentEnabled" value="1">
+    <% } %>
+    <% if (restWorkflowEnabled || transferReassessmentEnabled) { %>
     <script src="/static/js/ergazomenoi/programmata/crossPeriodRestSwal.js"></script>
     <% } %>
     <% const reviewScriptUrl = script('ergazomenoi/programmata/elegxosApasxolhseonPeriodoy'); %>

@@ -158,6 +158,48 @@ test('draft without lifecycle evidence retains its employee identity and never u
     assert.equal(result.payloads[0].employment_date_scope.authoritative_date_set.length, 6);
 });
 
+test('verified V2 weekly results complete Stage 4 without certifying the period', () => {
+    const rows = Array.from({ length: 7 }, (_, index) => {
+        const date = `2026-09-${String(index + 7).padStart(2, '0')}`;
+        return { kodikos: '001', ypokatasthma: '0000', hmeromhnia: date, employment_time_result: {
+            date, coverage: 'CERTIFIED', weeklySettlement: { week: '2026-09-07', status: 'DETERMINED',
+                generalSeconds: 0, missingDates: [], reasons: [] }
+        } };
+    });
+    const project = (input = rows) => projectStoredDraftReview({
+        rows: input, scope, pendingHistoricalV2: true
+    }).payloads[0].lifecycle_projection;
+    const completed = project();
+    assert.equal(completed.stages.stage4.business_status, 'COMPLETED');
+    assert.equal(completed.stages.stage4.final_weekly_analysis_available, true);
+    assert.equal(completed.read_only, true);
+    assert.equal(project(rows.slice(1)).stages.stage4.business_status, 'OPEN');
+    assert.equal(project([...rows.slice(0, -1), rows[0]]).stages.stage4.business_status, 'OPEN');
+    rows[0].employment_time_result.weeklySettlement.status = 'PENDING';
+    assert.equal(project().stages.stage4.business_status, 'OPEN');
+    rows[0].employment_time_result.weeklySettlement.status = 'DETERMINED';
+    rows[0].payable_review_reason = 'PAYABLE_NO_WORK_REVIEW_REQUIRED';
+    assert.equal(project().stages.stage4.business_status, 'OPEN');
+});
+
+test('stored week context preserves declared, card and actual evidence independently', () => {
+    const currentScope = { ...scope, period_start: '2026-10-01', period_end: '2026-10-31' };
+    const employee = { _id: 'employee-A', kodikos: '001', ypokatasthma: '0000', hmeromhnia_proslhpshs: '2026-01-01' };
+    const frozen = freeze({ ...fixture().daily_results[0], hmeromhnia: '2026-09-28',
+        apo_ora_01: '09:00', eos_ora_01: '17:00',
+        apo_ora_01_apologistika: '08:05', eos_ora_01_apologistika: '16:10',
+        ores_pragmatikhs_ergasias_apologistika: 7.5, kathgoria_ergasias_apologistika: 'ΕΡΓ' });
+    const result = projectStoredDraftReview({ scope: currentScope, employees: [employee],
+        rows: [{ ...frozen, hmeromhnia: '2026-10-01' }], frozenStage1Rows: [frozen] });
+    const [day] = result.payloads[0].stage1_context_rows;
+    assert.equal(day.authoritative_source, 'FROZEN_FINALIZED');
+    assert.equal(day.authoritative_read_only, true);
+    for (const field of ['apo_ora_01', 'eos_ora_01', 'ores_ergasias', 'cards_apo_ora_01', 'cards_eos_ora_01',
+        'apo_ora_01_apologistika', 'eos_ora_01_apologistika', 'ores_pragmatikhs_ergasias_apologistika',
+        'kathgoria_ergasias_apologistika']) assert.equal(day[field], frozen[field]);
+    assert.equal(day.ores_ergasias_apologistika, undefined);
+});
+
 test('coverage diagnostics survive stored Stage 1 with exact dates and no employee/history payload', () => {
     const { historyCoverageError } = require('../../utils/ergazomenoi/employmentHistoryCoverage');
     const warnings = [];

@@ -9,7 +9,7 @@
         <div id="wtoLeaveCardBody" class="card-body d-flex flex-column flex-grow-1" style="min-height: 0; overflow: hidden;">
             <input type="hidden" id="wtoLeaveCsrf" value="<%= csrfToken %>">
             <div class="row g-3 align-items-end flex-shrink-0">
-                <div class="col-lg-4">
+                <div class="col-lg-4 wto-leave-field">
                     <label class="form-label field-required" for="wtoLeaveBranch">Υποκατάστημα</label>
                     <select class="form-select" id="wtoLeaveBranch" required>
                         <option value="">Επιλέξτε υποκατάστημα</option>
@@ -18,12 +18,12 @@
                         <% } %>
                     </select>
                 </div>
-                <div class="col-lg-3">
+                <div class="col-lg-3 wto-leave-field">
                     <label class="form-label field-required" for="wtoLeaveFrom">Από ημερομηνία</label>
                     <input class="date-control" type="date" id="wtoLeaveFrom"
                         value="<%= periodRec && periodRec.apo ? new Date(periodRec.apo).toISOString().slice(0, 10) : '' %>" required>
                 </div>
-                <div class="col-lg-3">
+                <div class="col-lg-3 wto-leave-field">
                     <label class="form-label field-required" for="wtoLeaveTo">Έως ημερομηνία</label>
                     <input class="date-control" type="date" id="wtoLeaveTo"
                         value="<%= periodRec && periodRec.eos ? new Date(periodRec.eos).toISOString().slice(0, 10) : '' %>" required>
@@ -58,7 +58,7 @@
                 </table>
             </div>
 
-            <div id="wtoLeaveBlockers" class="alert alert-danger flex-shrink-0" hidden></div>
+            <section id="wtoLeaveBlockers" class="mt-2" aria-label="Εκκρεμότητες αδειών" tabindex="0" hidden></section>
             <label class="form-label flex-shrink-0 mt-2 d-none" for="wtoLeaveJson" hidden>Δεδομένα προς υποβολή</label>
             <pre class="border rounded bg-light p-3 overflow-auto mb-0 d-none" id="wtoLeaveJson" hidden
                 tabindex="0" aria-label="Κύλιση δεδομένων προς υποβολή"

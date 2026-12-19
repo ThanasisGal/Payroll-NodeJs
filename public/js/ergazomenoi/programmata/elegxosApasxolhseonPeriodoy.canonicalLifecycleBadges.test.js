@@ -21,8 +21,8 @@ assert.notEqual(loadEnd, -1, 'loadResults end boundary must exist');
 assert.ok(loadEnd > loadStart, 'loadResults end boundary must follow its start boundary');
 const loadSource = frontend.slice(loadStart, loadEnd);
 assert.ok(loadSource.indexOf('payload.canonicalLifecycleProjections') >= 0);
-assert.ok(loadSource.indexOf('payload.canonicalLifecycleProjections') <
-    loadSource.indexOf('prepareWeeklyHrStage1LazyLoad(rows'));
+const lazyLoadStart = loadSource.indexOf('prepareWeeklyHrStage1LazyLoad(workingRows');
+assert.ok(lazyLoadStart > loadSource.indexOf('payload.canonicalLifecycleProjections'));
 assert.doesNotMatch(loadSource, /await renderWeeklyHrStage1\(rows/);
 
 const updateStart = frontend.indexOf('function updateEmploymentReviewWorkflowPresentation()');
