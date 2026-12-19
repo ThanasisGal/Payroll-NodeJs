@@ -111,9 +111,14 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     for (const stage of [2, 3]) {
         assert.equal(await page.locator(`[data-guidance-prerequisite="STAGE${stage}"]`).isVisible(), false);
     }
-    const prerequisite = page.locator('[data-guidance-prerequisite="STAGE4"]');
-    assert.equal(await prerequisite.isVisible(), true);
-    assert.match(await prerequisite.innerText(), /πρώτα|προϋποθέτει/);
+    assert.equal(await page.evaluate(() =>
+        currentEmploymentReviewLifecyclePresentation.stages.STAGE4.presentation_status), 'LOCKED');
+    await page.locator('[data-workflow-stage="STAGE4"] .accordion-button').click();
+    const previewNotice = page.locator('#employmentReviewStage4PreviewNotice');
+    await previewNotice.waitFor({ state: 'visible' });
+    assert.match(await previewNotice.innerText(), /μόνο για ενημέρωση/);
+    assert.equal(await page.locator('#resultsTable').isVisible(), false);
+    await active(1);
     const beforeNavigation = await data.snapshot();
     await guide(1).locator('[data-guidance-move="first"]').click();
     await page.locator('[data-guidance-date="2026-09-01"].review-guidance-highlight').waitFor();
@@ -211,18 +216,15 @@ test('four stages in real Chromium with isolated MongoDB and real workflow comma
     assert.equal((await data.context(input)).lifecycle.stages.stage3.business_status, 'COMPLETED');
     await search('0011');
     await active(4);
-    await guide(4).locator('[data-guidance-move="first"]').click();
-    const finalWeekButton = page.locator(
-        '.review-guidance-highlight[data-review-guidance-stage="STAGE4"] [data-review-guidance-open]');
-    await finalWeekButton.waitFor();
+    const finalGuidance = guide(4).locator('.review-guidance-detail');
+    assert.match(await finalGuidance.innerText(), /προσαύξηση|προσαύξησης/);
+    assert.match(await finalGuidance.innerText(), /19\/09\/2026/);
+    await guide(4).locator('[data-guidance-move="first"]').press('Enter');
+    const finalDay = page.locator('#resultsTable .employee-detail-row.actionable-issue-target-highlight');
+    await finalDay.waitFor();
+    assert.equal(await finalDay.getAttribute('data-date'), '2026-09-19');
+    assert.equal(await finalDay.evaluate(row => row === document.activeElement), true);
     assert.equal(await explanation.isVisible(), false, 'final-stage navigation only locates the case');
-    await finalWeekButton.focus();
-    assert.equal(await explanation.isVisible(), false, 'focus alone does not open instructions');
-    await page.keyboard.press('Enter');
-    await explanation.waitFor({ state: 'visible' });
-    assert.match(await explanation.innerText(), /προσαύξηση|προσαύξησης/);
-    assert.match(await explanation.innerText(), /19\/09\/2026/);
-    await page.keyboard.press('Escape');
     for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 1000 });
         await guide(4).scrollIntoViewIfNeeded();

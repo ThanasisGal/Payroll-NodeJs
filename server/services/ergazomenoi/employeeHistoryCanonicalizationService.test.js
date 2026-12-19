@@ -222,6 +222,18 @@ test('legacy copied profile fields on departure do not create another profile pe
     assert.equal(result.rowsToDelete.length, 0);
 });
 
+test('recorded departure caps the stored work terms even when the effective end is already capped', () => {
+    const fixture = buildReal0002SanitizedHistoryFixture();
+    for (const row of fixture.history.slice(0, 2)) row.hmeromhnia_proslhpshs = '2026-04-01';
+    const result = canonicalizeEmployeeHistory({ scope: fixture.scope,
+        currentEmployee: fixture.currentEmployee, historyRows: fixture.history });
+    assert.equal(result.status, CANONICAL_STATUSES.AUTO_REPAIRABLE);
+    const oldProfile = result.rowsToUpdate.find(row => row.historyId === REAL_0002_IDS.OLD_PROFILE);
+    assert.equal(oldProfile.patch.hmeromhnia_isxyos_oron_ergasias_eos.toISOString().slice(0, 10), '2026-07-31');
+    assert.equal(fixture.history[0].hmeromhnia_isxyos_oron_ergasias_eos, '2026-09-15');
+    assert.equal(result.rowsToDelete.length, 0);
+});
+
 test('canonicalization is idempotent and keeps every survivor id stable', () => {
     const fixture = buildReal0002SanitizedHistoryFixture();
     const first = canonicalizeEmployeeHistory({ scope: fixture.scope,

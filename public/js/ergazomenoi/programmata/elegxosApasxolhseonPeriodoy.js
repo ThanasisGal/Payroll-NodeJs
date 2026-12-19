@@ -13406,7 +13406,7 @@ function renderEmploymentReviewGuidance(lifecycle, payloads) {
                 employmentReviewGuidanceIndex, employmentReviewGuidanceTargets.length) : '';
         }
         const contentIds = { STAGE1: ['weeklyHrStage1Container'], STAGE2: ['policyPreviewGroupsContainer'],
-            STAGE3: ['weeklyHrStage3Container'], STAGE4: ['employmentReviewStage4Summary', 'employmentReviewStage4PreviewNotice'] };
+            STAGE3: ['weeklyHrStage3Container'], STAGE4: ['employmentReviewStage4Summary'] };
         contentIds[key].forEach(id => { const node = document.getElementById(id); if (node) node.hidden = locked; });
         if (key === 'STAGE4') {
             const table = document.querySelector('#employmentReviewStage4Collapse .results-table-wrapper');
