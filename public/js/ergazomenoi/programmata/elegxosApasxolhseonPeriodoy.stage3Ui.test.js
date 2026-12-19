@@ -386,6 +386,9 @@ async function verifyStage3PreviewContract() {
     const notices = [];
     const submitSandbox = {
         document: { querySelector: () => null },
+        loadedEmploymentReviewFilters: 'synthetic-current-search',
+        employmentReviewFilterKey: () => 'synthetic-current-search',
+        employmentReviewSearchLoading: false,
         csrfToken: 'csrf', crypto: { randomUUID: () => 'uuid' },
         showEmploymentReviewProcessing: () => () => {},
         fetch: async (url, options) => { fetchCount += 1; request = { url, options };
@@ -394,7 +397,9 @@ async function verifyStage3PreviewContract() {
         focusWeeklyHrStage1StaleAfterStage3Save: () => 0,
         employmentReviewSwal: async (notice) => { notices.push(notice); }
     };
-    vm.runInNewContext(`${extractFunction('submitWeeklyHrStage3Decision')};
+    vm.runInNewContext(`${extractFunction('employmentReviewResultsMatchFilters')};
+        ${extractFunction('fetchEmploymentReviewWrite')};
+        ${extractFunction('submitWeeklyHrStage3Decision')};
         this.submit = submitWeeklyHrStage3Decision;`, submitSandbox);
     const decision = { selection: 'LEAVE', leaveCategory: 'KANONIKH', reasonOrNotes: '<σημείωση>' };
     await submitSandbox.submit(previewItem, decision);

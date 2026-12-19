@@ -343,15 +343,16 @@ test('daily review reads exclude before-hire and post-departure records before p
     const loaded = [...leaveRows(), { ...leaveRows()[0], hmeromhnia: '2026-07-06' },
         { ...leaveRows()[0], kodikos: 'missing-profile' }, { ...leaveRows()[0], hmeromhnia: 'invalid' }];
     const before = structuredClone(loaded);
-    const start = source.indexOf('    const loadedReviewRows = await ProdhlomenaOrariaModel.find(reviewFilter)');
-    const readBody = source.slice(start, source.indexOf(
-        '    const companySettings = await loadSuspiciousShortCompanySettings(', start));
+    const start = source.indexOf('    const [loadedReviewRows, receivedRows] = await Promise.all([');
+    const end = source.indexOf('    const companySettings = await loadSuspiciousShortCompanySettings(', start);
+    assert.ok(start >= 0 && end > start, 'Execute the actual review load and employment-date filter');
+    const readBody = source.slice(start, end);
     const read = compile(`return async () => {
         ${readBody}
         return rows;
     };`, { ...period, assertErganiResultsCurrent, req: request(), require: syntheticRequire,
-        dateKeyUtc: dates.dateKeyUtc, reviewFilter: {}, REVIEW_SELECT_FIELDS: '',
-        ProdhlomenaOrariaModel: { find: () => query(loaded) },
+        dateKeyUtc: dates.dateKeyUtc, reviewFilter: {}, loanFilter: null, REVIEW_SELECT_FIELDS: '',
+        ProdhlomenaOrariaModel: { find: () => query(structuredClone(loaded)) },
         lifecycleEmployees: [{ ...employee, ypokatasthma: '0000' }] });
     assert.deepEqual((await read()).map(row => [row.kodikos, row.hmeromhnia]),
         [['0099','2026-09-28'], ['missing-profile','2026-09-28'], ['0099','invalid']]);

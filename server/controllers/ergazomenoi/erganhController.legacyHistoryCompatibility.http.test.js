@@ -1,7 +1,7 @@
 'use strict';
-const {test,before,after,mock}=require('node:test');
+const {test,before,after,beforeEach,afterEach,mock}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),Module=require('node:module');
-const express=require('express'),{once}=require('node:events');
+const acorn=require('acorn'),express=require('express'),{once}=require('node:events');
 const dates=require('../../utils/date/mondaySundayWeek');
 const read=require('../../services/ergazomenoi/apasxoliseisStoredReviewReadService');
 const repo=require('../../services/ergazomenoi/apasxoliseisWeeklyRepoTransferAuthoritativeContextService');
@@ -14,12 +14,46 @@ const fixture=require('../../../test/fixtures/employeeActiveHistoryFixture').emp
 const source=fs.readFileSync(require.resolve('./erganhController'),'utf8');
 const routeSource=fs.readFileSync(require.resolve('../../routes/usersRoute'),'utf8');
 const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i+a.length);assert.ok(i>=0&&j>i,a);return source.slice(i,j);};
-const bind=(code,deps)=>Function(...Object.keys(deps),code)(...Object.values(deps));
-function handler(name,next,deps){const start=source.indexOf('static '+name+' =');const end=source.indexOf('\n    static ',start+10);assert.ok(start>=0&&end>start,name);const s=source.slice(start,end);const bindings={...deps};if(name==='calcApasxolhseisPeriodoy'){const service=require('../../services/ergazomenoi/employmentPeriodCalculationService');const text=fs.readFileSync(require.resolve('../../services/ergazomenoi/employmentPeriodCalculationService'),'utf8');const list=text.slice(text.indexOf('const {')+7,text.indexOf('} = dependencies')).split(',').map(x=>x.trim()).filter(Boolean);for(const key of list)if(!(key in bindings))bindings[key]=undefined;bindings.require=()=>service;bindings.erganhController={employmentPeriodCalculationDependencies:()=>deps};}const expression=s.slice(s.indexOf('=')+1);return bind('return ('+expression.slice(0,expression.lastIndexOf('};')+1)+');',bindings);}
+const controllerRequire=Module.createRequire(require.resolve('./erganhController'));
+function bind(code, dependencies) {
+ const bindings={require:controllerRequire,...dependencies};
+ return Function(...Object.keys(bindings),code)(...Object.values(bindings));
+}
+function calculationDependencies() {
+ const file=controllerRequire.resolve('../../services/ergazomenoi/employmentPeriodCalculationService');
+ const service=acorn.parse(fs.readFileSync(file,'utf8'),{ecmaVersion:'latest'});
+ const factory=service.body.find(node=>node.type==='FunctionDeclaration'&&
+  node.id.name==='createEmploymentPeriodCalculationService');
+ const pattern=factory?.body.body.flatMap(node=>node.type==='VariableDeclaration'?node.declarations:[])
+  .find(node=>node.id.type==='ObjectPattern'&&node.init?.name==='dependencies')?.id;
+ assert.ok(pattern,'The calculation service must destructure its injected dependencies');
+ return pattern.properties.map(property=>{
+  assert.equal(property.type,'Property');
+  assert.equal(property.computed,false);
+  assert.equal(property.key.type,'Identifier');
+  return property.key.name;
+ });
+}
+const periodCalculationDependencies=calculationDependencies();
+const employmentReviewDailySelection=bind(
+ section('const loanReviewSelection =','function projectReceivedLoanReviewRow(')+
+ ';return employmentReviewDailySelection;',{});
+function handler(name,next,deps) {
+ const start=source.indexOf('static '+name+' =');
+ const end=source.indexOf('\n    static ',start+10);
+ assert.ok(start>=0&&end>start,name);
+ const method=source.slice(start,end);
+ const bindings={...deps};
+ if(name==='calcApasxolhseisPeriodoy'){
+  for(const key of periodCalculationDependencies)if(!(key in bindings))bindings[key]=undefined;
+  bindings.erganhController={employmentPeriodCalculationDependencies:()=>deps};
+ }
+ const expression=method.slice(method.indexOf('=')+1);
+ return bind('return ('+expression.slice(0,expression.lastIndexOf('};')+1)+');',bindings);
+}
 // Compose the actual transitive controller helpers; preserve explicit synthetic I/O.
 function completeControllerDependencies(deps, handlerNames) {
- const acorn=require('acorn'),ast=acorn.parse(source,{ecmaVersion:'latest'}),functions=new Map(),imports=new Map(),selected=new Map();
- const native=Module.createRequire(require.resolve('./erganhController'));
+ const ast=acorn.parse(source,{ecmaVersion:'latest'}),functions=new Map(),imports=new Map(),selected=new Map();
  for(const node of ast.body){
   if(node.type==='FunctionDeclaration')functions.set(node.id.name,node);
   if(node.type==='VariableDeclaration')for(const declaration of node.declarations){
@@ -33,7 +67,7 @@ function completeControllerDependencies(deps, handlerNames) {
  const visit=node=>{if(!node||typeof node!=='object')return;
   if(node.type==='Identifier'&&!(node.name in deps)&&!selected.has(node.name)){
    if(functions.has(node.name)){const fn=functions.get(node.name);selected.set(node.name,fn);visit(fn);}
-   else if(imports.has(node.name)){const [moduleName,key]=imports.get(node.name),value=native(moduleName);deps[node.name]=key?value[key]:value;}
+   else if(imports.has(node.name)){const [moduleName,key]=imports.get(node.name),value=controllerRequire(moduleName);deps[node.name]=key?value[key]:value;}
   }
   for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else if(value&&typeof value==='object')visit(value);}
  };
@@ -44,6 +78,15 @@ function completeControllerDependencies(deps, handlerNames) {
 }
 // Use the existing controller test hooks and prohibit all real database access.
 let hooks,profileHooks,httpRequests=0;
+let requestsBeforeTest;
+beforeEach(()=>{requestsBeforeTest=httpRequests;});
+afterEach(()=>assert.ok(httpRequests>requestsBeforeTest,'The test must reach an HTTP handler'));
+function trackHttp(handler) {
+ return (req,res,next)=>{
+  httpRequests++;
+  return handler(req,res,next);
+ };
+}
 before(()=>{
  require('../../../test/fixtures/forbidRealSettlementMongo').forbidRealSettlementMongo(mock);
  const load=Module._load;
@@ -56,12 +99,13 @@ function matches(row,filter){return Object.entries(filter).every(([k,v])=>{
  if(k==='$or')return v.some(x=>matches(row,x));if(k==='$and')return v.every(x=>matches(row,x));if(k==='$nor')return !v.some(x=>matches(row,x));
  const a=row[k];if(v==null)return a==null;
  if(v&&typeof v==='object'&&!(v instanceof Date))return Object.entries(v).every(([op,x])=>{
-  if(op==='$in')return x.map(String).includes(String(a));if(op==='$ne')return String(a)!==String(x);
+  if(op==='$in')return x.map(String).includes(String(a));if(op==='$ne')return String(a)!==String(x);if(op==='$exists')return Object.hasOwn(row,k)===x;
   const left=new Date(a).getTime(),right=new Date(x).getTime();
   return op==='$gte'?left>=right:op==='$lte'?left<=right:op==='$gt'?left>right:op==='$lt'?left<right:false;
  });return String(a)===String(v);
 });}
-function query(value){let select='',skip=0,limit=Infinity;return {select(s){select=s;return this;},sort(){return this;},skip(n){skip=n;return this;},limit(n){limit=n;return this;},session(){return this;},async lean(){
+function query(value){let select='',skip=0,limit=Infinity,options={};return {select(s){select=s;return this;},
+ mongooseOptions(next){if(!next)return options;options=next;return this;},sort(){return this;},skip(n){skip=n;return this;},limit(n){limit=n;return this;},session(){return this;},async lean(){
  const project=r=>{if(!r||!select)return structuredClone(r);const fields=new Set(('_id '+select).split(/\s+/));return Object.fromEntries(Object.entries(structuredClone(r)).filter(([k])=>fields.has(k)||[...fields].some(name=>name.startsWith(k+'.'))));};
  return Array.isArray(value)?value.slice(skip,skip+limit).map(project):project(value);
 }};}
@@ -101,11 +145,11 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  const decisionRecords=[];const decisionModel={find:filter=>query(decisionRecords.filter(r=>matches(r,filter))),findOne:filter=>query(decisionRecords.find(r=>matches(r,filter))||null),async create(input){const array=Array.isArray(input),rows=(array?input:[input]).map(r=>({_id:'650000000000000000000001',...structuredClone(r)}));decisionRecords.push(...rows);return array?rows:rows[0];}};
  const model={find:filter=>query(f.rows.filter(r=>matches(r,filter))),countDocuments:async filter=>f.rows.filter(r=>matches(r,filter)).length,
  async bulkWrite(ops){for(const op of ops){const row=f.rows.find(r=>String(r._id)===String(op.updateOne.filter._id));assert.ok(row&&!row.is_locked);assert.equal(dates.dateKeyUtc(row.hmeromhnia).slice(0,7),'2026-05');writes.push(structuredClone(op));Object.assign(row,op.updateOne.update.$set);}return {matchedCount:ops.length,modifiedCount:ops.length};}};
- const deps={...dates,...read,
+ const deps={...dates,...read,employmentReviewDailySelection,
  ...require('../../services/ergazomenoi/employeeHistoryOperationalReadService'),
  ...require('../../services/ergazomenoi/erganiDataPipelineService'),
  ...require('../../services/ergazomenoi/erganiResultFreshnessService'),
- console:{log(){},warn(){},error(...a){f.lastError=a.map(x=>x?.message||String(x)).join(' ');}},
+ console:{log(){},warn(){},error(...a){f.lastError=a.map(x=>x?.stack||x?.message||String(x)).join(' ');}},
  mongoose:{trusted:x=>x},temporalProfile:temporal,
  getWeeklyHrWorkflowIndexState:async()=>({ready:true,missing:[]}),
  finalizedEmployeeFilter:require('../../utils/ergazomenoi/finalizedEmployeeFilter').finalizedEmployeeFilter,
@@ -116,7 +160,14 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  ApasxoliseisCorrectivePayrollPostingModel:empty,ApasxoliseisPeriodFrozenSnapshotModel:{findOne:()=>query({frozen_snapshot:f.frozen,frozen_snapshot_fingerprint:'synthetic'})},
  activeEmploymentReviewPeriodScope:async()=>scope,activeEmploymentReviewPeriodDates:async()=>scope,
  getPeriodControl:async()=>({stored_status:finalized?'FINALIZED':'OPEN',effective_mode:finalized?'FINALIZED':'NORMAL',frozen_snapshot_id:'frozen-id',frozen_snapshot_fingerprint:'synthetic'}),
- applyEmploymentDepartureScopeToFilters:async()=>({employees:f.employees||[f.employee]}),
+ applyEmploymentDepartureScopeToFilters:async({filters=[],includeReceivedLoans=false,...selection})=>{
+  const lifecycle=require('../../services/ergazomenoi/employmentReviewLifecycleScopeService');
+  const resolved=await lifecycle.loadEmploymentReviewLifecycleScope(selection,{
+   employeeModel:deps.ErgazomenoiModel,historyModel:deps.IstorikoProslhpseonAllagonModel
+  });
+  for(const filter of filters)lifecycle.applyEmploymentReviewLifecycleScope(filter,resolved.employmentScope,{includeReceivedLoans});
+  return resolved;
+ },
  preloadBorrowedEmploymentProfileContexts:async()=>new Map(),borrowedProfileEmployeeKey:borrowed.employeeKey,
  resolveEffectiveEmploymentProfileForReviewDate:borrowed.resolveEffectiveEmploymentProfileForReviewDate,
  buildPreparedPhaseHistoryMaps:require('../../services/kinhseis/preparedPhaseHistoryDatasetService').buildPreparedPhaseHistoryMaps,
@@ -235,7 +286,6 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  deps.ApasxoliseisWeeklyRepoTransferDecisionModel ||= empty;
  Object.assign(deps,require('../../services/ergazomenoi/savedBoundaryRepoProjectionService'));
  deps.mongoose.mongo=require('mongoose').mongo;
- deps.require=require;
  deps.loadWtoDailyDeferredBoundaryContext=options=>require('../../services/ergazomenoi/wtoDailyDeferredBoundaryContextService').loadWtoDailyDeferredBoundaryContext({...options,batchReads:false,models:{periodControlModel:empty,rowModel:model,employeeModel:deps.ErgazomenoiModel,historyModel:deps.IstorikoProslhpseonAllagonModel,workflowModel:empty,decisionModel:empty,frozenModel:deps.ApasxoliseisPeriodFrozenSnapshotModel}});
  deps.timeReviewRead=bind(section('async function timeReviewRead(','// Execute the unchanged full period-control read')+';return timeReviewRead;',deps);
  deps.beginReviewReadDiagnostics=bind(section('function beginReviewReadDiagnostics(','// Only these GET presentations')+';return beginReviewReadDiagnostics;',deps);
@@ -258,10 +308,11 @@ async function start(f,{finalized=false,fullWeekly=false,automatic=false,approva
  const app=express();app.use(express.json());app.use((req,res,next)=>{req.session={userId:'507f191e810c19729de860ea',userRole:'HR',userStatus:'A',userName:'Synthetic HR',companyKodikos:'SYNTHETIC',userTeam:f.scope.team,companyInUse:f.scope.company_kod,yearInUse:'2026',appDate:'2026-05-31'};req.programmataAccessScope={effectiveTeam:f.scope.team,companyId:f.scope.company_kod,ypokatasthma:'0000',dateRange:{startDate:new Date('2026-05-01'),endDate:new Date('2026-05-31')}};next();});
  // URLs and handlers match usersRoute.js; route security is checked separately.
  assert.match(routeSource,/router\.get\('\/api\/prodhlomena-oraria\/review'.*erganhController\.getProdhlomenaOrariaForReview/);
- app.post('/api/prodhlomena-oraria/review/canonical-decisions',hr);
- app.post('/ergazomenoi/programmata/calcApasxolhseisPeriodoy',calc);app.get('/api/prodhlomena-oraria/review',review);
+ app.post('/api/prodhlomena-oraria/review/canonical-decisions',trackHttp(hr));
+ app.post('/ergazomenoi/programmata/calcApasxolhseisPeriodoy',trackHttp(calc));
+ app.get('/api/prodhlomena-oraria/review',trackHttp(review));
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+server.address().port;
- return {f,before,writes,historyQueries,historyReads,decisionRecords,async hr(classification,request='synthetic-hr-decision'){httpRequests++;const r=await fetch(origin+'/api/prodhlomena-oraria/review/canonical-decisions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ypokatasthma:'0000',employee_kodikos:f.employee.kodikos,week_start:'2026-05-04',request_id:request,decision_type:'CLASSIFICATION_BY_DATE',decision_payload:{classification_by_date:classification},notes:'Ρητή συνθετική απόφαση HR'})});return {status:r.status,body:await r.json()};},async calc(){httpRequests++;const r=await fetch(origin+'/ergazomenoi/programmata/calcApasxolhseisPeriodoy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apo_hmeromhnia:'2026-05-01',eos_hmeromhnia:'2026-05-31'})});return {status:r.status,body:await r.json()};},async review(){httpRequests++;const r=await fetch(origin+'/api/prodhlomena-oraria/review?apo_hmeromhnia=2026-05-01&eos_hmeromhnia=2026-05-31&ypokatasthma=0000');return {status:r.status,body:await r.json()};},close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};
+ return {f,before,writes,historyQueries,historyReads,decisionRecords,async hr(classification,request='synthetic-hr-decision'){const r=await fetch(origin+'/api/prodhlomena-oraria/review/canonical-decisions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ypokatasthma:'0000',employee_kodikos:f.employee.kodikos,week_start:'2026-05-04',request_id:request,decision_type:'CLASSIFICATION_BY_DATE',decision_payload:{classification_by_date:classification},notes:'Ρητή συνθετική απόφαση HR'})});return {status:r.status,body:await r.json()};},async calc(){const r=await fetch(origin+'/ergazomenoi/programmata/calcApasxolhseisPeriodoy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apo_hmeromhnia:'2026-05-01',eos_hmeromhnia:'2026-05-31'})});return {status:r.status,body:await r.json()};},async review(){const r=await fetch(origin+'/api/prodhlomena-oraria/review?apo_hmeromhnia=2026-05-01&eos_hmeromhnia=2026-05-31&ypokatasthma=0000');return {status:r.status,body:await r.json()};},close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};
 }
 test('real card-calculation HTTP handler produces identical daily updates with unrelated finalized legacy uncertainty',async()=>{
  const clean=await start(data('clean')),legacy=await start(data());try{

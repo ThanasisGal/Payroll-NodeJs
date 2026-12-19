@@ -64,5 +64,14 @@ screenshots
 node_modules
 *.test.js
 
+# Employment test and CI helpers without a .test.js suffix.
+test/helpers/employmentReviewStoredHistoryGuidanceHarness.js
+test/helpers/verifyEmploymentProtectedSha256.js
+test/integration/employmentEmployeePagination.mongo.js
+test/integration/employmentFlexibleAccountingScenarios.js
+test/integration/employmentOvertimeApprovalManagementScenarios.js
+test/integration/employmentOvertimeApprovalScenarios.js
+test/integration/employmentOvertimeStage4Scenarios.js
+
 # Static application documents (server/templates/pdf and public/templates),
 # XML schemas, fonts and images intentionally remain eligible for deployment.
