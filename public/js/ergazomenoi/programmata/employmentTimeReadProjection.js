@@ -17,6 +17,11 @@
         kind, variant, statuses, field: 'ores_' + field + suffixes[index] + '_apologistika',
         label: label + variantNames[index]
     })));
+    const contractExcessTitle = 'Υπέρβαση Συμβατικού Ωραρίου';
+    const contractExcessColumns = ['', ' Νύχτας', ' Αργιών', ' Νύχτας Αργιών'].map((name, index) => ({
+        variant: variants[index], field: 'ores_ypervasis_symvatikou_orariou' + suffixes[index] + '_apologistika',
+        label: contractExcessTitle + name
+    }));
     const seconds = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
     const sum = values => values.every(value => seconds(value) !== null)
         ? values.reduce((total, value) => total + value, 0) : null;
@@ -79,6 +84,22 @@
         return projection;
     }
 
+    function contractExcess(row) {
+        const sourceDate = row?.hmeromhnia;
+        const date = typeof sourceDate === 'string' ? sourceDate.slice(0, 10)
+            : Number.isFinite(+sourceDate) && sourceDate?.toISOString ? sourceDate.toISOString().slice(0, 10) : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '2026-11-01') return null;
+        const exact = read(row);
+        const buckets = exact?.intervals && exact.result.date === date ? exact.result.combinations?.CONTRACT_EXCESS : null;
+        // The separate V2 buckets and the B.2 stored fields are the approved sources.
+        // The legacy internal category total is never a presentation source.
+        return Object.fromEntries(contractExcessColumns.map(({ field, variant }) => {
+            const hours = row[field];
+            return [field, buckets ? seconds(buckets[variant])
+                : typeof hours === 'number' && Number.isFinite(hours) && hours >= 0 ? seconds(Math.round(hours * 3600)) : null];
+        }));
+    }
+
     function display(value) {
         if (seconds(value) === null) return '—';
         const clock = [Math.floor(value / 3600), Math.floor(value / 60) % 60].map(unit => String(unit).padStart(2, '0')).join(':');
@@ -110,5 +131,6 @@
         return day.toISOString().slice(0, 10);
     }
 
-    return { columns, read, display, sum, add, pendingStatuses, accumulate, weekStart, metrics, seventhDaySeconds };
+    return { columns, read, display, sum, add, pendingStatuses, accumulate, weekStart, metrics, seventhDaySeconds,
+        contractExcess, contractExcessColumns, contractExcessTitle };
 });

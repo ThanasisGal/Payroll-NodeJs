@@ -364,10 +364,20 @@ function buildTotals(dailyFacts) {
     const totals = buildEmptyTotals();
     const certifiedFields = Object.keys(dailyFacts.find(fact => Object.hasOwn(fact, 'seventhDayHours')) || {})
         .filter(field => field.endsWith('Hours') || field.startsWith('ores_'));
+    const { contractExcessColumns } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+    const excessFields = new Set(contractExcessColumns.map(({ field }) => field));
+    const applicable = dailyFacts.filter(fact => fact.date && fact.date >= '2026-11-01');
     for (const field of new Set([...HOURS_FIELDS, ...certifiedFields])) {
+        if (excessFields.has(field)) continue;
         const values = dailyFacts.map(fact => fact[field]);
         totals[field] = values.includes(null) ? null : roundHours(values.reduce((sum, value) =>
             sum + toNumberOrZero(value), 0));
+    }
+    for (const field of excessFields) {
+        if (!applicable.some(fact => Object.hasOwn(fact, field))) continue;
+        const values = applicable.map(fact => fact[field]);
+        totals[field] = values.some(value => !Number.isFinite(value)) ? null
+            : values.reduce((sum, value) => sum + Math.round(value * 3600), 0) / 3600;
     }
     return totals;
 }

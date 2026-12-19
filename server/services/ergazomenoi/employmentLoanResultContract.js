@@ -7,7 +7,7 @@ const { ProdhlomenaOrariaModel } = require('../../models/ergazomenoi');
 const { DECLARED_SCHEDULE_SOURCE_FIELDS } = require('./prodhlomenaOrariaSchedulePolicy');
 const { DIGITAL_CARD_FIELDS } = require('./prodhlomenaOrariaCardsPolicy');
 const storedTime = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
-const { hasReviewedPayrollOvertime } = require('./employmentTimeResultProjection');
+const { hasReviewedPayrollOvertime, projectContractExcessHours } = require('./employmentTimeResultProjection');
 
 const VERSION = 'employment-loan-results:v3';
 const PREVIOUS_VERSION = 'employment-loan-results:v2';
@@ -50,6 +50,7 @@ const overtimeLabels = new Map([
 ].map(([suffix, title]) => [`ores_${key}${suffix}_apologistika`, label + title])));
 const columns = [
     ...supplementaryHours, ...DAILY_NUMBER_FIELDS, ...specialOvertimeColumns, ...classifications,
+    ...storedTime.contractExcessColumns.map(({ field, label }) => [field, label, 'decimalHours']),
     ['effective_sixth_day_rate', 'Ποσοστό 6ης ημέρας', 'percent']
 ].map(([key, label, type]) => ({
     key, label: overtimeLabels.get(key) || label, type: type || (key === 'ores_ergasias_apologistika' ? 'decimalHours' :
@@ -216,7 +217,10 @@ function projectFrozenLoanFacts(row, weeklyRow, isHoliday, finalized = false, no
         if (facts[key] === undefined) facts[key] = weeklyRow?.[key] ?? null;
     }
     const time = normalTime || (finalized ? certifiedTime(row) : null);
-    if (time) projectCertifiedLoanHours(row, facts, time, interim);
+    if (time) {
+        projectCertifiedLoanHours(row, facts, time, interim);
+        Object.assign(facts, projectContractExcessHours(time.result));
+    }
     facts.ores_adeias_pistomenes_apologistika = creditedLoanLeaveHours(facts);
     return facts;
 }
@@ -248,7 +252,12 @@ function employmentGaps(facts, finalized = false, interim = false) {
     const time = breakdown?.projection === timeProjection ? certifiedTime({ ...facts, hmeromhnia: facts.employment_time_result?.date }) : null;
     const deferred = time ? deferredWeeklyFields(time, interim) : [];
     const special = time ? specialOvertimeColumns.map(([field]) => field) : [];
-    const missing = [...requiredHours, ...special].filter(key => !numeric(facts[key]) && !deferred.includes(key));
+    const contract = time ? projectContractExcessHours(time.result) : {};
+    for (const [field, value] of Object.entries(contract)) {
+        if (value === null && deferred.length) deferred.push(field);
+    }
+    const missing = [...requiredHours, ...special, ...Object.keys(contract)]
+        .filter(key => !numeric(facts[key]) && !deferred.includes(key));
     missing.push(...requiredFlags.filter(key => typeof facts[key] !== 'boolean'));
     if (finalized && facts.employment_time_result != null && !time) missing.push('employment_time_result');
     if (time?.intervals?.some(interval =>

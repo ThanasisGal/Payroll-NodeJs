@@ -57,5 +57,17 @@
         "after": "44afc76af84f47f644372287fcea32533f09cc20fc97662e77fdab4990086729"
       }
     }
+  },
+  "approved_contract_excess_transition": {
+    "phase": "Β.5β",
+    "approval": "Ρητή έγκριση χρήστη",
+    "date": "2026-12-19",
+    "review": "employment-time-v2-sha256-approval-b5b.md",
+    "files": {
+      "server/services/kinhseis/workFactsPrecalcService.js": {
+        "before": "295a04c1a9813cbd1d622b7b750ed0de40839fa99a01a882f115fff73351e901",
+        "after": "aac19f13cd9c5f6161bf4d444e6a926ee78d04328a0ea4a1214aa1318d22993f"
+      }
+    }
   }
 }

@@ -1,7 +1,8 @@
 'use strict';
 
 const { weekday, uniqueLocalMinute } = require('./employmentTimeIntervals');
-const { seventhDaySeconds } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+const { CONTRACT_EXCESS_FROM } = require('./employmentTimeCalculationService');
+const { seventhDaySeconds, contractExcessColumns } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
 
 const variants = { DAY: '', NIGHT: '_nyxtas', HOLIDAY: '_argion', HOLIDAY_NIGHT: '_argion_nyxtas' };
 const uncertifiedOvertime = ['AWAITING_DECLARATION', 'EXPIRED_UNVERIFIED', 'INSUFFICIENT_EVIDENCE'];
@@ -67,8 +68,18 @@ function hasReviewedPayrollOvertime(span, row) {
         span.payrollTreatment?.reason === decision.reason);
 }
 
+function projectContractExcessHours(result) {
+    const buckets = result?.date >= CONTRACT_EXCESS_FROM && result.combinations?.CONTRACT_EXCESS;
+    if (!buckets) return {};
+    return Object.fromEntries(contractExcessColumns.map(({ field, variant }) => {
+        const seconds = buckets[variant];
+        return [field, Number.isSafeInteger(seconds) && seconds >= 0 ? hours(seconds) : null];
+    }));
+}
+
 function projectEmploymentOvertime(result) {
     const update = {
+        ...projectContractExcessHours(result),
         ores_prostheths_ergasias_apologistika: hours(result.categories.ADDITIONAL),
         apo_ora_yperories: null,
         eos_ora_yperories: null
@@ -121,5 +132,5 @@ function projectEmploymentTimeResult(result, overtime = projectEmploymentOvertim
     };
 }
 
-module.exports = { projectEmploymentOvertime, projectEmploymentTimeResult,
+module.exports = { projectContractExcessHours, projectEmploymentOvertime, projectEmploymentTimeResult,
     reviewedHolidayOvertime, isReviewedHolidayOvertime, hasReviewedPayrollOvertime, applyReviewedPayrollOvertime };

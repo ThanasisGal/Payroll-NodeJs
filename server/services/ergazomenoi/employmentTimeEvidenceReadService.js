@@ -326,7 +326,8 @@ async function loadEmploymentTimeEvidence({ scope, employeeCodes, from, through,
         const normalHistory = historyByCode.get(code) ?? [];
         const borrowedContext = borrow.get(employeeKey(employee));
         let payableCycles = [];
-        if (payableCompanySettings) {
+        const contractCalendar = !payableOnly && through >= '2026-11-01';
+        if (payableCompanySettings || contractCalendar) {
             try { payableCycles = buildEmploymentCycles({ currentEmployee: employee, history: normalHistory }); }
             catch (error) { if (!isBusinessError(error)) throw error; }
         }
@@ -357,7 +358,7 @@ async function loadEmploymentTimeEvidence({ scope, employeeCodes, from, through,
             const profile = resolveEffectiveEmploymentProfileForReviewDate({ reviewDate: date, normalEmployee: employee,
                 normalHistory, borrowedContext });
             let payable;
-            if (date >= from && payableCycles.some(cycle => date >= cycle.hire_date &&
+            if (payableCompanySettings && date >= from && payableCycles.some(cycle => date >= cycle.hire_date &&
                 (!cycle.departure_date || date <= cycle.departure_date)) && row.is_locked !== true &&
                 row.ergani_pipeline?.cards_pending === false && !profile?.resolution_blocked && !profile?.history_terms_unavailable) {
                 try {
@@ -384,6 +385,7 @@ async function loadEmploymentTimeEvidence({ scope, employeeCodes, from, through,
         for (let year = Number(from.slice(0, 4)); year <= Number(through.slice(0, 4)); year++)
             if (!annualCoverageByYear.has(String(year))) annualCoverageByYear.set(String(year), { status: 'UNKNOWN', usedSeconds: null });
         output.set(String(code), { contextualByDate, annualHistory, annualCoverageByYear,
+            ...(contractCalendar && payableCycles.length && { employmentCycles: payableCycles }),
             ...(includeCompanySettings ? { companySettings: payableCompanySettings } : {}),
             sources: { employer: legalAfm ? 'MATCHED_TAX_ID' : 'SCOPED_COMPANY_ONLY',
                 declarations: environment ? 'VERIFIED_MATCHES_ONLY' : 'UNVERIFIED_ENVIRONMENT',

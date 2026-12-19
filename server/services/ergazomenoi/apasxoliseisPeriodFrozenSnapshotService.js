@@ -14,6 +14,8 @@ const APPROVED_LEAVE_FIELDS = Object.freeze([
     'explicit_hourly_leave_hours',
 ]);
 const TIME_SHIFT_FIELD = 'egkekrimenh_anaplhrosh_apologistika';
+const { contractExcessColumns } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+
 const DAILY_FIELDS = Object.freeze([
     TIME_SHIFT_FIELD,
     ...APPROVED_LEAVE_FIELDS,
@@ -38,6 +40,7 @@ const DAILY_FIELDS = Object.freeze([
     'ores_argias_pistomenes_apologistika', 'ores_nyxtas_apologistika',
     'ores_argion_prosayxhsh_apologistika', 'ores_argion_ergasia_apologistika',
     'ores_prostheths_ergasias_apologistika', 'ores_yperergasias_apologistika',
+    ...contractExcessColumns.map(({ field }) => field),
     'ores_yperergasias_nyxtas_apologistika', 'ores_yperergasias_argion_apologistika',
     'ores_yperergasias_argion_nyxtas_apologistika', 'ores_nominhs_yperorias_apologistika',
     'ores_nominhs_yperorias_nyxtas_apologistika', 'ores_nominhs_yperorias_argion_apologistika',

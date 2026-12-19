@@ -9,6 +9,7 @@ const { classifyOvertimeEvidence, OVERTIME_RULE_CHANGE_DATE } = require('./emplo
 const VERSION = 'employment-time:v1';
 const PREVIOUS_RULE_VERSION = 'GR-employment-time:2026-10:v5';
 const RULE_VERSION = 'GR-employment-time:2026-10:v6';
+const CONTRACT_EXCESS_FROM = '2026-11-01';
 const SIXTH_EXCESS_RULE = 'PAYROLL_SIXTH_DAY_EXCESS_120';
 const THRESHOLD = 40 * HOUR;
 const LIMITS = {
@@ -189,12 +190,13 @@ function assignDaily(pieces, days, hotelWeekRoles, coverageStart) {
         }
         const hotelRole = hotelWeekRoles.get(piece.workDate);
         const role = hotelRole || day?.role;
+        const contractExcessEligibility = contractExcessEligibilityForDay(day, piece.workDate ?? piece.date, role);
         if (!piece.workDate || !role || role === 'UNKNOWN' || day.coverage !== 'CERTIFIED') {
-            result.push(unresolved(piece, 'WORK_DAY_IDENTITY_UNVERIFIED', CATEGORIES.slice(0, -1)));
+            result.push(unresolved({ ...piece, contractExcessEligibility }, 'WORK_DAY_IDENTITY_UNVERIFIED', CATEGORIES.slice(0, -1)));
             continue;
         }
         const hotelSelected = hotelRole === 'SIXTH';
-        const actual = { ...piece, dayRole: role, regime: regime?.terms.regime ?? null };
+        const actual = { ...piece, dayRole: role, regime: regime?.terms.regime ?? null, contractExcessEligibility };
         if (role === 'SEVENTH') {
             if (isFullSeventhDay(day.terms) && !day.legacySeventhDay) result.push(...splitSeventhDay(actual, before, day.terms));
             else result.push({ ...actual, category: 'OVERTIME', dailyOvertime: false,
@@ -272,10 +274,33 @@ function exceptionalSixthStatus(evidence) {
         ? 'EXCEPTIONAL_SIXTH_CONDITIONS_MET' : 'EXCEPTIONAL_SIXTH_CONDITIONS_NOT_MET';
 }
 
+function appliesContractExcessRule(terms, date) {
+    return date >= CONTRACT_EXCESS_FROM && terms.type === 'FULL' && terms.regime === 'GENERAL';
+}
+
+function contractExcessEligibilityForDay(day, date, role = day?.role) {
+    if (date < CONTRACT_EXCESS_FROM || day?.coverage === 'OUTSIDE' || day?.contractExcessWeek === false ||
+        ['REST', 'SIXTH', 'SEVENTH'].includes(role) ||
+        day?.terms?.type && day.terms.type !== 'FULL' ||
+        day?.terms?.regime && day.terms.regime !== 'GENERAL') return false;
+    return day?.contractExcessWeek ?? null;
+}
+
 function assignRegular(result, piece, regime, before) {
     const { terms, limits } = regime;
+    const contractExcessWeek = appliesContractExcessRule(terms, piece.workDate) && piece.contractExcessEligibility === true;
     const comparable = secondsOrNull(terms.comparableSeconds);
-    const agreed = terms.type === 'FULL' ? secondsOrNull(terms.agreedSeconds ?? limits.contractual) : secondsOrNull(terms.agreedSeconds);
+    const agreed = contractExcessWeek ? secondsOrNull(terms.agreedSeconds ?? terms.documentedDaySeconds)
+        : terms.type === 'FULL' ? secondsOrNull(terms.agreedSeconds ?? limits.contractual) : secondsOrNull(terms.agreedSeconds);
+    if (contractExcessWeek && (!agreed || agreed > limits.daily)) {
+        const dailyCut = piece.start + limits.daily - before;
+        for (const part of cut(piece, [dailyCut])) {
+            result.push(part.start >= dailyCut
+                ? { ...part, category: 'OVERTIME', dailyOvertime: true, overtimeOrigin: 'DAILY' }
+                : unresolved(part, 'CONTRACTUAL_DAY_EVIDENCE_UNVERIFIED', ['REGULAR', 'CONTRACT_EXCESS', 'OVERWORK']));
+        }
+        return;
+    }
     const isPartial = terms.type === 'PARTIAL';
     const isRotational = terms.type === 'ROTATIONAL';
     if (terms.type === 'INTERMITTENT' || agreed === null ||
@@ -317,17 +342,25 @@ function assignRegular(result, piece, regime, before) {
     }
     const daily = isRotational ? comparable : limits.daily;
     const additionalEnd = isPartial ? comparable : agreed;
-    const signature = isRotational ? null : [terms.type, terms.workdays, terms.regime, agreed, additionalEnd].join('|');
+    const signature = isRotational ? null : weeklySignature(terms, agreed, additionalEnd, contractExcessWeek);
+    const documentedDay = secondsOrNull(terms.agreedSeconds ?? terms.documentedDaySeconds);
     const edges = [agreed, additionalEnd, daily].map(value => piece.start + value - before);
     for (const part of cut(piece, edges)) {
         const position = before + part.start - piece.start;
         const category = position >= daily ? 'OVERTIME'
             : position < agreed ? 'REGULAR' : position < additionalEnd ? 'ADDITIONAL' : 'BAND';
-        result.push({ ...part, category, signature, weeklyLimit: limits.weekly,
+        const possibleContractExcess = piece.contractExcessEligibility == null &&
+            before + part.end - piece.start > (documentedDay ?? 0);
+        result.push({ ...part, category, signature, contractExcessWeek, possibleContractExcess, weeklyLimit: limits.weekly,
             contractType: terms.type, dailyOvertime: category === 'OVERTIME',
             overtimeOrigin: category === 'OVERTIME' ? isRotational ? 'ROTATIONAL_ARTICLE_113' : 'DAILY' : null,
             interpretation: isRotational && category === 'OVERTIME' ? 'LITERAL_INTERPRETATION_UNCERTIFIED' : null });
     }
+}
+
+function weeklySignature(terms, agreed, additionalEnd, contractExcessWeek) {
+    return (contractExcessWeek ? [terms.type, terms.workdays, terms.regime]
+        : [terms.type, terms.workdays, terms.regime, agreed, additionalEnd]).join('|');
 }
 
 function amount(items) {
@@ -336,8 +369,8 @@ function amount(items) {
 
 function classifyWeek(pieces, week, days, from, through) {
     const dates = Array.from({ length: 7 }, (_, index) => addDays(week, index));
-    const missing = dates.filter(date => date < from || date > through ||
-        !['CERTIFIED', 'OUTSIDE'].includes(days.get(date)?.coverage));
+    const missing = dates.filter(date => !days.get(date)?.verifiedContractOutside && (date < from || date > through ||
+        !['CERTIFIED', 'OUTSIDE'].includes(days.get(date)?.coverage)));
     const regular = pieces.filter(piece => piece.signature);
     const uncertain = pieces.filter(piece => piece.category === 'UNRESOLVED' && piece.possibleCategories.includes('REGULAR'));
     const signatures = new Set(regular.map(piece => piece.signature));
@@ -361,10 +394,12 @@ function classifyWeek(pieces, week, days, from, through) {
         if (date < from || date > through || day?.frozenContext || day?.coverage !== 'CERTIFIED' || day.role !== 'REGULAR' || !regime ||
             !['FULL', 'PARTIAL'].includes(regime.terms.type) || regime.terms.regime === 'ARRANGEMENT') continue;
         const { terms, limits } = regime;
-        const agreed = terms.agreedSeconds ?? (terms.type === 'FULL' ? limits.contractual : null);
+        const shortenedWeek = appliesContractExcessRule(terms, date) && day.contractExcessWeek === true;
+        const agreed = terms.agreedSeconds ?? (shortenedWeek ? terms.documentedDaySeconds ?? null
+            : terms.type === 'FULL' ? limits.contractual : null);
         const additionalEnd = terms.type === 'PARTIAL' ? terms.comparableSeconds : agreed;
         if (agreed !== null && additionalEnd != null) {
-            signatures.add([terms.type, terms.workdays, terms.regime, agreed, additionalEnd].join('|'));
+            signatures.add(weeklySignature(terms, agreed, additionalEnd, shortenedWeek));
         }
     }
     const mixed = signatures.size > 1 || (regular.length > 0 && pieces.some(piece =>
@@ -378,7 +413,9 @@ function classifyWeek(pieces, week, days, from, through) {
     const total = frozenGross + amount(regular);
     const dailyOvertime = amount(regular.filter(piece => piece.dailyOvertime));
     const candidateOverwork = amount(regular.filter(piece => piece.category === 'BAND'));
-    const firstUncertain = [...missing, ...uncertain.map(piece => piece.date)].sort()[0];
+    const contractExcessWeek = regular.some(piece => piece.contractExcessWeek);
+    const firstUncertain = [...missing, ...uncertain.map(piece => piece.date),
+        ...(contractExcessWeek ? frozenUnknown : [])].sort()[0];
     const canExceedInMixed = total + amount(uncertain) > Math.min(...regular.map(piece => piece.weeklyLimit));
     const classified = [];
     let raw = frozenGross;
@@ -417,7 +454,8 @@ function classifyWeek(pieces, week, days, from, through) {
             if (part.start >= netCut && piece.contractType !== 'PARTIAL') {
                 classified.push({ ...part, category: 'OVERTIME', weeklyOvertime: true, overtimeOrigin: 'WEEKLY' });
             } else if (part.start >= rawCut) {
-                classified.push(unresolved(part, piece.contractType === 'PARTIAL' ? 'PARTIAL_WEEKLY_EXCESS_UNVERIFIED'
+                classified.push(unresolved({ ...part, weeklyBand: piece.category === 'BAND' },
+                    piece.contractType === 'PARTIAL' ? 'PARTIAL_WEEKLY_EXCESS_UNVERIFIED'
                     : 'WEEKLY_OVERTIME_ALLOCATION_WITH_DAILY_OVERTIME',
                 [piece.category === 'BAND' ? 'CONTRACT_EXCESS' : piece.category, 'OVERWORK', 'OVERTIME']));
             } else {
@@ -429,15 +467,21 @@ function classifyWeek(pieces, week, days, from, through) {
     const remainingBand = amount(classified.filter(piece => piece.category === 'BAND'));
     const ambiguousBand = amount(classified.filter(piece => piece.category === 'UNRESOLVED' &&
         piece.reason === 'WEEKLY_OVERTIME_ALLOCATION_WITH_DAILY_OVERTIME' &&
-        piece.possibleCategories.includes('CONTRACT_EXCESS')));
+        piece.weeklyBand));
     const weeklyLimit = regular[0]?.weeklyLimit ?? THRESHOLD;
     const minimumOverwork = Math.max(0, Math.min(weeklyLimit, total - frozenGross + frozenNet - dailyOvertime) - THRESHOLD - frozenOverwork);
     const maximumOverwork = Math.max(0, Math.min(weeklyLimit, total) - THRESHOLD - frozenOverwork);
-    const intervals = classified.map(piece => {
-        if (piece.category !== 'BAND') return piece;
-        if (maximumOverwork === 0) return { ...piece, category: 'CONTRACT_EXCESS' };
-        if (minimumOverwork >= remainingBand + ambiguousBand) return { ...piece, category: 'OVERWORK' };
-        return unresolved(piece, 'WEEKLY_OVERWORK_ALLOCATION_UNVERIFIED', ['CONTRACT_EXCESS', 'OVERWORK']);
+    let bandBefore = 0;
+    const intervals = classified.flatMap(piece => {
+        if (piece.category !== 'BAND') return [piece];
+        if (maximumOverwork === 0) return [{ ...piece, category: 'CONTRACT_EXCESS' }];
+        if (minimumOverwork >= remainingBand + ambiguousBand) return [{ ...piece, category: 'OVERWORK' }];
+        if (contractExcessWeek && !ambiguousBand && minimumOverwork === maximumOverwork) {
+            const boundary = piece.start + remainingBand - minimumOverwork - bandBefore;
+            bandBefore += duration(piece);
+            return cut(piece, [boundary]).map(part => ({ ...part, category: part.start >= boundary ? 'OVERWORK' : 'CONTRACT_EXCESS' }));
+        }
+        return [unresolved(piece, 'WEEKLY_OVERWORK_ALLOCATION_UNVERIFIED', ['CONTRACT_EXCESS', 'OVERWORK'])];
     });
     const reasons = [...new Set(intervals.filter(piece => piece.category === 'UNRESOLVED').map(piece => piece.reason))];
     if (missing.length && !reasons.includes('WEEKLY_EVIDENCE_INCOMPLETE')) reasons.push('WEEKLY_EVIDENCE_INCOMPLETE');
@@ -460,16 +504,26 @@ function addPremiums(pieces, bounds, holidays) {
                 : (day.weekday === 0 && part.start >= day.sundayEdge) ||
                   (day.weekday === 1 && part.start < day.sundayEdge);
             const premiumVariant = sunday || holiday ? night ? 'HOLIDAY_NIGHT' : 'HOLIDAY' : night ? 'NIGHT' : 'DAY';
-            const { signature, weeklyLimit, contractType, crossesMidnight, ...publicInterval } = part;
+            const { signature, weeklyLimit, contractType, contractExcessEligibility,
+                contractExcessWeek, possibleContractExcess, weeklyBand, crossesMidnight, ...publicInterval } = part;
+            const couldBeContractExcess = part.category === 'CONTRACT_EXCESS' ||
+                part.category === 'REGULAR' && possibleContractExcess || part.category === 'UNRESOLVED' &&
+                (part.possibleCategories.includes('CONTRACT_EXCESS') || part.reason === 'HISTORICAL_WORK_TERMS_UNVERIFIED');
+            // Legacy CONTRACT_EXCESS still belongs to the internal classification.
+            // Only a supported application contributes to the new storage buckets.
+            const contractExcessRule = !couldBeContractExcess || contractExcessEligibility === false ? null
+                : contractExcessEligibility == null ? 'ELIGIBILITY_UNVERIFIED'
+                    : part.category === 'CONTRACT_EXCESS' ? 'APPLIED' : 'DURATION_UNVERIFIED';
             return { ...publicInterval, seconds: duration(part), night, sunday, holiday, premiumVariant,
+                ...(contractExcessRule && { contractExcessRule }),
                 ...(part.category === 'OVERTIME' && crossesMidnight === true ? { crossesMidnight: true } : {}) };
         });
     });
 }
 
-function summarize(intervals, incomplete = false) {
+function summarize(intervals, incomplete = false, contractVariants = false, contractIncomplete = incomplete) {
     const knownCategorySeconds = Object.fromEntries(CATEGORIES.map(category => [category, 0]));
-    const combinations = Object.fromEntries(['OVERWORK', ...OVERTIME_STATUSES].map(category =>
+    const combinations = Object.fromEntries([...(contractVariants ? ['CONTRACT_EXCESS'] : []), 'OVERWORK', ...OVERTIME_STATUSES].map(category =>
         [category, Object.fromEntries(VARIANTS.map(variant => [variant, 0]))]));
     const affected = new Set();
     const overtime = {
@@ -496,11 +550,17 @@ function summarize(intervals, incomplete = false) {
             if (interval.dailyOvertime) overtime.knownDailySeconds += seconds;
             if (interval.submissionStatus === 'SUBMITTABLE') overtime.submittableSeconds += seconds;
             if (interval.submissionStatus === 'ALREADY_SUBMITTED') overtime.submittedSeconds += seconds;
-        } else if (interval.category === 'OVERWORK') {
-            combinations.OVERWORK[interval.premiumVariant] += seconds;
+        } else if (interval.category === 'OVERWORK' || contractVariants && interval.contractExcessRule === 'APPLIED') {
+            combinations[interval.category][interval.premiumVariant] += seconds;
         }
     }
     const knownCombinations = Object.fromEntries(Object.entries(combinations).map(([key, value]) => [key, { ...value }]));
+    if (contractVariants) for (const variant of VARIANTS) {
+        if (contractIncomplete || intervals.some(interval => interval.premiumVariant === variant &&
+            ['ELIGIBILITY_UNVERIFIED', 'DURATION_UNVERIFIED'].includes(interval.contractExcessRule))) {
+            combinations.CONTRACT_EXCESS[variant] = null;
+        }
+    }
     for (const interval of intervals.filter(part => part.category === 'UNRESOLVED')) {
         if (interval.possibleCategories.includes('OVERWORK')) combinations.OVERWORK[interval.premiumVariant] = null;
         if (interval.possibleCategories.includes('OVERTIME')) {
@@ -529,8 +589,8 @@ function summarize(intervals, incomplete = false) {
         overtime.submittableSeconds = null;
         overtime.submittedSeconds = null;
     }
-    if (incomplete) for (const variants of Object.values(combinations)) {
-        for (const variant of VARIANTS) variants[variant] = null;
+    if (incomplete) for (const [category, variants] of Object.entries(combinations)) {
+        if (category !== 'CONTRACT_EXCESS') for (const variant of VARIANTS) variants[variant] = null;
     }
     const knownActualSeconds = amount(intervals);
     return { actualSeconds: incomplete ? null : knownActualSeconds, knownActualSeconds,
@@ -658,15 +718,22 @@ function calculateEmploymentTime(input) {
     const intervals = addPremiums(classifyOvertimeEvidence(classified, input.evidence, start, firstUncoveredByYear,
         frozenAttendance), bounds, holidays);
     const byDate = groupIntervals(intervals, piece => piece.date);
+    const contractCoverageUnknown = date => {
+        const day = days.get(date);
+        return contractExcessEligibilityForDay(day, date) !== false &&
+            (day?.coverage !== 'CERTIFIED' || Boolean(day.frozenContext));
+    };
     const dated = [];
     for (let date = from; date <= through; date = addDays(date, 1)) {
         const day = days.get(date);
         const incomplete = !['CERTIFIED', 'OUTSIDE'].includes(day?.coverage);
         dated.push({ date, coverage: day?.coverage ?? 'UNKNOWN',
-            declaredSeconds: secondsOrNull(day?.declaredSeconds), contractualSeconds: secondsOrNull(day?.terms?.agreedSeconds ??
-                (day?.role === 'REGULAR' && day?.terms?.type === 'FULL' ? LIMITS[day.terms.workdays]?.contractual : null)),
+            declaredSeconds: secondsOrNull(day?.declaredSeconds), contractualSeconds: secondsOrNull(day?.terms?.agreedSeconds ?? (day?.contractExcessWeek &&
+                day.terms?.type === 'FULL' && day.terms?.regime === 'GENERAL' && date >= CONTRACT_EXCESS_FROM
+                ? day.terms.documentedDaySeconds : (day?.role === 'REGULAR' && day?.terms?.type === 'FULL' ? LIMITS[day.terms.workdays]?.contractual : null))),
             recognizedSeconds: secondsOrNull(day?.recognizedSeconds), payableSeconds: secondsOrNull(day?.payableSeconds),
-            ...summarize(byDate.get(date) ?? [], incomplete || Boolean(day?.frozenContext)),
+            ...summarize(byDate.get(date) ?? [], incomplete || Boolean(day?.frozenContext),
+                date >= CONTRACT_EXCESS_FROM, contractCoverageUnknown(date)),
             ...(day?.frozenContext && { actualSeconds: day.frozenContext.actualSeconds,
                 knownActualSeconds: day.frozenContext.actualSeconds ?? 0 }) });
     }
@@ -675,7 +742,8 @@ function calculateEmploymentTime(input) {
     const monthIntervals = groupIntervals(intervals, piece => piece.date.slice(0, 7));
     const months = [...monthDates].map(([month, dates]) => ({
         month, coverageFrom: dates[0].date, coverageThrough: dates.at(-1).date,
-        ...summarize(monthIntervals.get(month) ?? [], dates.some(day => day.actualSeconds === null))
+        ...summarize(monthIntervals.get(month) ?? [], dates.some(day => day.actualSeconds === null),
+            dates.at(-1).date >= CONTRACT_EXCESS_FROM, dates.some(day => contractCoverageUnknown(day.date)))
     }));
     const includeFrozenActual = (summary, first, last) => {
         const facts = frozenAttendance.filter(day => day.date >= first && day.date <= last);
@@ -687,12 +755,15 @@ function calculateEmploymentTime(input) {
     for (const month of months) Object.assign(month, includeFrozenActual(month, month.coverageFrom, month.coverageThrough));
     return { version: VERSION, ruleVersion: RULE_VERSION, timeZone: TIME_ZONE, unit: 'seconds',
         breakEvidence: breaks.map(({ start, end, sourceRef }) => ({ start, end, sourceRef })),
-        ...includeFrozenActual(summarize(intervals, dated.some(day => day.actualSeconds === null)), from, through), intervals, days: dated, months,
+        ...includeFrozenActual(summarize(intervals, dated.some(day => day.actualSeconds === null),
+            through >= CONTRACT_EXCESS_FROM, dated.some(day => contractCoverageUnknown(day.date))), from, through), intervals, days: dated, months,
         weeks: weeks.map(({ intervals: _, ...week }) => ({
-            ...week, ...includeFrozenActual(summarize(finalizedByWeek.get(week.week) ?? [], week.missingDates.length > 0),
+            ...week, ...includeFrozenActual(summarize(finalizedByWeek.get(week.week) ?? [], week.missingDates.length > 0,
+                addDays(week.week, 6) >= CONTRACT_EXCESS_FROM, week.missingDates.some(contractCoverageUnknown) ||
+                dated.some(day => monday(day.date) === week.week && contractCoverageUnknown(day.date))),
                 week.week, addDays(week.week, 6))
         })) };
 }
 
-module.exports = { calculateEmploymentTime, VERSION, RULE_VERSION, PREVIOUS_RULE_VERSION,
+module.exports = { calculateEmploymentTime, VERSION, RULE_VERSION, PREVIOUS_RULE_VERSION, CONTRACT_EXCESS_FROM,
     isUnresolvedSixthDayExcess, projectSixthDayOvertime, isLegacySeventhDayOvertime, projectSeventhDayWork };

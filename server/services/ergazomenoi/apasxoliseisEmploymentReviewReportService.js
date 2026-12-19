@@ -105,6 +105,13 @@ const unavailable = 'Μη διαθέσιμο';
 const exportNumber = value => value === null ? unavailable : value;
 const displayNumber = value => value === null ? unavailable : number(value).toFixed(2);
 const sumDocumented = values => number(reviewNumbers.sum(values));
+function contractExcessTotals(rows) {
+    const values = rows.map(row => row.contractExcess).filter(Boolean);
+    if (!values.length) return null;
+    return Object.fromEntries(storedTime.contractExcessColumns.map(({ field }) =>
+        [field, storedTime.sum(values.map(value => value[field]))]));
+}
+
 function aggregateRows(rows) {
     const totals = Object.fromEntries(TOTAL_NUMBER_FIELDS.map(([field]) => [field,
         sumDocumented(rows.map(row => (row.exactValues || row.values)[field]))]));
@@ -112,7 +119,11 @@ function aggregateRows(rows) {
     totals.seventhDayHours = sumDocumented(rows.map(row => row.seventhDayHours));
     const counts = Object.fromEntries(COUNT_FIELDS.map(([key, , rowKey]) => [key,
         rows.some(row => row[rowKey] === null) ? null : rows.filter((row) => row[rowKey] === true).length]));
-    return { totals, counts };
+    const contractExcess = contractExcessTotals(rows);
+    if (contractExcess) for (const [field, seconds] of Object.entries(contractExcess)) {
+        totals[field] = seconds === null ? null : number(seconds / 3600);
+    }
+    return { totals, counts, ...(contractExcess && { contractExcess }) };
 }
 function text(value) { return String(value ?? '').trim(); }
 function id(value) { return text(value?._id ?? value); }
@@ -292,6 +303,10 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
                 ? timeResult.actualSeconds / 3600 : null;
             exactValues.ores_apoysias_apologistika = null;
         }
+        const contractExcess = storedTime.contractExcess(row);
+        if (contractExcess) for (const [field, seconds] of Object.entries(contractExcess)) {
+            exactValues[field] = seconds === null ? null : seconds / 3600;
+        }
         const values = Object.fromEntries(Object.entries(exactValues).map(([field, value]) => [field, number(value)]));
         const week = getMondaySundayWeekRange(dateKeyUtc(row.hmeromhnia));
         const key = stateKey(row);
@@ -373,7 +388,7 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
                 ...(historyPending && row.is_locked !== true && !periodFinalized ? {
                     seventhDayHours: provisionalSeventhHours === null ? 'UNAVAILABLE' : 'PROVISIONAL'
                 } : {}) },
-            values, exactValues,
+            values, exactValues, ...(contractExcess && { contractExcess }),
             sixthDay: received ? receivedSixthHours > 0 : historyPending && row.is_locked !== true ? (reviewNumbers.classificationHours(row, 'sixth') === null ? null : reviewNumbers.classificationHours(row, 'sixth') > 0) : sixth, sixthDayRate: premium === null || premium === undefined ? null : number(premium),
             sixthDayHours: received ? receivedSixthHours : historyPending && row.is_locked !== true ? reviewNumbers.classificationHours(row, 'sixth') : sixthFromFinalAnalysis
                 ? number(finalAnalysis.sixthDay?.sixthDayHours)
@@ -536,6 +551,7 @@ function buildEmploymentReviewReportProjection({ rows = [], workflowStates = [],
         seventhDays: periodAggregate.counts.seventhDays,
         severeViolations: weekly.reduce((sum, week) => sum + week.violations, 0),
         totals: periodAggregate.totals,
+        ...(periodAggregate.contractExcess && { contractExcess: periodAggregate.contractExcess }),
         counts: periodAggregate.counts
     };
     return { schemaVersion: REPORT_SCHEMA_VERSION, generatedAt: metadata.generatedAt || new Date(),
@@ -653,6 +669,19 @@ function enforceWorkbookFont(workbook) {
         }
     });
 }
+function contractExcessExportRows(report) {
+    if (!report.summary.contractExcess) return [];
+    const row = (label, employee, values) => ({ label, employee, values,
+        total: storedTime.sum(storedTime.contractExcessColumns.map(({ field }) => values[field])) });
+    return [
+        ...report.daily.filter(entry => entry.contractExcess).map(entry =>
+            row(dateLabel(entry.date), entry.employeeCode, entry.contractExcess)),
+        ...report.employees.filter(entry => entry.contractExcess).map(entry =>
+            row('Σύνολο εργαζομένου', entry.employeeCode, entry.contractExcess)),
+        row('Σύνολο περιόδου', '', report.summary.contractExcess)
+    ];
+}
+
 function buildEmploymentReviewWorkbook(report) {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Payroll-NodeJs';
@@ -936,6 +965,24 @@ function buildEmploymentReviewWorkbook(report) {
     workbook.views = [{ activeTab: 1, firstSheet: 1, visibility: 'visible' }];
     workbook.getWorksheet('ΣΥΝΟΨΗ').state = 'hidden';
     enforceWorkbookFont(workbook);
+    const excessRows = contractExcessExportRows(report);
+    if (excessRows.length) {
+        const duration = seconds => seconds === null ? 'Εκκρεμεί' : seconds / 3600;
+        const columns = [{ header: 'Ημερομηνία / Σύνολο', key: 'label', width: 23 },
+            { header: 'Κωδικός', key: 'employee', width: 12 },
+            ...storedTime.contractExcessColumns.map(({ field, label }) => ({ header: label, key: field, width: 29 })),
+            { header: 'Σύνολο', key: 'total', width: 14 }];
+        const sheet = addSheet(workbook, 'ΥΠΕΡΒΑΣΗ ΣΥΜΒΑΤΙΚΟΥ ΩΡΑΡΙΟΥ', columns, excessRows.map(row => ({
+            label: row.label, employee: row.employee, total: duration(row.total),
+            ...Object.fromEntries(Object.entries(row.values).map(([field, seconds]) => [field, duration(seconds)]))
+        })), { state: 'visible' });
+        sheet.getRow(1).height = 34;
+        sheet.getRow(1).alignment = { wrapText: true, vertical: 'middle' };
+        for (const { key } of columns.slice(2)) sheet.getColumn(key).numFmt = '0.00';
+        for (let index = 0; index < excessRows.length; index++) {
+            if (excessRows[index].label.startsWith('Σύνολο')) sheet.getRow(index + 2).font = { bold: true };
+        }
+    }
     return workbook;
 }
 
@@ -1596,6 +1643,22 @@ function buildEmploymentReviewPdf(report, { dossier = false } = {}) {
             doc.font(fonts.bold).fontSize(8).fillColor('#222222')
                 .text(`${row.period} ${row.key} · ${row.branch} · ${row.employee}`);
             doc.font(fonts.regular).fontSize(6.5).text(items.join(' · '));
+            doc.moveDown(0.45);
+        }
+    }
+    const excessRows = contractExcessExportRows(report);
+    if (excessRows.length) {
+        doc.addPage();
+        const header = () => writeHeader(doc, report, fonts, storedTime.contractExcessTitle);
+        header();
+        const format = seconds => seconds === null ? 'Εκκρεμεί'
+            : storedTime.display(seconds) + ' · ' + (seconds / 3600).toFixed(2).replace('.', ',');
+        for (const row of excessRows) {
+            const items = storedTime.contractExcessColumns.map(({ field, label }) => label + ': ' + format(row.values[field]));
+            items.push('Σύνολο: ' + format(row.total));
+            ensureSpace(doc, 64, header);
+            doc.font(fonts.bold).fontSize(8).fillColor('#222222').text([row.label, row.employee].filter(Boolean).join(' · '));
+            doc.font(fonts.regular).fontSize(7).text(items.join('  |  '));
             doc.moveDown(0.45);
         }
     }

@@ -8,7 +8,7 @@ const { isReceivedLoan } = require('../../utils/ergazomenoi/employmentLoanRecord
 const { hashCanonical, storedFrozenFingerprint } = require('../ergazomenoi/apasxoliseisPeriodFrozenSnapshotService');
 const { readFrozenPayrollEvidence } = require('../ergazomenoi/employmentFrozenSnapshotStorageService');
 const { certifiedTime, projectFrozenLoanFacts } = require('../ergazomenoi/employmentLoanResultContract');
-const { columns } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
+const { columns, contractExcessColumns } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
 
 const FIRST = '2026-11-01';
 const hourFields = {
@@ -56,7 +56,8 @@ function dailyPayrollHours(fields) {
         return [field, values.includes(null) ? null : values.reduce((total, hours) => total + hours, 0)];
     }));
     return { ...Object.fromEntries(Object.entries(hourFields).map(([key, field]) => [key, numeric(fields[field])])),
-        ...exact, ...grouped };
+        ...exact, ...grouped, ...Object.fromEntries(contractExcessColumns.filter(({ field }) => Object.hasOwn(fields, field))
+            .map(({ field }) => [field, numeric(fields[field])])) };
 }
 
 async function resolvePayrollEvidence({ team, company_kod, ypokatasthma, kodikos, from, through, rows = [] }) {
@@ -159,6 +160,13 @@ function buildPayrollHourTotals({ rows, projected, settlements }) {
         const values = rows.map(row => projected.has(row) ? numeric(projected.get(row)[field]) : numeric(row[field]) ?? 0);
         return [total, values.includes(null) ? null : values.reduce((sum, value) => sum + value, 0)];
     }));
+    const applicable = rows.filter(row => date(row) >= FIRST).map(row => projected.get(row) ?? row);
+    for (const { field } of contractExcessColumns) {
+        if (!applicable.some(row => Object.hasOwn(row, field))) continue;
+        const values = applicable.map(row => numeric(row[field]));
+        totals['total_' + field.replace(/_apologistika$/, '')] = values.includes(null) ? null
+            : values.reduce((sum, value) => sum + Math.round(value * 3600), 0) / 3600;
+    }
     const countNotAN_ME = rows.filter(row => row.kathgoria_ergasias_apologistika != null &&
         !['ΑΝ', 'ΜΕ'].includes(row.kathgoria_ergasias_apologistika)).length;
     return { ...totals, countNotAN_ME, ...(settlements.length && { weeklyTimeSettlements: settlements }) };

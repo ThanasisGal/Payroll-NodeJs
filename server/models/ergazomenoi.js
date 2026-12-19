@@ -494,6 +494,10 @@ const ProdhlomenaOrariaSchema = new Schema(
                 message: 'Time shift compensation intervals and minute totals must agree.' }
         },
         employment_time_result: { type: Schema.Types.Mixed },
+        ores_ypervasis_symvatikou_orariou_apologistika: { type: Number },
+        ores_ypervasis_symvatikou_orariou_nyxtas_apologistika: { type: Number },
+        ores_ypervasis_symvatikou_orariou_argion_apologistika: { type: Number },
+        ores_ypervasis_symvatikou_orariou_argion_nyxtas_apologistika: { type: Number },
         sixth_day_hours: { type: Number },
         seventh_day_hours: { type: Number },
         compensation_breakdown_apologistika: { type: Schema.Types.Mixed, default: null },

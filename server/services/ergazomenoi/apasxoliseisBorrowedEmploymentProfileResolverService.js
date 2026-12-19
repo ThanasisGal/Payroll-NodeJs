@@ -141,6 +141,9 @@ function resolveRecordedReviewWorkTerms(reviewDate, history, employee) {
         typos_apasxolhshs: selected.typos_apasxolhshs,
         hmeres_ergasias_ebdomadas: selected.hmeres_ergasias_ebdomadas,
         ores_ergasias_ebdomadas: selected.ores_ergasias_ebdomadas,
+        ...(selected.mo_oron_hmerhsias_ergasias != null && {
+            mo_oron_hmerhsias_ergasias: selected.mo_oron_hmerhsias_ergasias
+        }),
         eidikh_kathgoria_ergazomenoy: selected.eidikh_kathgoria_ergazomenoy
     };
     if (temporalProfile.versioned(employee, rows)) return { ...profile, recordedWorkTerms };

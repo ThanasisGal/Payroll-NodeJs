@@ -63,6 +63,13 @@ assert.deepEqual(Object.keys(approvedSections).sort(), [
     'κοινός ημερήσιος προγραμματισμός'
 ].sort());
 
+
+const payrollWorkFacts = 'server/services/kinhseis/workFactsPrecalcService.js';
+const contractExcess = active.approved_contract_excess_transition;
+assert.equal(contractExcess.phase, 'Β.5β');
+assert.equal(contractExcess.approval, 'Ρητή έγκριση χρήστη');
+assert.deepEqual(Object.keys(contractExcess.files), [payrollWorkFacts]);
+
 function approvedDigest(approvals, entry, previous) {
     if (!Object.hasOwn(approvals, entry)) return previous;
     const { before, after } = approvals[entry];
@@ -75,7 +82,8 @@ function approvedDigest(approvals, entry, previous) {
 for (const check of retained) {
     assert.equal(check.unchanged, true, check.path);
     assert.equal(check.before, check.after, check.path);
-    const expected = approvedDigest(files, check.path, check.after);
+    const approvedPhaseA = approvedDigest(files, check.path, check.after);
+    const expected = approvedDigest(contractExcess.files, check.path, approvedPhaseA);
     assert.equal(sha256(readProtectedSource(check.path)), expected, check.path);
 }
 

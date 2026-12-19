@@ -1,7 +1,7 @@
 'use strict';
 
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { calculateEmploymentTime } = require('./employmentTimeCalculationService');
+const { calculateEmploymentTime, CONTRACT_EXCESS_FROM } = require('./employmentTimeCalculationService');
 const { instant, civilDate, addDays, monday, uniqueLocalMinute } = require('./employmentTimeIntervals');
 const { resolveCardPairVerification } = require('./apasxoliseisCardPairResolverService');
 const { getPayrollCalculationIntervals } = require('./apasxoliseisWeeklyIllegalOvertimeCalculationService');
@@ -110,10 +110,17 @@ function withNormalEmploymentTimeCalculation({ scope, model, asOf, calculatePaya
             environment: process.env.ERGANI_ENV?.toLowerCase(), calculatePayableEvidence
         });
         for (const code of employeeCodes) {
-            const days = evidence.get(code)?.contextualByDate;
+            const employeeEvidence = evidence.get(code);
+            const days = employeeEvidence?.contextualByDate;
             if (!days) throw invalidEvidence();
             for (const [date, fact] of days) {
                 if (date < start || date > through) continue;
+                const cycles = employeeEvidence.employmentCycles;
+                if (fact.blocked === 'FROZEN_EVIDENCE_UNVERIFIED' && date < first && cycles?.length &&
+                    !cycles.some(cycle => date >= cycle.hire_date && (!cycle.departure_date || date <= cycle.departure_date))) {
+                    days.delete(date);
+                    continue;
+                }
                 if (fact.blocked) throw invalidEvidence();
                 if (date < first && fact.source?.kind !== 'VERIFIED_FROZEN') days.delete(date);
             }
@@ -323,10 +330,17 @@ function readEntry(entry, evidence) {
         entry.payable?.actualSeconds === intervalEvidence.intervals.reduce((seconds, item) =>
             seconds + instant(item.end) - instant(item.start), 0) ? entry.payable : null;
     const recordedPay = certified && !entry.cardIntervalsChanged ? recorded : null;
+    const declaredSeconds = undeclaredWork ? null : certified ? recorded.declaredSeconds : declaredScheduleSeconds(row, date);
+    if (date >= CONTRACT_EXCESS_FROM && terms?.regime === 'GENERAL' && terms.type === 'FULL' && terms.agreedSeconds == null) {
+        const dailyHours = profile?.recordedWorkTerms?.mo_oron_hmerhsias_ergasias;
+        const documentedDaySeconds = dailyHours == null ? null : Math.round(Number(String(dailyHours).replace(',', '.')) * 3600);
+        // An average in historical terms is not a daily distribution on its own.
+        if (documentedDaySeconds > 0 && documentedDaySeconds === declaredSeconds) terms = { ...terms, documentedDaySeconds };
+    }
     const day = { ...intervalEvidence, date, terms, role,
         annualLeave: hasAnnualLeave(row) && row.repo_apologistika !== true,
         hotelWorkedDeclaredRest: rest && certifiedHotelRestWork,
-        declaredSeconds: undeclaredWork ? null : certified ? recorded.declaredSeconds : declaredScheduleSeconds(row, date),
+        declaredSeconds,
         recognizedSeconds: recordedPay?.recognizedSeconds ?? payable?.recognizedSeconds ?? null,
         payableSeconds: recordedPay?.payableSeconds ?? payable?.payableSeconds ?? null,
         ...(certified ? { sixthKind: recorded.sixthKind, sixthEvidence: recorded.sixthEvidence,
@@ -360,6 +374,29 @@ function declaredScheduleSeconds(row, date) {
     intervals.sort((a, b) => a.start - b.start);
     if (intervals.some((item, index) => index > 0 && item.start < intervals[index - 1].end)) return null;
     return intervals.reduce((sum, item) => sum + item.end - item.start, 0);
+}
+
+function applyContractCalendar(days, cycles, from, through) {
+    if (!cycles?.length || through < CONTRACT_EXCESS_FROM) return;
+    for (let week = monday(from); week <= through; week = addDays(week, 7)) {
+        const sunday = addDays(week, 6);
+        if (sunday < CONTRACT_EXCESS_FROM) continue;
+        const covering = cycles.filter(cycle => cycle.hire_date <= sunday &&
+            (!cycle.departure_date || cycle.departure_date >= week));
+        if (covering.length !== 1) continue;
+        const { hire_date: hire, departure_date: departure } = covering[0];
+        const shortened = hire > week || Boolean(departure && departure < sunday);
+        for (let date = week; date <= sunday; date = addDays(date, 1)) {
+            const item = days.get(date);
+            if (date < hire || departure && date > departure) {
+                if (!item || item.day.coverage === 'OUTSIDE') days.set(date, { day: {
+                    date, coverage: 'OUTSIDE', role: 'UNKNOWN', intervals: [], verifiedContractOutside: true
+                } });
+            } else if (item && ['OPEN', 'OPEN_CONTEXT'].includes(item.entry?.origin)) {
+                item.day.contractExcessWeek = shortened;
+            }
+        }
+    }
 }
 
 // One batch input per authorized group. Every call composes the current evidence
@@ -430,6 +467,7 @@ function buildEmploymentTimeResults({ entries, frozenRows = [], evidenceByEmploy
         for (const date of outsideDays.get(code) ?? []) {
             if (!days.has(date)) days.set(date, { day: { date, coverage: 'OUTSIDE', role: 'UNKNOWN', intervals: [] } });
         }
+        applyContractCalendar(days, supplied?.employmentCycles, from, through);
         const overtime = supplied?.overtimeByStart?.get(from) ?? supplied?.overtime;
         const approvalPlan = metadata?.approvalPlan;
         const estimationInput = { days, holidays: holidaySet, overtime, from, through, asOf,
@@ -497,7 +535,9 @@ function calculateEmployeeRange({ days, holidays, overtime, from, through, asOf,
         if (date > lastDate) lastDate = date;
     }
     const calculated = calculateEmploymentTime({ from, through: lastDate, intervals, breaks,
-        days: inScope.map(item => item.day), holidays: [...holidays], evidence: { ...overtime, asOf, allocateApproval } });
+        days: [...inScope.map(item => item.day), ...[...days.values()].map(item => item.day).filter(day =>
+            day.verifiedContractOutside && (day.date < from || day.date > through))],
+        holidays: [...holidays], evidence: { ...overtime, asOf, allocateApproval } });
     const weeks = new Map(calculated.weeks.map(week => [week.week, week]));
     const frozenDaysByWeek = new Map();
     for (const [date, item] of days) {
@@ -521,6 +561,8 @@ function calculateEmployeeRange({ days, holidays, overtime, from, through, asOf,
             interval.dayRole === 'SIXTH' && !interval.sixthKind ? 'SIXTH_DAY_LEGAL_BASIS_UNVERIFIED' : null,
             interval.exceptionalStatus === 'INSUFFICIENT_EXCEPTIONAL_SIXTH_EVIDENCE' ? interval.exceptionalStatus : null
         ]).filter(Boolean));
+        if (dayIntervals.some(interval => interval.contractExcessRule === 'ELIGIBILITY_UNVERIFIED'))
+            pending.add('CONTRACT_EXCESS_ELIGIBILITY_UNVERIFIED');
         if (item.source.reason) pending.add(item.source.reason);
         if (day.coverage === 'UNKNOWN') pending.add('ACTUAL_WORK_EVIDENCE_UNVERIFIED');
         if (item.day.payableSeconds == null) pending.add('PAYABLE_TIME_UNVERIFIED');

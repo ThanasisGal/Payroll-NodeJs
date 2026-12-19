@@ -31,6 +31,7 @@ const { assertCriticalEmploymentDecisionRole } = require('./apasxoliseisCritical
 const { correctiveLoanPreviewFingerprint, compareCorrectiveLoanFacts, saveCorrectiveLoanResult } =
     require('./apasxoliseisPeriodLifecycleService');
 const { DAILY_NUMBER_FIELDS } = require('./apasxoliseisEmploymentReviewReportService');
+const { contractExcessColumns } = require('../../../public/js/ergazomenoi/programmata/employmentTimeReadProjection');
 const { VERSION: FACT_CONTRACT, PREVIOUS_VERSION, certifiedTime, loanLeaveKind, projectFrozenLoanFacts, projectInterimLoanDay, currentLoanWeek,
     employmentGaps, scopedFrozenWeeks, describeLoanResults, restWorkHours } =
     require('./employmentLoanResultContract');
@@ -1105,17 +1106,21 @@ function createEmploymentLoanTransferService(connection = mongoose.connection, {
         if (input.summary === 'true') {
             if (branch && !/^\d{4}$/.test(branch)) throw denied();
             const range = dateRange(input);
-            const fields = DAILY_NUMBER_FIELDS.map(([key]) => key);
+            const excess = contractExcessColumns.map(({ field }) => field);
+            const fields = [...DAILY_NUMBER_FIELDS.map(([key]) => key), ...excess];
             const [summary] = await db.receipts.aggregate([
                 { $match: { team: actor.team, company: actor.company, ...(branch && { branch }), ...(code && { code }),
                     day: { $gte: range.from, $lte: range.through },
                     $or: [{ destination: { $exists: true } }, { corrective: { $exists: true } }] } },
                 { $group: { _id: null, days: { $sum: 1 }, ...Object.fromEntries(fields.flatMap(key => [
                     [key, { $sum: `$facts.${key}` }],
-                    [`count_${key}`, { $sum: { $cond: [{ $isNumber: `$facts.${key}` }, 1, 0] } }]
+                    [`count_${key}`, { $sum: { $cond: [{ $isNumber: `$facts.${key}` }, 1, 0] } }],
+                    ...(excess.includes(key) ? [[`present_${key}`, { $sum: { $cond: [
+                        { $ne: [{ $type: `$facts.${key}` }, 'missing'] }, 1, 0] } }]] : [])
                 ])) } }
             ]).toArray();
-            return { days: summary?.days ?? 0, facts: summary ? Object.fromEntries(fields.map(key =>
+            return { days: summary?.days ?? 0, facts: summary ? Object.fromEntries(fields.filter(key =>
+                !excess.includes(key) || summary[`present_${key}`] > 0).map(key =>
                 [key, summary[`count_${key}`] === summary.days ? summary[key] : null])) : null };
         }
         if (!/^\d{4}$/.test(branch)) {

@@ -2507,6 +2507,9 @@ function renderStoredOvertimeDetails(analysis, daily = null, identity = '', sour
     const fields = kind => columns.filter(column => column.kind === kind).map(column => analysis[column.field]);
     const groups = [
         ['additional', 'Πρόσθετη εργασία', variants('additional'), analysis.additional],
+        ...(EmploymentTimeReadProjection.contractExcessColumns?.some(({ field }) => Object.hasOwn(analysis, field))
+            ? [['contract-excess', EmploymentTimeReadProjection.contractExcessTitle,
+                EmploymentTimeReadProjection.contractExcessColumns.map(({ field }) => analysis[field])]] : []),
         ['overwork', 'Υπερεργασία', fields('overwork')],
         ['general', 'Νόμιμες υπερωρίες 40%', fields('general')],
         ['special', 'Υπερωρίες ειδικής έγκρισης 60%', fields('special')],
@@ -2529,18 +2532,24 @@ function renderStoredOvertimeDetails(analysis, daily = null, identity = '', sour
         return normalV2 && values.every(value => (value?.seconds ?? value?.known) == null)
             ? { ...total, known: null } : total;
     };
-    const renderRow = (label, value) => {
-        const [clock, decimal] = numbers(value);
+    const contractNumbers = value => value?.seconds == null ? ['Εκκρεμεί', '']
+        : [EmploymentTimeReadProjection.display(value.seconds), (value.seconds / 3600).toFixed(2).replace('.', ',')];
+    const renderRow = (label, value, format = numbers) => {
+        const [clock, decimal] = format(value);
         return `<tr><th scope="row">${label}</th><td>${clock}</td><td>${decimal}</td></tr>`;
     };
     const renderGroup = ([kind, title, values, total = combined(values)]) => {
         const seconds = total?.seconds ?? total?.known ?? 0;
+        const contract = kind === 'contract-excess';
+        const format = contract ? contractNumbers : numbers;
+        const labels = contract ? EmploymentTimeReadProjection.contractExcessColumns.map(({ label }) => label)
+            : stage4AnalysisVariants.map(([, label]) => label);
         return `<details class="stage4-analysis-group stage4-analysis-group--${kind}"${seconds > 0 ? ' open' : ''}>
-            <summary>${title} <span>${numbers(total).join(' · ')}</span></summary>
+            <summary>${title} <span>${format(total).filter(Boolean).join(' · ')}</span></summary>
             <table class="stage4-analysis-table" aria-label="${title}">
                 <thead><tr><th scope="col">Κατηγορία</th><th scope="col">ΩΩ:ΛΛ</th><th scope="col">Δεκαδικές ώρες</th></tr></thead>
-                <tbody>${stage4AnalysisVariants.map(([, label], index) => renderRow(label, values[index])).join('')}</tbody>
-                <tfoot>${renderRow('Σύνολο', total)}</tfoot>
+                <tbody>${labels.map((label, index) => renderRow(label, values[index], format)).join('')}</tbody>
+                <tfoot>${renderRow('Σύνολο', total, format)}</tfoot>
             </table>
         </details>`;
     };
@@ -2791,6 +2800,11 @@ function stage4DayValues(row, holidayHours) {
         }
     }
     addStage4AnalysisBreakdown(analysis, exact, coverageReason, noWork && (!receipt || Boolean(exact)));
+    // These values go through the same day, employee, week and period aggregators.
+    for (const [field, seconds] of Object.entries(EmploymentTimeReadProjection.contractExcess?.(row) || {})) {
+        analysis[field] = stage4Duration(seconds, 'Εκκρεμεί η τεκμηρίωση της υπέρβασης συμβατικού ωραρίου.');
+    }
+
 
     const settlement = exact?.intervals && result.weeklySettlement;
     if (settlement?.status === 'PENDING' && typeof result.date === 'string' &&

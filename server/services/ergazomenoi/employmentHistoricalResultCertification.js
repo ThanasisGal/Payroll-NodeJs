@@ -128,6 +128,13 @@ function buildCertificationPlan({ rows, projected, periodEnd, normal = false }) 
             if (!seconds(result.payableSeconds) || !seconds(result.recognizedSeconds))
                 reasons.add(projection?.search_v2_payable_reason || 'PAYABLE_TIME_UNVERIFIED');
             const defer = futureOnly(settlement, periodEnd) && (!normal || settlement.generalSeconds === null);
+            if (normal) {
+                const { projectContractExcessHours } = require('./employmentTimeResultProjection');
+                for (const [field, expected] of Object.entries(projectContractExcessHours(result))) {
+                    if (expected === null && !defer) reasons.add('CONTRACT_EXCESS_DURATION_UNVERIFIED');
+                    if (row[field] !== expected) differences.push({ field, before: row[field] ?? null, after: expected });
+                }
+            }
             const consistent = settlement?.week === weekOf(row) &&
                 weeks.get(weekKey(row)).every(day => {
                     if (normal ? isLoanEmploymentTimeRow(day) : certifiedLockedRest(day)) return true;

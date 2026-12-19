@@ -682,3 +682,121 @@ test('two separated overtime intervals stay separated and duplicate protocol rev
     assert.equal(result.overtime.submittedSeconds, m(45));
     assert.equal(result.overtime.submittableSeconds, m(45));
 });
+
+const NOVEMBER_WEEK = Array.from({ length: 7 }, (_, index) => '2026-11-' + String(index + 2).padStart(2, '0'));
+
+function shortenedWeek({ workdays = 5, agreed = 480, actual = 510, boundary = 'hire', start = '08:00', holiday = false,
+    dates = NOVEMBER_WEEK } = {}) {
+    const index = boundary === 'hire' ? 1 : 0;
+    const input = week(dates.map((_, day) => day === index ? actual : 0), {
+        workdays, dates, terms: { agreedSeconds: agreed === null ? undefined : m(agreed) }, offset: '+02:00'
+    });
+    const outside = boundary === 'hire' ? [0] : boundary === 'departure' ? [5, 6] : [];
+    input.days.forEach((day, i) => {
+        if (outside.includes(i)) Object.assign(day, { coverage: 'OUTSIDE', verifiedContractOutside: true });
+        else day.contractExcessWeek = outside.length > 0;
+    });
+    input.intervals = [range(dates[index], start, actual, '+02:00')];
+    if (holiday) input.holidays = [dates[index]];
+    return input;
+}
+
+for (const [workdays, agreed, actual, excess, overtime] of [
+    [5, 480, 510, 30, 0], [5, 480, 540, 60, 0], [5, 480, 565, 60, 25],
+    [6, 400, 450, 50, 0], [6, 400, 510, 80, 30], [5, 450, 510, 60, 0]
+]) test('B.1 classifies a documented shortened week: ' + [workdays, agreed, actual].join('/'), () => {
+    const result = calc(shortenedWeek({ workdays, agreed, actual }));
+    expectTotals(result, actual, agreed, 0, overtime);
+    assert.equal(result.categories.CONTRACT_EXCESS, m(excess));
+});
+
+for (const [start, holiday, variant] of [
+    ['08:00', false, 'DAY'], ['14:00', false, 'NIGHT'],
+    ['08:00', true, 'HOLIDAY'], ['14:00', true, 'HOLIDAY_NIGHT']
+]) test('B.1 departure week and exclusive ' + variant, () => {
+    const result = calc(shortenedWeek({ boundary: 'departure', start, holiday }));
+    assert.deepEqual(result.combinations.CONTRACT_EXCESS, Object.fromEntries(
+        ['DAY', 'NIGHT', 'HOLIDAY', 'HOLIDAY_NIGHT'].map(name => [name, name === variant ? m(30) : 0])));
+});
+
+test('B.1 a full relationship with leave, sickness or absence does not qualify', () => {
+    const input = shortenedWeek({ boundary: 'none' });
+    Object.assign(input.days[1], { annualLeave: true });
+    Object.assign(input.days[2], { sickness: true });
+    Object.assign(input.days[3], { absence: true });
+    const result = calc(input);
+    expectTotals(result, 510, 480, 0, 0);
+    assert.equal(result.categories.CONTRACT_EXCESS, m(30));
+    assert.deepEqual(result.combinations.CONTRACT_EXCESS, { DAY: 0, NIGHT: 0, HOLIDAY: 0, HOLIDAY_NIGHT: 0 });
+});
+
+for (const [workdays, agreed, actual] of [[5, 480, 510], [6, 400, 450]]) {
+    test('B.2β preserves the internal band and stores zero for a confirmed ' + workdays + '-day full week', () => {
+        const input = shortenedWeek({ workdays, agreed, actual, boundary: 'none' });
+        input.days[0].payableSeconds = m(actual);
+        const result = calc(input);
+        const day = result.days[0];
+        const { projectEmploymentOvertime } = require('./employmentTimeResultProjection');
+        const projection = projectEmploymentOvertime({ ...day, intervals: result.intervals });
+        expectTotals(result, actual, agreed, 0, 0);
+        assert.equal(day.categories.CONTRACT_EXCESS, m(actual - agreed));
+        assert.equal(day.payableSeconds, m(actual));
+        assert.deepEqual(Object.values(day.combinations.CONTRACT_EXCESS), [0, 0, 0, 0]);
+        assert.deepEqual(Object.entries(projection).filter(([field]) => field.startsWith('ores_ypervasis_'))
+            .map(([, value]) => value), [0, 0, 0, 0]);
+    });
+}
+
+test('B.2β unverified eligibility leaves only the potentially affected storage bucket unknown', () => {
+    const input = shortenedWeek({ boundary: 'none' });
+    for (const day of input.days) delete day.contractExcessWeek;
+    const result = calc(input);
+    assert.equal(result.days[0].categories.CONTRACT_EXCESS, m(30));
+    assert.deepEqual(result.days[0].combinations.CONTRACT_EXCESS, { DAY: null, NIGHT: 0, HOLIDAY: 0, HOLIDAY_NIGHT: 0 });
+    assert.equal(result.intervals.find(interval => interval.category === 'CONTRACT_EXCESS').contractExcessRule,
+        'ELIGIBILITY_UNVERIFIED');
+});
+
+test('B.1 weekly overwork takes precedence without duplicating the daily band', () => {
+    const input = shortenedWeek();
+    input.days[5].role = 'REGULAR';
+    input.intervals = NOVEMBER_WEEK.slice(1, 6).map(date => range(date, '08:00', 510, '+02:00'));
+    const result = calc(input);
+    expectTotals(result, 2550, 2400, 150, 0);
+    assert.equal(result.categories.CONTRACT_EXCESS, 0);
+});
+
+test('B.1 preserves the pre-November calculation and uses frozen days only as evidence', () => {
+    const previous = calc(shortenedWeek({ dates: OCTOBER_WEEK }));
+    assert.equal(previous.days[1].categories.CONTRACT_EXCESS, m(30));
+    assert.equal(previous.days[1].combinations.CONTRACT_EXCESS, undefined);
+    const current = shortenedWeek({ dates: OCTOBER_WEEK, boundary: 'departure' });
+    for (const day of current.days.slice(0, 5)) Object.assign(day, { role: 'REST',
+        frozenContext: { actualSeconds: 0, dailyOvertime: 0, overworkSeconds: 0 } });
+    current.days[5] = { date: OCTOBER_WEEK[5], coverage: 'CERTIFIED', role: 'REGULAR',
+        frozenContext: { actualSeconds: m(480), dailyOvertime: 0, overworkSeconds: 0 } };
+    current.days[6] = { date: OCTOBER_WEEK[6], coverage: 'CERTIFIED', role: 'REGULAR', terms: current.days[0].terms,
+        contractExcessWeek: true };
+    current.intervals = [range(OCTOBER_WEEK[6], '08:00', 510, '+02:00')];
+    const result = calc(current);
+    assert.equal(result.weeks[0].generalSeconds, m(990));
+    assert.equal(result.days[6].categories.CONTRACT_EXCESS, m(30));
+    assert.ok(result.intervals.every(span => span.date === OCTOBER_WEEK[6]));
+});
+
+test('B.1 missing contractual evidence remains unknown and preserves documented daily overtime', () => {
+    const result = calc(shortenedWeek({ agreed: null, actual: 565 }));
+    assert.equal(result.days[1].contractualSeconds, null);
+    assert.equal(result.days[1].categories.CONTRACT_EXCESS, null);
+    assert.equal(result.days[1].overtime.dailySeconds, m(25));
+});
+
+
+test('B.2β an internal regular-time assumption cannot certify a zero for the new rule', () => {
+    const input = shortenedWeek({ agreed: null, actual: 450, boundary: 'none' });
+    for (const day of input.days) delete day.contractExcessWeek;
+    const result = calc(input);
+    assert.equal(result.days[0].categories.REGULAR, m(450));
+    assert.equal(result.days[0].categories.CONTRACT_EXCESS, 0);
+    assert.equal(result.days[0].combinations.CONTRACT_EXCESS.DAY, null);
+});
