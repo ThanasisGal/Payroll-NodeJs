@@ -1,1 +1,1 @@
-function convertStringToDate(W){const F=W['split']('/'),L=F[0x0],g=F[0x1],G=F[0x2];return new Date(G+'-'+g+'-'+L);}const myDateString='31/12/2023',myDate=convertStringToDate('31/12/2023');
+function convertStringToDate(w){const N=w['split']('/'),x=N[0x0],g=N[0x1],f=N[0x2];return new Date(f+'-'+g+'-'+x);}const myDateString='31/12/2023',myDate=convertStringToDate('31/12/2023');
